@@ -60,15 +60,6 @@ impl RadioLevel {
         self.pan
     }
     /// Per-channel taper percent for stereo channel 0 (left) / 1 (right).
-    fn taper(self, channel: usize) -> i32 {
-        if channel == 0 && self.pan > 0 {
-            100 - i32::from(self.pan)
-        } else if channel == 1 && self.pan < 0 {
-            100 + i32::from(self.pan)
-        } else {
-            100
-        }
-    }
     fn gain(self) -> i32 {
         if self.muted {
             0
@@ -209,11 +200,25 @@ struct Stream {
     last_received: Instant,
     buffer: JitterBuffer<Reception>,
 }
+/// Per-radio gain/pan actually applied by the mix, slewed toward the
+/// monitor target each tick so level changes ramp over ~2 frames (80 ms)
+/// instead of stepping and clicking. Snapped to the monitor on first use
+/// after construction/clear (authorization epoch changes), never ramped
+/// across an epoch boundary.
+#[derive(Clone, Copy, Debug)]
+struct SmoothedLevel {
+    gain: f32,
+    pan: f32,
+}
+fn approach(current: f32, target: f32, max_step: f32) -> f32 {
+    current + (target - current).clamp(-max_step, max_step)
+}
 pub(crate) struct ReceiveState {
     origin: Instant,
     stamp: Option<(u64, u16)>,
     streams: Vec<Stream>,
     monitor: Monitor,
+    smoothed: Option<[SmoothedLevel; RADIO_COUNT]>,
 }
 impl Default for ReceiveState {
     fn default() -> Self {
@@ -222,6 +227,7 @@ impl Default for ReceiveState {
             stamp: None,
             streams: Vec::new(),
             monitor: DEFAULT_MONITOR,
+            smoothed: None,
         }
     }
 }
@@ -229,13 +235,34 @@ impl ReceiveState {
     pub(crate) fn clear(&mut self) {
         self.streams.clear();
         self.stamp = None;
+        self.smoothed = None;
     }
 }
 impl VoiceConnection {
     /// Change local receive gains without retuning, changing PTT or resetting
     /// decoders. The caller must flush any downstream output queue at this boundary.
+    /// Applied gains/pans slew toward the new targets over the next ~2 mix
+    /// frames (50 units/frame) instead of stepping instantly.
     pub fn set_monitor(&mut self, monitor: Monitor) {
         self.receive.monitor = monitor;
+    }
+
+    /// Advance every radio's smoothed level one tick toward its monitor
+    /// target and return the values to apply this tick.
+    fn smoothed_levels(&mut self) -> [SmoothedLevel; RADIO_COUNT] {
+        const SLEW: f32 = 50.0;
+        let monitor = self.receive.monitor;
+        let smoothed = self.receive.smoothed.get_or_insert_with(|| {
+            monitor.map(|level| SmoothedLevel {
+                gain: level.gain() as f32,
+                pan: level.pan() as f32,
+            })
+        });
+        for (state, level) in smoothed.iter_mut().zip(monitor) {
+            state.gain = approach(state.gain, level.gain() as f32, SLEW);
+            state.pan = approach(state.pan, level.pan() as f32, SLEW);
+        }
+        *smoothed
     }
 
     /// Worker-only 40 ms mono mix: at most one due frame per original speaker.
@@ -259,6 +286,7 @@ impl VoiceConnection {
             channel.fill(0);
         }
         let policy = self.sync_receive()?;
+        let smoothed = self.smoothed_levels();
         let now = Instant::now().duration_since(self.receive.origin);
         let mut sum = [[0i32; OUTPUT_SAMPLES]; CHANNELS];
         let mut decoded = [0; OUTPUT_SAMPLES];
@@ -290,18 +318,23 @@ impl VoiceConnection {
                         });
                     }
                 }
+                let applied = smoothed[frame.metadata.radio];
                 for (channel, sum) in sum.iter_mut().enumerate() {
                     // Mono ignores pan (full gain); stereo tapers per pan.
-                    // Pre-divide by the taper percent so i32 sums cannot
-                    // overflow with the extra factor (final /100 below).
+                    // Gain is percent and taper a fraction; the final /100
+                    // below applies the percent scale once.
                     let taper = if CHANNELS == 1 {
-                        100
+                        1.0
+                    } else if channel == 0 && applied.pan > 0.0 {
+                        1.0 - applied.pan / 100.0
+                    } else if channel == 1 && applied.pan < 0.0 {
+                        1.0 + applied.pan / 100.0
                     } else {
-                        level.taper(channel)
+                        1.0
                     };
-                    if taper > 0 {
+                    if taper > 0.0 && applied.gain > 0.0 {
                         for (total, sample) in sum.iter_mut().zip(decoded) {
-                            *total += i32::from(sample) * gain * taper / 100;
+                            *total += (f32::from(sample) * applied.gain * taper) as i32;
                         }
                     }
                 }
@@ -438,6 +471,7 @@ impl VoiceConnection {
     ) -> Result<Option<Playout>, VoiceError> {
         pcm.fill(0);
         self.sync_receive()?;
+        let smoothed = self.smoothed_levels();
         let now = Instant::now().duration_since(self.receive.origin);
         let next = self
             .receive
@@ -456,9 +490,9 @@ impl VoiceConnection {
             .poll(now, pcm)
             .map_err(VoiceError::Codec)?
             .map(|frame| {
-                let gain = self.receive.monitor[frame.metadata.radio].gain();
+                let gain = smoothed[frame.metadata.radio].gain;
                 for sample in pcm {
-                    *sample = (i32::from(*sample) * gain / 100) as i16;
+                    *sample = (f32::from(*sample) * gain / 100.0) as i16;
                 }
                 Playout {
                     speaker: stream.speaker,
