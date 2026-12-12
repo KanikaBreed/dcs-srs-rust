@@ -89,10 +89,59 @@ impl ControlMessage {
         if bytes.len() > MAX_FRAME_BYTES {
             return Err(ControlError::FrameTooLarge);
         }
-        serde_json::from_slice(bytes).map_err(|err| ControlError::InvalidJson {
-            line: err.line(),
-            column: err.column(),
-        })
+        let mut message: Self =
+            serde_json::from_slice(bytes).map_err(|err| ControlError::InvalidJson {
+                line: err.line(),
+                column: err.column(),
+            })?;
+        message.canonicalize_numbers();
+        Ok(message)
+    }
+
+    /// Rewrite every number in the generic payloads to a stable normal
+    /// form. serde_json's float parser can be 1 ulp off for hard literals
+    /// (found by fuzzing: `8.88888888888889e54` re-encoded as
+    /// `8.888888888888891e54`, which parses to a different f64; another
+    /// literal oscillated between two neighbors indefinitely), which made
+    /// decode→encode→decode drift. Canonicalizing via std's
+    /// correctly-rounded parser plus shortest-form printing is a true
+    /// fixed point, so the first roundtrip is exact and snapshot equality
+    /// is representation-independent. Integers are already canonical in
+    /// valid JSON and pass through untouched.
+    fn canonicalize_numbers(&mut self) {
+        fn number(value: &serde_json::Number) -> serde_json::Number {
+            if value.is_i64() || value.is_u64() {
+                return value.clone();
+            }
+            // Reparse the stored text with std's correctly-rounded float
+            // parser, then store ryu's shortest form of that exact f64.
+            // Correct parsing and shortest printing are precise inverses,
+            // so this is a fixed point. (serde_json's own float parser is
+            // only approximately rounded and can oscillate between two
+            // neighboring f64s across print/reparse cycles, which no
+            // finite iteration of it can stabilize.)
+            let Ok(float) = value.to_string().parse::<f64>() else {
+                return value.clone();
+            };
+            serde_json::Number::from_f64(float).unwrap_or_else(|| value.clone())
+        }
+        fn walk(value: &mut Value) {
+            match value {
+                Value::Number(n) => *n = number(n),
+                Value::Array(items) => items.iter_mut().for_each(walk),
+                Value::Object(entries) => entries.values_mut().for_each(walk),
+                _ => {}
+            }
+        }
+        if let Some(client) = &mut self.client {
+            client.values_mut().for_each(walk);
+        }
+        if let Some(clients) = &mut self.clients {
+            for client in clients {
+                client.values_mut().for_each(walk);
+            }
+        }
+        self.extensions.values_mut().for_each(walk);
     }
 
     /// Serialize into a bounded buffer and append exactly one LF terminator.
