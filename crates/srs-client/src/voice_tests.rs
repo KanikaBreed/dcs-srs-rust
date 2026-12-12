@@ -710,9 +710,7 @@ async fn stereo_routes_once_per_speaker_and_mono_preserves_all_radios() {
                 2 => 0,
                 _ => 100,
             });
-        levels[2] = RadioLevel::new(25, sequence == 3)
-            .unwrap()
-            .with_pan(100);
+        levels[2] = RadioLevel::new(25, sequence == 3).unwrap().with_pan(100);
         voice.set_monitor(levels); // Applies to already buffered frames, without another decode.
         tokio::time::advance(Duration::from_millis(if sequence == 1 { 80 } else { 40 })).await;
         let mix = if sequence == 4 {

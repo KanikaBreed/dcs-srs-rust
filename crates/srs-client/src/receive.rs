@@ -294,7 +294,11 @@ impl VoiceConnection {
                     // Mono ignores pan (full gain); stereo tapers per pan.
                     // Pre-divide by the taper percent so i32 sums cannot
                     // overflow with the extra factor (final /100 below).
-                    let taper = if CHANNELS == 1 { 100 } else { level.taper(channel) };
+                    let taper = if CHANNELS == 1 {
+                        100
+                    } else {
+                        level.taper(channel)
+                    };
                     if taper > 0 {
                         for (total, sample) in sum.iter_mut().zip(decoded) {
                             *total += i32::from(sample) * gain * taper / 100;
