@@ -49,6 +49,7 @@ pub struct Config {
     pub radios: [Radio; RADIO_COUNT],
     pub monitor: Monitor,
     pub master: srs_toc::MasterLevels,
+    pub vox: srs_toc::VoxSettings,
     pub retry: bool,
 }
 impl Config {
@@ -76,6 +77,7 @@ impl Config {
             radios: disabled_radios(),
             monitor: DEFAULT_MONITOR,
             master: srs_toc::MasterLevels::default(),
+            vox: srs_toc::VoxSettings::default(),
             retry: false,
         })
     }
@@ -141,6 +143,7 @@ pub struct Handle {
     pub edits: mpsc::Sender<Edit>,
     pub monitor: watch::Sender<Monitor>,
     pub master: watch::Sender<srs_toc::MasterLevels>,
+    pub vox: watch::Sender<srs_toc::VoxSettings>,
     pub view: watch::Receiver<Snapshot>,
     thread: Option<JoinHandle<()>>,
 }
@@ -150,6 +153,7 @@ impl Handle {
         let (input, inputs) = watch::channel(initial);
         let (monitor, levels) = watch::channel(config.monitor);
         let (master, master_levels) = watch::channel(config.master);
+        let (vox, vox_settings) = watch::channel(config.vox);
         let (edits, requests) = mpsc::channel(1);
         let (view, receiver) = watch::channel(Snapshot {
             radios: config.radios.clone(),
@@ -167,7 +171,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, levels, master_levels, &view) => result,
+                            result = reconnecting(config, inputs, requests, levels, master_levels, vox_settings, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -186,6 +190,7 @@ impl Handle {
             edits,
             monitor,
             master,
+            vox,
             view: receiver,
             thread: Some(thread),
         })
@@ -247,11 +252,12 @@ async fn reconnecting(
     mut edits: mpsc::Receiver<Edit>,
     mut monitor: watch::Receiver<Monitor>,
     master: watch::Receiver<srs_toc::MasterLevels>,
+    vox: watch::Receiver<srs_toc::VoxSettings>,
     view: &watch::Sender<Snapshot>,
 ) -> Result<(), Problem> {
     if !config.retry {
         // Do not retain a second password copy for a non-retrying session.
-        return connected(config, inputs, &mut edits, monitor, master, view).await;
+        return connected(config, inputs, &mut edits, monitor, master, vox, view).await;
     }
     let mut delays = RETRY_DELAYS.into_iter().enumerate();
     loop {
@@ -266,6 +272,7 @@ async fn reconnecting(
             &mut edits,
             monitor.clone(),
             master.clone(),
+            vox.clone(),
             view,
         )
         .await;
@@ -294,6 +301,7 @@ async fn connected(
     edits: &mut mpsc::Receiver<Edit>,
     mut monitor: watch::Receiver<Monitor>,
     mut master: watch::Receiver<srs_toc::MasterLevels>,
+    mut vox: watch::Receiver<srs_toc::VoxSettings>,
     view: &watch::Sender<Snapshot>,
 ) -> Result<(), Problem> {
     view.send_modify(|s| {
@@ -343,6 +351,7 @@ async fn connected(
     let (mut controller, events) = srs_toc::controls();
     controller.set_monitor(config.monitor);
     controller.set_master_levels(*master.borrow_and_update());
+    controller.set_vox(*vox.borrow_and_update());
     let mut current_monitor = config.monitor;
     let (status_tx, status) = srs_toc::status_channel();
     let (radios_tx, radios) = watch::channel(session.radios().clone());
@@ -358,6 +367,7 @@ async fn connected(
         Some(details_tx),
     );
     let drive = async {
+        let mut last_selected = usize::MAX;
         let mut lease = Lease::default();
         lease.update(*inputs.borrow_and_update(), false, Instant::now());
         let mut released = true;
@@ -371,9 +381,16 @@ async fn connected(
             if master.has_changed().unwrap_or(false) {
                 controller.set_master_levels(*master.borrow_and_update());
             }
+            if vox.has_changed().unwrap_or(false) {
+                controller.set_vox(*vox.borrow_and_update());
+            }
             let current = *status.borrow();
             let ready = matches!(current.phase, Phase::Receiving | Phase::Transmitting);
             let intent = *inputs.borrow_and_update();
+            if intent.selected != last_selected {
+                last_selected = intent.selected;
+                controller.set_selected(intent.selected);
+            }
             let permitted = ready
                 && intent.radio.is_none_or(|slot| {
                     radios
@@ -407,6 +424,7 @@ async fn connected(
                 changed = inputs.changed() => { if changed.is_err() { return Ok(()); } },
                 _ = monitor.changed() => { current_monitor = *monitor.borrow_and_update(); controller.set_monitor(current_monitor); },
                 _ = master.changed() => { controller.set_master_levels(*master.borrow_and_update()); },
+                _ = vox.changed() => { controller.set_vox(*vox.borrow_and_update()); },
                 edit = edits.recv() => {
                     let Some(edit) = edit else { return Ok(()); };
                     let _ = controller.release();
@@ -471,6 +489,7 @@ mod tests {
             generation: 0,
             radio: None,
             at: Instant::now(),
+            selected: 1,
         }
     }
     #[tokio::test]
@@ -497,10 +516,11 @@ mod tests {
         let (_edit, edits) = mpsc::channel(1);
         let (_monitor, monitor) = watch::channel(DEFAULT_MONITOR);
         let (_master, master) = watch::channel(srs_toc::MasterLevels::default());
+        let (_vox, vox) = watch::channel(srs_toc::VoxSettings::default());
         let (view, _) = watch::channel(Snapshot::default());
         let began = Instant::now();
         assert_eq!(
-            reconnecting(config, inputs, edits, monitor, master, &view).await,
+            reconnecting(config, inputs, edits, monitor, master, vox, &view).await,
             Err(Problem::Network)
         );
         assert_eq!(server.await.unwrap(), 4);
@@ -531,9 +551,10 @@ mod tests {
         let (_edit, edits) = mpsc::channel(1);
         let (_monitor, monitor) = watch::channel(DEFAULT_MONITOR);
         let (_master, master) = watch::channel(srs_toc::MasterLevels::default());
+        let (_vox, vox) = watch::channel(srs_toc::VoxSettings::default());
         let (view, _) = watch::channel(Snapshot::default());
         assert_eq!(
-            reconnecting(config, inputs, edits, monitor, master, &view).await,
+            reconnecting(config, inputs, edits, monitor, master, vox, &view).await,
             Err(Problem::Authenticate)
         );
         assert_eq!(view.borrow().retry_attempt, 0);
@@ -631,6 +652,7 @@ mod tests {
                 generation: 0,
                 radio: None,
                 at: Instant::now(),
+                selected: 1,
             },
         )
         .ok()

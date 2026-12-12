@@ -6,7 +6,7 @@ use srs_device::bridge::{
     CaptureCallback, PlaybackCallback, StopSignal, capture_bridge, playback_bridge,
 };
 use srs_protocol::voice::{ClientId, Frequency, Modulation, VoicePacket};
-use srs_toc::{Controller, Error, Phase, Status};
+use srs_toc::{Controller, Error, Phase, Status, VoxSettings};
 use std::{net::SocketAddr, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -138,8 +138,11 @@ impl Harness {
         self.phase(Phase::Transmitting).await;
     }
     async fn feed(&mut self, blocks: usize) {
+        self.feed_amplitude(blocks, 0.3).await;
+    }
+    async fn feed_amplitude(&mut self, blocks: usize, amplitude: f32) {
         let pcm: [f32; 480] = std::array::from_fn(|i| {
-            0.3 * (std::f32::consts::TAU * 700.0 * i as f32 / 48000.0).sin()
+            amplitude * (std::f32::consts::TAU * 700.0 * i as f32 / 48000.0).sin()
         });
         for _ in 0..blocks {
             self.input.process(&pcm, Instant::now().into_std());
@@ -839,4 +842,45 @@ async fn stalled_output_stops_transmission_despite_healthy_capture_and_held_inpu
     while h.udp.try_recv_from(&mut bytes).is_ok() {}
     h.feed(4).await;
     assert!(h.udp.try_recv_from(&mut bytes).is_err());
+}
+#[tokio::test]
+async fn vox_triggers_on_loud_frames_holds_then_releases() {
+    let mut h = Harness::new(false).await;
+    let owner = h.owner.as_mut().unwrap();
+    owner.set_selected(1);
+    owner.set_vox(VoxSettings::new(true, -40, 300).unwrap());
+    // Silence must not trigger transmission. Feed enough blocks for
+    // several frames to assemble while feeding (the first feeds before
+    // the monitor permit begins are discarded by design).
+    h.feed_amplitude(12, 0.0).await;
+    // No sleep here: keep feeding continuous so partially assembled frames
+    // stay within the 80 ms capture-age bound, as with real callbacks.
+    let mut byte = [0; 8192];
+    assert_eq!(h.status.borrow().phase, Phase::Receiving);
+    assert!(h.udp.try_recv_from(&mut byte).is_err());
+    // A loud frame starts VOX transmission on the selected radio.
+    h.feed(4).await;
+    let packet = h.packet().await;
+    let wire = VoicePacket::decode(&packet).unwrap();
+    assert_eq!(wire.frequencies[0].hz, 251e6);
+    assert_eq!(wire.packet_number, 1);
+    h.phase(Phase::Transmitting).await;
+    // Continued loud frames keep sending; silence past the hold releases.
+    h.feed(8).await;
+    h.feed_amplitude(40, 0.0).await;
+    h.phase(Phase::Receiving).await;
+    // Manual PTT still works while VOX is enabled.
+    h.press().await;
+    h.feed(4).await;
+    let packet = h.packet().await;
+    assert_eq!(VoicePacket::decode(&packet).unwrap().packet_number, 2);
+    h.owner.as_mut().unwrap().release().unwrap();
+    h.phase(Phase::Receiving).await;
+    // Disabling VOX stops monitoring entirely.
+    h.owner.as_mut().unwrap().set_vox(VoxSettings::default());
+    while h.udp.try_recv_from(&mut byte).is_ok() {}
+    h.feed(8).await;
+    sleep(Duration::from_millis(100)).await;
+    assert!(h.udp.try_recv_from(&mut byte).is_err());
+    h.stop().await;
 }

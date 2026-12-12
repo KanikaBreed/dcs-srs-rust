@@ -3,7 +3,7 @@
 pub mod held;
 mod input;
 pub mod observation;
-pub use input::{Controller, INPUT_LEASE, InputEvents, MasterLevels, controls};
+pub use input::{Controller, INPUT_LEASE, InputEvents, MasterLevels, VoxSettings, controls};
 use srs_audio::{Encoder, MAX_OPUS_BYTES, OUTPUT_SAMPLES};
 use srs_client::{
     Event, Session,
@@ -90,6 +90,25 @@ pub fn status_channel() -> (watch::Sender<Status>, watch::Receiver<Status>) {
     watch::channel(Status::default())
 }
 
+/// RMS level in dBFS for VOX detection on the raw captured frame (before
+/// microphone gain), clamped to [-96, 0]. Silence is -96.
+fn frame_dbfs(samples: &[i16]) -> f64 {
+    if samples.is_empty() {
+        return -96.0;
+    }
+    let sum: f64 = samples
+        .iter()
+        .map(|s| {
+            let v = f64::from(*s) / 32768.0;
+            v * v
+        })
+        .sum();
+    if sum == 0.0 {
+        return -96.0;
+    }
+    (20.0 * (sum / samples.len() as f64).sqrt().log10()).clamp(-96.0, 0.0)
+}
+
 /// Linear percent scaling with saturation (100 = unity). Runs on the worker
 /// before encoding/enqueueing only; never in a device callback.
 fn scale_samples(samples: &mut [i16], percent: u32) {
@@ -106,6 +125,11 @@ struct Worker<'a> {
     capture: &'a mut CaptureReader,
     playback: &'a mut PlaybackWriter,
     permit: Option<CapturePermit>,
+    /// Monitoring permit held while VOX listens for speech (not transmitting).
+    vox_permit: Option<CapturePermit>,
+    /// True while the current transmission permit was started by VOX (the
+    /// hold timer, not a manual intent, ends it).
+    vox_tx: bool,
     status: watch::Sender<Status>,
     stats: Status,
 }
@@ -113,6 +137,8 @@ impl Worker<'_> {
     fn release(&mut self) -> Result<(), Error> {
         self.capture.release();
         self.permit = None;
+        self.vox_permit = None;
+        self.vox_tx = false;
         if let Some(voice) = &mut self.voice {
             voice.release_ptt();
         }
@@ -137,6 +163,7 @@ impl Worker<'_> {
         mut departed: mpsc::Receiver<ClientId>,
         mut monitor: watch::Receiver<Monitor>,
         mut master: watch::Receiver<input::MasterLevels>,
+        mut vox: watch::Receiver<input::VoxSettings>,
     ) -> Result<Status, Error> {
         let capture_signal = self.capture.stop_signal();
         let playback_signal = self.playback.stop_signal();
@@ -160,6 +187,8 @@ impl Worker<'_> {
             .ok_or(VoiceError::NotReady)?
             .set_monitor(levels);
         let mut master_levels = *master.borrow_and_update();
+        let mut vox_settings = *vox.borrow_and_update();
+        let mut vox_until = Instant::now();
         let mut wall = std::time::SystemTime::now();
         loop {
             let current_wall = std::time::SystemTime::now();
@@ -190,6 +219,18 @@ impl Worker<'_> {
                 // Discard queued audio scaled by the old levels; microphone
                 // gain applies from the next captured frame.
                 self.playback.flush()?;
+            }
+            let latest_vox = *vox.borrow_and_update();
+            if latest_vox != vox_settings {
+                vox_settings = latest_vox;
+                if !vox_settings.enabled {
+                    if self.vox_tx {
+                        self.release()?;
+                    } else if self.permit.is_none() {
+                        self.vox_permit = None;
+                        self.capture.release();
+                    }
+                }
             }
             let revision = self
                 .voice
@@ -223,7 +264,10 @@ impl Worker<'_> {
                     self.publish();
                 }
             }
+            // Manual transmissions end with their intent lease; VOX
+            // transmissions end on their hold timer (below) instead.
             if self.permit.is_some()
+                && !self.vox_tx
                 && (intent.held.is_none_or(|(_, until)| until <= now)
                     || !self
                         .voice
@@ -235,25 +279,112 @@ impl Worker<'_> {
             if let Some(permit) = &self.permit {
                 self.capture.renew(permit, now.into_std())?;
                 if let Some(frame) = self.capture.next_frame(permit, now.into_std())? {
+                    // VOX hold: loud frames extend the hold; once quiet past
+                    // the hold, release without encoding the silent tail.
+                    let mut vox_stop = false;
+                    if self.vox_tx {
+                        if frame_dbfs(&frame.samples) >= f64::from(vox_settings.threshold_db) {
+                            vox_until =
+                                now + Duration::from_millis(u64::from(vox_settings.hold_ms));
+                        } else if now >= vox_until {
+                            vox_stop = true;
+                        }
+                    }
+                    if vox_stop {
+                        self.release()?;
+                    } else {
+                        let mut samples = frame.samples;
+                        scale_samples(&mut samples, u32::from(master_levels.mic_percent));
+                        let n = encoder.encode(&samples, &mut encoded)?;
+                        self.capture
+                            .validate_frame(&frame, Instant::now().into_std())?;
+                        let expires = Instant::from_std(frame.captured_at + CAPTURE_MAX_AGE);
+                        let sent = send_current(
+                            self.voice.as_mut().ok_or(VoiceError::NotReady)?,
+                            &mut inputs,
+                            (&capture_signal, &playback_signal),
+                            generation,
+                            expires,
+                            &encoded[..n],
+                            self.vox_tx.then_some(vox_until),
+                        )
+                        .await?;
+                        if sent {
+                            self.stats.sent_frames += 1;
+                        } else {
+                            self.release()?;
+                        }
+                    }
+                }
+            }
+            // VOX monitoring: while not transmitting, listen on a separate
+            // permit and start transmission on the selected radio when a
+            // frame crosses the threshold. Manual PTT (above) always wins:
+            // its generation-change path releases VOX state first.
+            // Monitoring failures (e.g. a frame aged out during a scheduling
+            // stall) only drop the monitor permit and re-begin next tick;
+            // they must never terminate the session.
+            if self.permit.is_none() && vox_settings.enabled {
+                if self.vox_permit.is_none() {
+                    self.vox_permit = Some(self.capture.begin(now.into_std())?);
+                }
+                let mut triggered = None;
+                if let Some(monitor) = &self.vox_permit {
+                    match self.capture.renew(monitor, now.into_std()) {
+                        Ok(()) => match self.capture.next_frame(monitor, now.into_std()) {
+                            Ok(Some(frame)) => {
+                                let level = frame_dbfs(&frame.samples);
+                                if level >= f64::from(vox_settings.threshold_db) {
+                                    triggered = Some(frame);
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(_) => self.vox_permit = None,
+                        },
+                        Err(_) => self.vox_permit = None,
+                    }
+                }
+                if let Some(frame) = triggered
+                    && self
+                        .capture
+                        .validate_frame(&frame, Instant::now().into_std())
+                        .is_ok()
+                {
+                    // Encode the triggering frame while the monitor permit
+                    // is still current, then switch permits.
+                    encoder.reset()?;
                     let mut samples = frame.samples;
                     scale_samples(&mut samples, u32::from(master_levels.mic_percent));
                     let n = encoder.encode(&samples, &mut encoded)?;
-                    self.capture
-                        .validate_frame(&frame, Instant::now().into_std())?;
-                    let expires = Instant::from_std(frame.captured_at + CAPTURE_MAX_AGE);
-                    let sent = send_current(
-                        self.voice.as_mut().ok_or(VoiceError::NotReady)?,
-                        &mut inputs,
-                        (&capture_signal, &playback_signal),
-                        generation,
-                        expires,
-                        &encoded[..n],
-                    )
-                    .await?;
-                    if sent {
-                        self.stats.sent_frames += 1;
-                    } else {
-                        self.release()?;
+                    if self
+                        .voice
+                        .as_mut()
+                        .ok_or(VoiceError::NotReady)?
+                        .press_ptt(intent.selected)
+                        .is_ok()
+                    {
+                        self.vox_permit = None;
+                        self.permit = Some(self.capture.begin(now.into_std())?);
+                        self.vox_tx = true;
+                        vox_until = now + Duration::from_millis(u64::from(vox_settings.hold_ms));
+                        self.stats.phase = Phase::Transmitting;
+                        self.publish();
+                        let expires = Instant::from_std(frame.captured_at + CAPTURE_MAX_AGE);
+                        let sent = send_current(
+                            self.voice.as_mut().ok_or(VoiceError::NotReady)?,
+                            &mut inputs,
+                            (&capture_signal, &playback_signal),
+                            generation,
+                            expires,
+                            &encoded[..n],
+                            Some(vox_until),
+                        )
+                        .await?;
+                        if sent {
+                            self.stats.sent_frames += 1;
+                        } else {
+                            self.release()?;
+                        }
                     }
                 }
             }
@@ -352,6 +483,7 @@ async fn send_current(
     generation: u64,
     frame_expires: Instant,
     encoded: &[u8],
+    vox_until: Option<Instant>,
 ) -> Result<bool, Error> {
     let future = voice.send_frame(encoded);
     tokio::pin!(future);
@@ -374,7 +506,15 @@ async fn send_current(
             return Ok(false);
         }
         let intent = *inputs.borrow_and_update();
-        let Some((_, until)) = intent.held.filter(|(_, until)| *until > Instant::now()) else {
+        // Manual sends ride the intent lease; VOX sends (no held intent)
+        // ride their hold deadline instead. Either must be in the future.
+        let until = intent
+            .held
+            .filter(|(_, until)| *until > Instant::now())
+            .map(|(_, until)| until)
+            .or(vox_until)
+            .filter(|until| *until > Instant::now());
+        let Some(until) = until else {
             return Ok(false);
         };
         if intent.generation != generation || Instant::now() >= frame_expires {
@@ -480,6 +620,8 @@ pub async fn run_with_views(
         capture,
         playback,
         permit: None,
+        vox_permit: None,
+        vox_tx: false,
         status,
         stats: Status::default(),
     };
@@ -490,13 +632,33 @@ pub async fn run_with_views(
     tokio::select! {
         biased;
         result = pump(session, sender, inputs.1, radios, details) => { result?; Err(VoiceError::ControlDisconnected.into()) },
-        result = worker.drive(inputs.0, receiver, inputs.2, inputs.3) => result,
+        result = worker.drive(inputs.0, receiver, inputs.2, inputs.3, inputs.4) => result,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::scale_samples;
+    use super::{frame_dbfs, scale_samples};
+
+    #[test]
+    fn frame_levels_measure_dbfs() {
+        assert_eq!(frame_dbfs(&[]), -96.0);
+        assert_eq!(frame_dbfs(&[0; 640]), -96.0);
+        let full = [i16::MAX; 640];
+        assert!(frame_dbfs(&full) > -0.1, "{}", frame_dbfs(&full));
+        let half = [16384; 640];
+        assert!(
+            (frame_dbfs(&half) + 6.03).abs() < 0.1,
+            "{}",
+            frame_dbfs(&half)
+        );
+        let quiet = [100; 640];
+        assert!(
+            (frame_dbfs(&quiet) + 50.3).abs() < 0.2,
+            "{}",
+            frame_dbfs(&quiet)
+        );
+    }
 
     #[test]
     fn scaling_is_linear_and_saturates() {

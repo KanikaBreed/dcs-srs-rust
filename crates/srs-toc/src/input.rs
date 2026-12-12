@@ -66,6 +66,40 @@ pub(crate) struct Intent {
     pub generation: u64,
     pub authorization: Option<u64>,
     pub held: Option<(usize, Instant)>,
+    /// Currently selected radio slot (1..=10 in the 11-slot array where 0 is
+    /// the always-disabled spectator slot), as last published by the UI.
+    /// VOX transmits on this radio; manual PTT uses `held`.
+    pub selected: usize,
+}
+
+/// Local voice-activated transmit settings, applied by the session worker.
+/// Disabled by default; thresholds are validated on construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoxSettings {
+    pub enabled: bool,
+    /// RMS level in dBFS at/above which speech is detected (-60..=-10).
+    pub threshold_db: i8,
+    /// How long transmission continues after the last loud frame (ms).
+    pub hold_ms: u16,
+}
+impl Default for VoxSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            threshold_db: -45,
+            hold_ms: 300,
+        }
+    }
+}
+impl VoxSettings {
+    pub const MAX_HOLD_MS: u16 = 3000;
+    pub fn new(enabled: bool, threshold_db: i8, hold_ms: u16) -> Option<Self> {
+        ((-60..=-10).contains(&threshold_db) && hold_ms <= Self::MAX_HOLD_MS).then_some(Self {
+            enabled,
+            threshold_db,
+            hold_ms,
+        })
+    }
 }
 /// Not cloneable: dropping the sole owner shuts down its session.
 pub struct Controller {
@@ -74,21 +108,25 @@ pub struct Controller {
     configuring: bool,
     monitor: watch::Sender<Monitor>,
     master: watch::Sender<MasterLevels>,
+    vox: watch::Sender<VoxSettings>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
     pub(crate) srs_client::commands::RadioUpdates,
     pub(crate) watch::Receiver<Monitor>,
     pub(crate) watch::Receiver<MasterLevels>,
+    pub(crate) watch::Receiver<VoxSettings>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
         generation: 0,
         authorization: None,
         held: None,
+        selected: 1,
     });
     let (monitor, levels) = watch::channel(DEFAULT_MONITOR);
     let (master, master_levels) = watch::channel(MasterLevels::default());
+    let (vox, vox_settings) = watch::channel(VoxSettings::default());
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -97,8 +135,9 @@ pub fn controls() -> (Controller, InputEvents) {
             configuring: false,
             monitor,
             master,
+            vox,
         },
-        InputEvents(receiver, updates, levels, master_levels),
+        InputEvents(receiver, updates, levels, master_levels, vox_settings),
     )
 }
 impl Controller {
@@ -114,6 +153,20 @@ impl Controller {
     /// microphone gain applies from the next captured frame.
     pub fn set_master_levels(&mut self, levels: MasterLevels) {
         self.master.send_replace(levels);
+    }
+
+    /// Latest local VOX settings. Disabling VOX while it holds a
+    /// transmission releases it immediately in the worker (see drive).
+    pub fn set_vox(&mut self, settings: VoxSettings) {
+        self.vox.send_replace(settings);
+    }
+
+    /// Latest UI-selected radio slot for VOX transmissions. Selection
+    /// alone never presses PTT; the worker reads it on the next loud frame.
+    pub fn set_selected(&mut self, radio: usize) {
+        if radio < srs_client::RADIO_COUNT {
+            self.sender.send_modify(|intent| intent.selected = radio);
+        }
     }
 
     /// Release PTT before changing radio state. A cancelled update leaves this
@@ -170,10 +223,12 @@ impl Controller {
             .checked_add(1)
             .ok_or(Error::InvalidInput)?;
         let authorization = self.sender.borrow().authorization;
+        let selected = self.sender.borrow().selected;
         self.sender.send_replace(Intent {
             generation,
             authorization,
             held: Some((radio, Instant::now() + INPUT_LEASE)),
+            selected,
         });
         Ok(())
     }
@@ -199,10 +254,12 @@ impl Controller {
             .checked_add(1)
             .ok_or(Error::InvalidInput)?;
         let authorization = self.sender.borrow().authorization;
+        let selected = self.sender.borrow().selected;
         self.sender.send_replace(Intent {
             generation,
             authorization,
             held: None,
+            selected,
         });
         Ok(())
     }
@@ -210,7 +267,20 @@ impl Controller {
 
 #[cfg(test)]
 mod tests {
-    use super::MasterLevels;
+    use super::{MasterLevels, VoxSettings};
+
+    #[test]
+    fn vox_settings_validate_ranges() {
+        assert_eq!(
+            VoxSettings::default(),
+            VoxSettings::new(false, -45, 300).unwrap()
+        );
+        assert!(VoxSettings::new(true, -60, 0).is_some());
+        assert!(VoxSettings::new(true, -10, 3000).is_some());
+        assert!(VoxSettings::new(true, -61, 300).is_none());
+        assert!(VoxSettings::new(true, -9, 300).is_none());
+        assert!(VoxSettings::new(true, -45, 3001).is_none());
+    }
 
     #[test]
     fn master_levels_validate_ranges_and_taper() {
