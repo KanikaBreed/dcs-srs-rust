@@ -11,7 +11,14 @@
 *.keystore
 *.p12
 *.p8
+*.pem
+*.key
+*.pfx
+*.cer
+credentials*.json
+**/profiles.json
 *.mobileprovision
+graphify-out/
 .DS_Store
 Thumbs.db
 .vscode/

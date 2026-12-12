@@ -132,6 +132,32 @@ fn frame_limit_includes_json_whitespace_but_excludes_lf() {
 }
 
 #[test]
+fn frame_limit_excludes_crlf_terminator_including_split_cr() {
+    let frame = b"{\"MsgType\":1}";
+    // Whole CRLF at exactly the limit.
+    let mut wire = frame.to_vec();
+    wire.extend_from_slice(b"\r\n");
+    let mut decoder = ControlDecoder::with_limit(frame.len()).unwrap();
+    assert!(decoder.decode(&mut wire.as_slice()).unwrap().is_some());
+    decoder.finish().unwrap();
+    // CR and LF split across reads at exactly the limit.
+    let mut decoder = ControlDecoder::with_limit(frame.len()).unwrap();
+    let mut first = frame.to_vec();
+    first.push(b'\r');
+    assert!(decoder.decode(&mut first.as_slice()).unwrap().is_none());
+    assert!(decoder.decode(&mut &b"\n"[..]).unwrap().is_some());
+    decoder.finish().unwrap();
+    // One JSON byte over the limit still fails even with CRLF.
+    let mut over = frame.to_vec();
+    over.extend_from_slice(b" \r\n");
+    let mut decoder = ControlDecoder::with_limit(frame.len()).unwrap();
+    assert_eq!(
+        decoder.decode(&mut over.as_slice()).unwrap_err(),
+        ControlError::FrameTooLarge
+    );
+}
+
+#[test]
 fn large_unterminated_frames_and_large_encoded_messages_are_bounded() {
     let bytes = vec![b' '; MAX_FRAME_BYTES + 1];
     let mut decoder = ControlDecoder::default();

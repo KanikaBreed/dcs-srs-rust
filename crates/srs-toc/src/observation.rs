@@ -33,11 +33,22 @@ pub struct SessionDetails {
     pub policy: [Option<bool>; POLICY_KEYS.len()],
     pub retransmission_limit: Option<u32>,
 }
-fn display_name(value: &str) -> String {
+/// Strip control and bidi-formatting characters and cap the length, for any
+/// name shown in the UI (peer-supplied or local). Keep the rejected set in
+/// sync with `label()` in srs-desktop's profile validation.
+pub fn display_name(value: &str) -> String {
     value
         .chars()
         .filter(|c| {
-            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            !c.is_control()
+                && !matches!(
+                    *c,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{206f}'
+                )
         })
         .take(80)
         .collect()

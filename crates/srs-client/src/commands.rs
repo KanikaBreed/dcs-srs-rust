@@ -63,7 +63,13 @@ impl RadioControl {
         .await
         .map_err(|_| Error::Timeout)?
         .map_err(|_| Error::Disconnected)?;
-        result.await.map_err(|_| Error::Disconnected)?
+        // The reply wait is bounded too: the session may legitimately be
+        // writing just before expiry, so allow a grace period past it, but a
+        // starved or dead session must not hang the caller indefinitely.
+        timeout_at(expires + Duration::from_secs(10), result)
+            .await
+            .map_err(|_| Error::Timeout)?
+            .map_err(|_| Error::Disconnected)?
     }
 }
 /// A single complete update, validated before any TCP write starts.

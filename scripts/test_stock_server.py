@@ -21,6 +21,9 @@ from test_desktop import verify_desktop
 ROOT = Path(__file__).resolve().parent.parent
 SHA256 = "46268dd35204d04426974f66d25eaddaebbaa6b133a7bd227675fae30ed88127"
 URL = "https://github.com/ciribob/DCS-SimpleRadioStandalone/releases/download/2.4.1.0/SRS-Server-Commandline-Linux"
+# Abort a hostile/corrupt stream long before it can fill the disk; the digest
+# check below only runs on a completed, bounded download.
+MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
 
 
 def verified_binary(path):
@@ -74,12 +77,24 @@ def main():
             if args.server:
                 raise SystemExit("Specified server binary does not exist")
             binary.parent.mkdir(parents=True, exist_ok=True)
-            temporary = binary.with_suffix(".download")
             print("Downloading pinned official SRS 2.4.1.0 Linux server...", flush=True)
-            with urllib.request.urlopen(URL, timeout=60) as source, temporary.open("wb") as target:
-                while block := source.read(1024 * 1024):
-                    target.write(block)
-            verified_binary(temporary)
+            handle, name = tempfile.mkstemp(prefix=".download-", dir=binary.parent)
+            temporary = Path(name)
+            try:
+                downloaded = 0
+                with os.fdopen(handle, "wb") as target, \
+                        urllib.request.urlopen(URL, timeout=60) as source:
+                    while block := source.read(1024 * 1024):
+                        downloaded += len(block)
+                        if downloaded > MAX_DOWNLOAD_BYTES:
+                            raise SystemExit(
+                                "Stock server download exceeded the size bound; "
+                                "refusing it before the digest check")
+                        target.write(block)
+                verified_binary(temporary)
+            except BaseException:
+                temporary.unlink(missing_ok=True)
+                raise
             temporary.replace(binary)
         verified_binary(binary)
         binary.chmod(binary.stat().st_mode | 0o100)
@@ -106,6 +121,20 @@ def main():
         return
     if os.readlink("/proc/self/ns/net") == args.isolated_from:
         raise SystemExit("Refusing to start stock server in the parent's network namespace")
+    # No pid namespace is created, so the unshare parent still lives in the
+    # host namespace: its link must equal the caller's token, not merely
+    # differ from ours. (The loopback-only interface check below remains the
+    # primary guard.)
+    try:
+        parent_namespace = os.readlink(f"/proc/{os.getppid()}/ns/net")
+    except OSError:
+        parent_namespace = None
+    if parent_namespace is not None and parent_namespace != args.isolated_from:
+        raise SystemExit("Parent is not in the expected host network namespace; refusing to run")
+    # Test children (stock server, probes) must not inherit loader or
+    # interpreter hijack variables from the operator environment.
+    for variable in ("LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH"):
+        os.environ.pop(variable, None)
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     # A fresh namespace must have only loopback, with no route to the host/LAN.
     interfaces = {name for _, name in socket.if_nameindex()}

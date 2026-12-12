@@ -1,5 +1,12 @@
 //! CPAL desktop adapter. Uses default host (WASAPI, ALSA, CoreAudio), no automatic
 //! device switching/restart. Error or route-change callbacks stop the bridge.
+//!
+//! Callback closures sample `Instant::now()` at invocation. That is a fast
+//! monotonic-clock read on supported platforms (no allocation, locking, or
+//! I/O), used because CPAL callback-information timestamps live in a
+//! backend-specific domain. The bridge compensates by stamping the first
+//! sample of a chunk one chunk-duration early (see `bridge`), so capture
+//! age/lease checks stay conservative.
 use crate::{
     Error,
     bridge::{self, CaptureReader, PlaybackWriter, StopSignal},
@@ -8,7 +15,10 @@ use cpal::{
     SampleFormat, Stream, StreamConfig, SupportedStreamConfig, SupportedStreamConfigRange,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Direction {
@@ -32,15 +42,17 @@ pub fn devices(direction: Direction) -> Result<Vec<DeviceInfo>, Error> {
         Direction::Input => host.input_devices()?.collect(),
         Direction::Output => host.output_devices()?.collect(),
     };
-    devices
+    // One broken virtual device must not hide every other device: skip
+    // entries whose id/description cannot be read.
+    Ok(devices
         .into_iter()
-        .map(|device| {
-            Ok(DeviceInfo {
-                id: device.id()?.to_string(),
-                name: device.description()?.name().to_owned(),
+        .filter_map(|device| {
+            Some(DeviceInfo {
+                id: device.id().ok()?.to_string(),
+                name: device.description().ok()?.name().to_owned(),
             })
         })
-        .collect()
+        .collect())
 }
 fn select(selection: &str, direction: Direction) -> Result<cpal::Device, Error> {
     let host = cpal::default_host();
@@ -80,10 +92,30 @@ pub fn choose_config(
                 SampleFormat::I16 => 2,
                 _ => 0,
             };
+            // Buffer feasibility: prefer ranges that include the preferred
+            // 10 ms callback, then ranges whose maximum stays within the
+            // bridge chunk bound. Unknown sizes rank last. (Oversized
+            // well-formed callbacks are chunked by the bridge, so an
+            // infeasible range is a preference, never a rejection.)
+            let buffer_rank = match r.buffer_size() {
+                cpal::SupportedBufferSize::Range { min, max }
+                    if *min <= bridge::BLOCK_SAMPLES as u32
+                        && *max >= bridge::BLOCK_SAMPLES as u32 =>
+                {
+                    2
+                }
+                cpal::SupportedBufferSize::Range { max, .. }
+                    if *max <= bridge::MAX_CALLBACK_FRAMES as u32 =>
+                {
+                    1
+                }
+                _ => 0,
+            };
             // Playback must preserve headphone routing when any supported stereo
             // format exists. Capture retains its format-first selection policy.
             (
                 u8::from(matches!(direction, Direction::Output) && r.channels() == 2),
+                buffer_rank,
                 format + u8::from(r.channels() == preferred_channels),
             )
         })
@@ -92,7 +124,8 @@ pub fn choose_config(
 fn stream_config(supported: &SupportedStreamConfig) -> StreamConfig {
     let mut config = supported.config();
     // Request 10 ms only if the backend advertises that exact size. Otherwise
-    // use its default; callbacks enforce a separate 100 ms upper bound.
+    // use its default; the bridge processes oversized well-formed callbacks
+    // in bounded chunks rather than rejecting them.
     if let cpal::SupportedBufferSize::Range { min, max } = *supported.buffer_size()
         && min <= bridge::BLOCK_SAMPLES as u32
         && max >= bridge::BLOCK_SAMPLES as u32
@@ -114,6 +147,7 @@ pub struct Input {
     reader: CaptureReader,
     signal: StopSignal,
     format: Format,
+    started: AtomicBool,
 }
 impl Input {
     /// Build a paused stream; `start` explicitly activates the device. Capture
@@ -153,17 +187,36 @@ impl Input {
             reader,
             signal,
             format: format(&supported),
+            started: AtomicBool::new(false),
         })
     }
+    /// Idempotent: a repeat call on an already-started stream is a no-op
+    /// success, never a second native `play()` that could spuriously fail.
     pub fn start(&self) -> Result<(), Error> {
         if self.signal.is_stopped() {
             return Err(Error::Stopped);
         }
+        if self.started.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
         self.signal.monitor_callbacks(Instant::now())?;
-        self.stream.play().map_err(|error| {
+        if let Err(error) = self.stream.play() {
             self.signal.stop();
-            error.into()
-        })
+            self.started.store(false, Ordering::SeqCst);
+            return Err(error.into());
+        }
+        Ok(())
+    }
+    pub fn is_started(&self) -> bool {
+        self.started.load(Ordering::SeqCst)
+    }
+    /// Stop the bridge and pause the native stream without dropping this
+    /// handle (which would also release the device). Terminal bridge errors
+    /// still require dropping and recreating the stream to recover.
+    pub fn stop(&self) {
+        self.signal.stop();
+        let _ = self.stream.pause();
+        self.started.store(false, Ordering::SeqCst);
     }
     pub fn reader(&mut self) -> &mut CaptureReader {
         &mut self.reader
@@ -186,6 +239,7 @@ pub struct Output {
     writer: PlaybackWriter,
     signal: StopSignal,
     format: Format,
+    started: AtomicBool,
 }
 impl Output {
     pub fn open(selection: &str) -> Result<Self, Error> {
@@ -222,17 +276,33 @@ impl Output {
             writer,
             signal,
             format: format(&supported),
+            started: AtomicBool::new(false),
         })
     }
+    /// Idempotent: see `Input::start`.
     pub fn start(&self) -> Result<(), Error> {
         if self.signal.is_stopped() {
             return Err(Error::Stopped);
         }
+        if self.started.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
         self.signal.monitor_callbacks(Instant::now())?;
-        self.stream.play().map_err(|error| {
+        if let Err(error) = self.stream.play() {
             self.signal.stop();
-            error.into()
-        })
+            self.started.store(false, Ordering::SeqCst);
+            return Err(error.into());
+        }
+        Ok(())
+    }
+    pub fn is_started(&self) -> bool {
+        self.started.load(Ordering::SeqCst)
+    }
+    /// Stop the bridge and pause the native stream; see `Input::stop`.
+    pub fn stop(&self) {
+        self.signal.stop();
+        let _ = self.stream.pause();
+        self.started.store(false, Ordering::SeqCst);
     }
     pub fn writer(&mut self) -> &mut PlaybackWriter {
         &mut self.writer

@@ -34,6 +34,11 @@ pub struct Reception {
     pub decryptable: bool,
 }
 
+/// Standalone SRS exposes 11 radio slots. `match_radio` scans at most this
+/// many leading radios; longer slices are truncated by contract, matching the
+/// client's fixed slot array.
+pub const MAX_RECEIVE_RADIOS: usize = 11;
+
 pub fn frequency_matches(a: f64, b: f64) -> bool {
     a.is_finite() && b.is_finite() && a >= 0.0 && b >= 0.0 && (a - b).abs() < 500.0
 }
@@ -56,7 +61,7 @@ pub fn match_radio(
         return None;
     }
     let mut fallback = None;
-    for (slot, radio) in radios.iter().take(11).enumerate() {
+    for (slot, radio) in radios.iter().take(MAX_RECEIVE_RADIOS).enumerate() {
         if radio.modulation == Modulation::DISABLED {
             continue;
         }

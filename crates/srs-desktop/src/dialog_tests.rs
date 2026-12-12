@@ -106,10 +106,10 @@ async fn result(worker: &Worker) -> Result<Data, StoreError> {
 #[ignore = "requires test_native_dialogs.py private D-Bus"]
 async fn private_native_chooser_cancel_export_import_and_conflicts() {
     assert_eq!(std::env::var("SRS_PRIVATE_CHOOSER").as_deref(), Ok("1"));
+    let bus_address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap();
     assert!(
-        std::env::var("DBUS_SESSION_BUS_ADDRESS")
-            .unwrap()
-            .contains("/tmp/dbus-")
+        bus_address.contains("/tmp/dbus-") || bus_address.contains("srs-test-bus-"),
+        "chooser test must run on the private test bus, got {bus_address}"
     );
     let choices = Arc::new(Mutex::new(VecDeque::new()));
     let _service = zbus::connection::Builder::session()

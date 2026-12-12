@@ -5,7 +5,10 @@
 //! A caller-driven session: keep polling `next_event` to receive updates and send
 //! periodic radio refreshes. No detached tasks, unbounded event queues, device I/O, or
 //! automatic reconnect. Dropping a session closes TCP. Cancelling a pending
-//! public async operation also closes TCP; reconnect with a new session.
+//! public async operation also closes TCP; reconnect with a new session. The
+//! sole exception is `open_voice` registration, which takes no transport:
+//! cancelling it closes only the pending UDP registration (and supersedes any
+//! previous voice connection, fail-closed).
 
 pub mod commands;
 mod model;
@@ -19,7 +22,16 @@ use srs_protocol::{
     control::{ControlError, ControlMessage, MessageType},
     voice::{ClientId, Modulation},
 };
-use std::{collections::BTreeMap, fmt, net::SocketAddr, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 use transport::Transport;
@@ -150,6 +162,8 @@ pub struct Session {
     refresh_at: Instant,
     address: SocketAddr,
     voice_authorization: watch::Sender<voice::Authorization>,
+    /// Incremented by every `open_voice` call; only the newest epoch may send.
+    voice_epoch: Arc<AtomicU64>,
 }
 
 impl Session {
@@ -181,6 +195,7 @@ impl Session {
             refresh_at: Instant::now() + REFRESH_INTERVAL,
             address,
             voice_authorization: watch::channel(voice::Authorization::disabled()).0,
+            voice_epoch: Arc::new(AtomicU64::new(0)),
         };
         transport.send(&session.message(MessageType::SYNC)).await?;
         loop {
@@ -220,22 +235,34 @@ impl Session {
         self.clients.clear();
         self.client_sizes.clear();
         self.roster_bytes = 0;
+        self.settings.clear();
+        self.server_version = None;
         self.publish_voice_authorization();
     }
 
     /// Register UDP for this exact TCP session. Registration establishes server
     /// reachability, not coalition permission. PTT still requires authenticated,
     /// enabled radio state; control disconnect/cancellation invalidates it.
+    /// Only one voice connection is active per session: starting a registration
+    /// supersedes any previous connection immediately (fail-closed, even if this
+    /// registration is then cancelled or fails), so stale sockets cannot reuse
+    /// sequence numbers or flap the server's UDP endpoint.
     pub async fn open_voice(&self) -> Result<voice::VoiceConnection, voice::VoiceError> {
         let transport = self
             .transport
             .as_ref()
             .ok_or(voice::VoiceError::ControlDisconnected)?;
+        let epoch = self
+            .voice_epoch
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
         voice::VoiceConnection::register(
             self.address,
             self.identity.id,
             self.voice_authorization.subscribe(),
             transport.liveness(),
+            Arc::clone(&self.voice_epoch),
+            epoch,
             self.options.operation_timeout,
         )
         .await
@@ -247,8 +274,12 @@ impl Session {
         // Never recycle a held-PTT revision, even in the theoretical overflow case.
         if let Some(revision) = previous.checked_add(1) {
             authorization.revision = revision;
-            if self.coalition.is_some() {
-                authorization.receive = self.receive_policy().ok();
+            // Fail closed as a whole: if the receive policy cannot be built,
+            // publish no transmit channels either.
+            if self.coalition.is_some()
+                && let Ok(policy) = self.receive_policy()
+            {
+                authorization.receive = Some(policy);
                 for (slot, radio) in self.radios.iter().enumerate() {
                     if radio.modulation != Modulation::DISABLED
                         && (radio.modulation == Modulation::INTERCOM
@@ -313,9 +344,21 @@ impl Session {
                     .ok_or(Error::InvalidMessage)?;
                 self.coalition = Coalition::parse(coalition)?;
                 // A settings change received during login takes precedence.
-                if !self.setting_bool("EXTERNAL_AWACS_MODE", false)? {
-                    self.coalition = None;
-                    return Err(Error::EamDisabled);
+                // Disabled EAM behaves exactly like the pre-send check: the
+                // spectator stays connected. A malformed setting fails closed
+                // and drops the transport.
+                match self.setting_bool("EXTERNAL_AWACS_MODE", false) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.coalition = None;
+                        self.transport = Some(transport);
+                        self.publish_voice_authorization();
+                        return Err(Error::EamDisabled);
+                    }
+                    Err(error) => {
+                        self.coalition = None;
+                        return Err(error);
+                    }
                 }
                 self.transport = Some(transport);
                 self.publish_voice_authorization();
@@ -412,10 +455,11 @@ impl Session {
                     .await?;
                 self.refresh_at = Instant::now() + REFRESH_INTERVAL;
             }
+            // Local edits are polled before inbound messages: a continuously
+            // ready socket must not starve a queued edit (see RadioControl).
             let message = tokio::select! {
                 biased;
                 _ = tokio::time::sleep_until(self.refresh_at) => continue,
-                message = transport.receive() => message,
                 request = async {
                     match updates.as_mut() {
                         Some(updates) => updates.0.recv().await,
@@ -439,6 +483,7 @@ impl Session {
                     self.transport = Some(transport);
                     return Ok(Event::LocalRadioUpdate);
                 },
+                message = transport.receive() => message,
             };
 
             let event = self.apply(message?)?;
@@ -468,13 +513,40 @@ impl Session {
         message
     }
 
-    fn setting_bool(&self, key: &str, default: bool) -> Result<bool, Error> {
-        match self.settings.get(key).map(|v| v.trim()) {
+    fn setting_bool_in(
+        settings: &BTreeMap<String, String>,
+        key: &str,
+        default: bool,
+    ) -> Result<bool, Error> {
+        match settings.get(key).map(|v| v.trim()) {
             None => Ok(default),
             Some(v) if v.eq_ignore_ascii_case("true") => Ok(true),
             Some(v) if v.eq_ignore_ascii_case("false") => Ok(false),
             _ => Err(Error::InvalidMessage),
         }
+    }
+
+    fn setting_bool(&self, key: &str, default: bool) -> Result<bool, Error> {
+        Self::setting_bool_in(&self.settings, key, default)
+    }
+
+    /// One parser for both paths: trimmed, signed (upstream `int.TryParse`
+    /// semantics), missing is `None`. Received values that fail to parse are
+    /// session errors; local validation treats unparseable as denying
+    /// retransmission (`retransmit_allowed`), never as enabling it.
+    fn retransmit_limit(settings: &BTreeMap<String, String>) -> Result<Option<i64>, Error> {
+        match settings.get("RETRANSMISSION_NODE_LIMIT") {
+            None => Ok(None),
+            Some(value) => value
+                .trim()
+                .parse::<i64>()
+                .map(Some)
+                .map_err(|_| Error::InvalidMessage),
+        }
+    }
+
+    fn retransmit_allowed(settings: &BTreeMap<String, String>) -> bool {
+        matches!(Self::retransmit_limit(settings), Ok(Some(limit)) if limit > 0)
     }
 
     fn validate_radios(&self, radios: &[Radio; RADIO_COUNT]) -> Result<(), Error> {
@@ -489,13 +561,7 @@ impl Session {
                 && !self.setting_bool("ALLOW_RADIO_ENCRYPTION", true)?)
                 || (radio.intercom_unit_id != 0
                     && !self.setting_bool("ALLOW_INSTRUCTOR_MODE", false)?)
-                || (radio.retransmit
-                    && self
-                        .settings
-                        .get("RETRANSMISSION_NODE_LIMIT")
-                        .and_then(|v| v.parse::<u32>().ok())
-                        .unwrap_or(0)
-                        == 0)
+                || (radio.retransmit && !Self::retransmit_allowed(&self.settings))
             {
                 return Err(Error::PolicyDenied);
             }
@@ -510,6 +576,28 @@ impl Session {
         let was_authenticated = self.coalition.is_some();
         let mut radios_adjusted = false;
         let mut receive_changed = false;
+        // Validate message-level invariants before committing any settings or
+        // roster side effects below, so a rejected message leaves the last
+        // good snapshot intact.
+        if message.message_type == MessageType::SYNC {
+            let text = message
+                .version
+                .as_deref()
+                .ok_or(Error::IncompatibleVersion)?;
+            if version(text)? < version(MINIMUM_SERVER_VERSION)? {
+                return Err(Error::IncompatibleVersion);
+            }
+            if message
+                .clients
+                .as_ref()
+                .is_some_and(|clients| clients.len() > MAX_CLIENTS)
+            {
+                return Err(Error::ResourceLimit);
+            }
+            if message.clients.is_none() {
+                return Err(Error::InvalidMessage);
+            }
+        }
         if let Some(settings) = message.server_settings {
             // Upstream merges settings, including partial updates. Bound the
             // accumulated map as well as each frame to prevent incremental growth.
@@ -530,19 +618,16 @@ impl Session {
             ]
             .iter()
             .any(|key| self.settings.get(*key) != combined.get(*key));
-            self.settings = combined;
-            self.receive_policy()?; // validate before retaining a receive authorization
-            if !self.setting_bool("EXTERNAL_AWACS_MODE", false)? {
-                self.coalition = None;
-                self.radios = disabled_radios();
-            }
-            let encryption = self.setting_bool("ALLOW_RADIO_ENCRYPTION", true)?;
-            let instructor = self.setting_bool("ALLOW_INSTRUCTOR_MODE", false)?;
-            let retransmit = match self.settings.get("RETRANSMISSION_NODE_LIMIT") {
-                Some(value) => value.parse::<u32>().map_err(|_| Error::InvalidMessage)? > 0,
-                None => false,
-            };
-            for radio in &mut self.radios {
+            // Validate the staged map (and compute adjustments on a clone)
+            // before committing anything, so invalid values cannot poison
+            // the retained settings or radios.
+            self.receive_policy_in(&combined, &self.radios)?;
+            let eam_enabled = Self::setting_bool_in(&combined, "EXTERNAL_AWACS_MODE", false)?;
+            let encryption = Self::setting_bool_in(&combined, "ALLOW_RADIO_ENCRYPTION", true)?;
+            let instructor = Self::setting_bool_in(&combined, "ALLOW_INSTRUCTOR_MODE", false)?;
+            let retransmit = Self::retransmit_limit(&combined)?.is_some_and(|limit| limit > 0);
+            let mut radios = self.radios.clone();
+            for radio in &mut radios {
                 if !encryption && radio.encryption_key.take().is_some() {
                     radios_adjusted = true;
                 }
@@ -555,6 +640,14 @@ impl Session {
                     radios_adjusted = true;
                 }
             }
+            self.settings = combined;
+            if eam_enabled {
+                self.radios = radios;
+            } else {
+                self.coalition = None;
+                self.radios = disabled_radios();
+                radios_adjusted = false;
+            }
         }
         let event = match message.message_type {
             MessageType::SYNC => {
@@ -562,17 +655,28 @@ impl Session {
                 if version(&text)? < version(MINIMUM_SERVER_VERSION)? {
                     return Err(Error::IncompatibleVersion);
                 }
-                self.server_version = Some(text);
-                self.clients.clear();
-                self.client_sizes.clear();
-                self.roster_bytes = 0;
                 let clients = message.clients.ok_or(Error::InvalidMessage)?;
                 if clients.len() > MAX_CLIENTS {
                     return Err(Error::ResourceLimit);
                 }
+                // Stage the whole roster, then swap it in atomically: an
+                // invalid entry must not leave a cleared/partial roster.
+                let mut staged_clients: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+                let mut staged_sizes: BTreeMap<String, usize> = BTreeMap::new();
+                let mut staged_bytes = 0usize;
                 for client in clients {
-                    self.store_client(client, false)?;
+                    Self::store_client_into(
+                        client,
+                        false,
+                        &mut staged_clients,
+                        &mut staged_sizes,
+                        &mut staged_bytes,
+                    )?;
                 }
+                self.clients = staged_clients;
+                self.client_sizes = staged_sizes;
+                self.roster_bytes = staged_bytes;
+                self.server_version = Some(text);
                 Event::Synchronized
             }
             MessageType::UPDATE | MessageType::RADIO_UPDATE => {
@@ -585,13 +689,23 @@ impl Session {
             MessageType::CLIENT_DISCONNECT => {
                 let client = message.client.ok_or(Error::InvalidMessage)?;
                 let (key, id) = client_id(&client)?;
-                self.clients.remove(key);
+                let removed = self.clients.remove(key).is_some();
                 self.roster_bytes -= self.client_sizes.remove(key).unwrap_or(0);
-                Event::ClientDisconnected(id)
+                // Only report peers that were actually in the roster;
+                // unknown disconnects must not trigger speaker teardown.
+                if removed {
+                    Event::ClientDisconnected(id)
+                } else {
+                    Event::Ignored(MessageType::CLIENT_DISCONNECT)
+                }
             }
             MessageType::SERVER_SETTINGS => Event::SettingsUpdated,
             kind => Event::Ignored(kind),
         };
+        // Event precedence for combined messages is intentional and ordered:
+        // EAM revocation outranks a radio adjustment, which outranks the
+        // transport message's own event. Callers needing the underlying
+        // roster/settings state read `clients()`/`settings()` snapshots.
         if was_authenticated && self.coalition.is_none() {
             self.publish_voice_authorization();
             Ok(Event::EamDisabled)
@@ -608,8 +722,24 @@ impl Session {
 
     fn store_client(
         &mut self,
+        client: Map<String, Value>,
+        metadata: bool,
+    ) -> Result<ClientId, Error> {
+        Self::store_client_into(
+            client,
+            metadata,
+            &mut self.clients,
+            &mut self.client_sizes,
+            &mut self.roster_bytes,
+        )
+    }
+
+    fn store_client_into(
         mut client: Map<String, Value>,
         metadata: bool,
+        clients: &mut BTreeMap<String, Map<String, Value>>,
+        client_sizes: &mut BTreeMap<String, usize>,
+        roster_bytes: &mut usize,
     ) -> Result<ClientId, Error> {
         let (key, id) = client_id(&client)?;
         let key = key.to_owned();
@@ -617,23 +747,23 @@ impl Session {
             client.remove("RadioInfo");
         }
         if (metadata || client.get("RadioInfo").is_none_or(Value::is_null))
-            && let Some(radios) = self.clients.get(&key).and_then(|c| c.get("RadioInfo"))
+            && let Some(radios) = clients.get(&key).and_then(|c| c.get("RadioInfo"))
         {
             client.insert("RadioInfo".into(), radios.clone());
         }
         let size = serde_json::to_vec(&client)
             .map_err(|_| Error::InvalidMessage)?
             .len();
-        let total = self.roster_bytes - self.client_sizes.get(&key).copied().unwrap_or(0) + size;
+        let total = *roster_bytes - client_sizes.get(&key).copied().unwrap_or(0) + size;
         if size > MAX_CLIENT_BYTES
             || total > MAX_ROSTER_BYTES
-            || (!self.clients.contains_key(&key) && self.clients.len() >= MAX_CLIENTS)
+            || (!clients.contains_key(&key) && clients.len() >= MAX_CLIENTS)
         {
             return Err(Error::ResourceLimit);
         }
-        self.clients.insert(key.clone(), client);
-        self.client_sizes.insert(key, size);
-        self.roster_bytes = total;
+        clients.insert(key.clone(), client);
+        client_sizes.insert(key, size);
+        *roster_bytes = total;
         Ok(id)
     }
 }

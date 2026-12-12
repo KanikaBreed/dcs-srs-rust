@@ -171,6 +171,41 @@ async fn disabled_eam_never_sends_a_password() {
 }
 
 #[tokio::test]
+async fn eam_revocation_during_login_keeps_spectator_connected() {
+    let (listener, address) = listener().await;
+    let server = tokio::spawn(async move {
+        let mut peer = accept(listener).await;
+        let request = read(&mut peer).await;
+        assert_eq!(request["MsgType"], 7);
+        // EAM is revoked while the password reply is in flight, then the
+        // server still answers with a coalition.
+        send(
+            &mut peer,
+            json!({"MsgType":4,"ServerSettings":{"EXTERNAL_AWACS_MODE":"false"}}),
+        )
+        .await;
+        send(&mut peer, json!({"MsgType":7,"Client":{"Coalition":2}})).await;
+        let mut line = String::new();
+        assert_eq!(peer.read_line(&mut line).await.unwrap(), 0);
+    });
+    let mut client = Session::connect(address, identity(), options())
+        .await
+        .unwrap();
+    assert_eq!(client.authenticate(PASSWORD).await, Err(Error::EamDisabled));
+    // Same outcome as the pre-send check: spectator stays connected, unlike
+    // a dropped transport, which would report Disconnected here.
+    assert_eq!(client.state(), State::Connected);
+    assert_eq!(
+        client.set_radios(disabled_radios()).await,
+        Err(Error::NotAuthenticated)
+    );
+    assert_eq!(client.authenticate(PASSWORD).await, Err(Error::EamDisabled));
+    assert_eq!(client.state(), State::Connected);
+    client.close();
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn fragmented_and_coalesced_messages_preserve_radios_on_metadata_update() {
     let (listener, address) = listener().await;
     let server = tokio::spawn(async move {
@@ -578,6 +613,49 @@ async fn cancelling_control_read_immediately_revokes_an_existing_udp_ptt() {
         Err(srs_client::voice::VoiceError::ControlDisconnected)
     );
     echo.await.unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn second_voice_registration_supersedes_the_first() {
+    let (listener, address) = listener().await;
+    let udp = tokio::net::UdpSocket::bind(address).await.unwrap();
+    let echo = tokio::spawn(async move {
+        let mut bytes = [0; 22];
+        loop {
+            let Ok((_, peer)) = udp.recv_from(&mut bytes).await else {
+                break;
+            };
+            let _ = udp.send_to(&bytes, peer).await;
+        }
+    });
+    let server = tokio::spawn(async move {
+        let mut peer = accept(listener).await;
+        login(&mut peer, 2).await;
+        read(&mut peer).await;
+        let mut line = String::new();
+        let _ = peer.read_line(&mut line).await;
+    });
+    let mut client = Session::connect(address, identity(), options())
+        .await
+        .unwrap();
+    client.authenticate(PASSWORD).await.unwrap();
+    let mut radios = disabled_radios();
+    radios[1] = Radio::tuned(251_000_000.0, Modulation::AM);
+    client.set_radios(radios).await.unwrap();
+    let mut first = client.open_voice().await.unwrap();
+    first.press_ptt(1).unwrap();
+    assert!(first.is_transmitting());
+    let second = client.open_voice().await.unwrap();
+    assert!(!first.is_ready());
+    assert!(!first.is_transmitting());
+    assert_eq!(
+        first.press_ptt(1),
+        Err(srs_client::voice::VoiceError::Superseded)
+    );
+    assert!(second.is_ready());
+    echo.abort();
+    drop(client);
     server.await.unwrap();
 }
 

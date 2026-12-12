@@ -5,9 +5,17 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.97.1"
 license = "GPL-3.0-only"
 repository = "https://github.com/KanikaBreed/dcs-srs-rust"
 publish = false
+
+# Shared dependency versions live here so crates cannot drift apart on a
+# lockfile update; members add only the features they need.
+[workspace.dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = "1.54.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

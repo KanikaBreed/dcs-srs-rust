@@ -18,8 +18,8 @@ export component MainWindow inherits Window {
     title: root.demonstration ? Strings.title + " • " + Strings.preview : Strings.title;
     preferred-width: 1080px;
     preferred-height: 900px;
-    min-width: 900px;
-    min-height: 800px;
+    min-width: 640px;
+    min-height: 600px;
     background: Theme.background;
     default-font-size: 15px;
     in property<bool> demonstration;
@@ -34,6 +34,7 @@ export component MainWindow inherits Window {
     in property<bool> ready;
     in property<bool> editing;
     in property<bool> armed;
+    in property<bool> armed-background;
     in property<bool> rx-active;
     in property<int> phase;
     in property<int> problem;
@@ -212,6 +213,7 @@ export component MainWindow inherits Window {
             } }
         }
         if root.page == 2: Rectangle { background: Theme.panel; border-radius: 8px;
+            ScrollView {
             VerticalLayout { padding: 18px; spacing: 16px;
                 HorizontalLayout { spacing: 12px;
                     Button { text: Strings.import-presets; enabled: !root.diagnostic-active && !root.storage-busy && !root.editing; clicked => { root.profile-action(8); } }
@@ -239,6 +241,7 @@ export component MainWindow inherits Window {
                         Label { text: Strings.storage(root.storage-status); wrap: word-wrap; }
                         Button { text: Strings.reload; enabled: !root.diagnostic-active && !root.storage-busy && !root.editing; clicked => { root.profile-action(6); } }
                     }
+            }
             }
         }
         if root.page == 0: HorizontalLayout {
@@ -430,7 +433,7 @@ export component MainWindow inherits Window {
             forward-focus: talk-focus;
             accessible-role: button;
             accessible-enabled: root.can-talk;
-            accessible-label: Strings.keyboard-talk + " " + Strings.active-radio(root.selected, root.radios[root.selected - 1].enabled ? root.radios[root.selected - 1].frequency : Strings.off);
+            accessible-label: Strings.keyboard-talk + " " + Strings.active-radio(root.selected, root.radios[root.selected - 1].enabled ? root.radios[root.selected - 1].frequency : Strings.off) + (!root.can-talk ? " " + Strings.unavailable : root.phase == 3 ? " " + Strings.release : root.armed ? " " + Strings.talk(root.ptt-key) : root.armed-background ? " " + Strings.background-ready : " " + Strings.arm(root.ptt-key));
             accessible-action-default => { talk-focus.focus(); }
             talk-focus := FocusScope {
                 enabled: root.can-talk;
@@ -449,7 +452,7 @@ export component MainWindow inherits Window {
                 focus-lost => { root.focused-input(2); }
             }
             Text {
-                text: !root.can-talk ? Strings.unavailable : root.phase == 3 ? Strings.release : root.armed ? Strings.talk(root.background-enabled && root.background-mode == 1 ? 0 : root.ptt-key) : Strings.arm(root.ptt-key);
+                text: !root.can-talk ? Strings.unavailable : root.phase == 3 ? Strings.release : root.armed ? Strings.talk(root.ptt-key) : root.armed-background ? Strings.background-ready : Strings.arm(root.ptt-key);
                 color: root.can-talk ? Theme.background : Theme.muted;
                 horizontal-alignment: center; vertical-alignment: center;
                 font-size: 18px; font-weight: 700;
@@ -471,7 +474,7 @@ export component MainWindow inherits Window {
         Text { text: Strings.problem(root.problem); color: Theme.error; wrap: word-wrap; min-height: 38px; }
         HorizontalLayout {
             Label { text: Strings.counters(root.sent, root.received); }
-            Label { text: Strings.license; horizontal-alignment: right; font-size: 11px; }
+            Label { text: Strings.license; horizontal-alignment: right; }
         }
     }
 }

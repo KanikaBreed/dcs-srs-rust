@@ -11,6 +11,10 @@ use srs_protocol::voice::{ClientId, Datagram, Frequency, VoicePacket};
 use std::{
     fmt,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -36,14 +40,14 @@ pub(crate) struct Channel {
 pub(crate) struct Authorization {
     pub revision: u64,
     pub receive: Option<std::sync::Arc<crate::receive::Policy>>,
-    pub channels: [Option<Channel>; 11],
+    pub channels: [Option<Channel>; crate::RADIO_COUNT],
 }
 impl Authorization {
     pub fn disabled() -> Self {
         Self {
             revision: 0,
             receive: None,
-            channels: [None; 11],
+            channels: [None; crate::RADIO_COUNT],
         }
     }
 }
@@ -53,6 +57,8 @@ pub enum VoiceError {
     Io(std::io::ErrorKind),
     Timeout,
     ControlDisconnected,
+    /// A newer `open_voice` registration superseded this connection.
+    Superseded,
     NotReady,
     NotTransmitting,
     InvalidRadio,
@@ -67,6 +73,7 @@ impl fmt::Display for VoiceError {
             Self::Io(_) => "SRS UDP I/O failed",
             Self::Timeout => "SRS UDP heartbeat timed out",
             Self::ControlDisconnected => "SRS control session is closed",
+            Self::Superseded => "voice connection superseded by a newer registration",
             Self::NotReady => "SRS UDP is not ready",
             Self::NotTransmitting => "PTT is released or its authorization changed",
             Self::InvalidRadio => "radio cannot transmit",
@@ -115,6 +122,8 @@ pub struct VoiceConnection {
     pub(crate) id: ClientId,
     pub(crate) authorization: watch::Receiver<Authorization>,
     control_alive: watch::Receiver<bool>,
+    epoch_source: Arc<AtomicU64>,
+    epoch: u64,
     pub(crate) ptt: Option<(usize, u64)>,
     sequence: u64,
     last_received: Instant,
@@ -131,6 +140,8 @@ impl VoiceConnection {
         id: ClientId,
         authorization: watch::Receiver<Authorization>,
         control_alive: watch::Receiver<bool>,
+        epoch_source: Arc<AtomicU64>,
+        epoch: u64,
         deadline: Duration,
     ) -> Result<Self, VoiceError> {
         if !*control_alive.borrow() {
@@ -149,6 +160,8 @@ impl VoiceConnection {
             id,
             authorization,
             control_alive,
+            epoch_source,
+            epoch,
             ptt: None,
             sequence: 1,
             last_received: Instant::now(),
@@ -172,6 +185,9 @@ impl VoiceConnection {
     }
 
     pub(crate) fn check(&self) -> Result<(), VoiceError> {
+        if self.epoch_source.load(Ordering::SeqCst) != self.epoch {
+            return Err(VoiceError::Superseded);
+        }
         if !*self.control_alive.borrow()
             || self.control_alive.has_changed().is_err()
             || self.authorization.has_changed().is_err()
@@ -300,7 +316,15 @@ impl VoiceConnection {
                     biased;
                     _ = self.control_alive.changed() => Err(VoiceError::ControlDisconnected),
                     _ = sleep_until(self.last_received + VOICE_TIMEOUT) => Err(VoiceError::Timeout),
-                    result = socket.send(self.id.as_bytes()) => result.map(|_| ()).map_err(VoiceError::from),
+                    result = socket.send(self.id.as_bytes()) => result
+                        .map_err(VoiceError::from)
+                        .and_then(|sent| {
+                            if sent == self.id.as_bytes().len() {
+                                Ok(())
+                            } else {
+                                Err(VoiceError::Io(std::io::ErrorKind::WriteZero))
+                            }
+                        }),
                 };
                 if let Err(error) = result {
                     self.close();

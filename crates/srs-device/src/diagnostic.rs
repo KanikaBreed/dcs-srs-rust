@@ -45,6 +45,12 @@ struct Control {
     wall: SystemTime,
     cancelled: bool,
 }
+/// Owned diagnostic session. Dropping it cancels the worker and joins it
+/// only if it has already finished; a still-running worker is detached
+/// (it observes cancellation within its 5 ms loop and releases its own
+/// streams), so dropping on a UI thread can never block indefinitely in a
+/// wedged native open/teardown. Prefer `cancel()` + polling `finished()`
+/// before drop when deterministic teardown matters.
 pub struct Probe {
     control: Arc<Mutex<Control>>,
     view: Arc<Mutex<Snapshot>>,
@@ -99,9 +105,13 @@ impl Probe {
 impl Drop for Probe {
     fn drop(&mut self) {
         self.cancel();
-        if let Some(thread) = self.thread.take() {
+        if let Some(thread) = self.thread.take()
+            && thread.is_finished()
+        {
             let _ = thread.join();
         }
+        // Otherwise the JoinHandle drops here and detaches the worker; see
+        // the `Probe` documentation. The worker always checks cancellation.
     }
 }
 fn exercise(

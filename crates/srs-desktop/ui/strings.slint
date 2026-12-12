@@ -65,6 +65,7 @@ export global Strings {
     out property<string> apply: @tr("desktop.apply" => "Apply");
     out property<string> disable: @tr("desktop.disable" => "Disable radio");
     out property<string> off: @tr("desktop.off" => "OFF");
+    out property<string> background-ready: @tr("ptt.background-ready" => "BACKGROUND ARMED");
     public pure function talk(key: int) -> string { key == 0 ? @tr("ptt.mouse-talk" => "HOLD TO TALK") : @tr("ptt.key-talk" => "HOLD TO TALK • F{0}", key) }
     out property<string> release: @tr("desktop.release" => "TRANSMITTING • Release to stop");
     public pure function arm(key: int) -> string { key == 0 ? @tr("ptt.mouse-arm" => "TAP & RELEASE THIS PAD TO ARM") : @tr("ptt.key-arm" => "TAP & RELEASE TO ARM • F{0} or this pad", key) }
@@ -160,7 +161,7 @@ export global Strings {
     out property<string> refresh-joysticks: @tr("input.refresh" => "Refresh joysticks");
     out property<string> enable-background: @tr("input.enable" => "Enable background PTT");
     out property<string> disable-background: @tr("input.disable" => "Disable background PTT");
-    out property<string> background-help: @tr("input.help" => "Enable explicitly each launch. Windows/X11 keyboard and joystick holds use current device state without the 5 second limit. Wayland asks your desktop to bind a shortcut: tap/release to arm; holds are limited to 2 minutes. Menu changes, radio edits, device loss or stalled input require a fresh release and press. Background input works while another window has focus.");
+    out property<string> background-help: @tr("input.help" => "Enable explicitly each launch. Windows/X11 keyboard and joystick holds use current device state without the 5 second foreground limit. Wayland asks your desktop to bind a shortcut: tap/release to arm. All background holds are limited to 2 minutes and then need a fresh release. Menu changes, radio edits, device loss or stalled input require a fresh release and press. Background input works while another window has focus.");
     out property<string> background-active: @tr("input.active" => "Background PTT enabled • Check Controls for binding/status • Release and press again after interruption");
     public pure function background-status(state: int) -> string {
         state == 1 ? @tr("input.starting" => "Setting up input; complete any desktop shortcut dialog") :

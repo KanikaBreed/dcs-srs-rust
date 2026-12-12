@@ -120,7 +120,17 @@ impl Default for Data {
 fn label(value: &str, max: usize, empty: bool) -> bool {
     (empty || !value.trim().is_empty())
         && value.len() <= max
-        && !value.chars().any(char::is_control)
+        && !value.chars().any(|c| {
+            c.is_control()
+                || matches!(
+                    c,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{206f}'
+                )
+        })
 }
 impl Server {
     pub fn new(name: &str, config: &Config) -> Result<Self, Problem> {
@@ -293,6 +303,14 @@ pub enum StoreError {
     Canceled = 8,
 }
 fn read(path: &Path) -> Result<Option<Vec<u8>>, StoreError> {
+    // Reject non-regular files before opening: `File::open` on a FIFO would
+    // block the worker thread forever (e.g. a FIFO picked in a file dialog).
+    match std::fs::metadata(path) {
+        Ok(metadata) if !metadata.is_file() => return Err(StoreError::Invalid),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(StoreError::Io),
+    }
     match File::open(path) {
         Ok(file) => {
             let mut bytes = Vec::new();
@@ -404,6 +422,15 @@ struct LegacyV4 {
     servers: Vec<Server>,
     presets: Vec<Preset>,
     preferences: LegacyPreferences,
+}
+fn file_version(bytes: &[u8]) -> Option<u32> {
+    #[derive(Deserialize)]
+    struct Header {
+        version: u32,
+    }
+    serde_json::from_slice::<Header>(bytes)
+        .ok()
+        .map(|header| header.version)
 }
 fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
     #[derive(Deserialize)]
@@ -536,12 +563,46 @@ impl Store {
         if read(&self.path)? != self.expected {
             return Err(StoreError::Conflict);
         }
+        // One-time backup of a legacy file before its first v5 rewrite, so a
+        // future migration mis-decode can be recovered from the original
+        // bytes. Written create-new: never overwrites an earlier backup.
+        if let Some(old) = &self.expected
+            && let Some(version) = file_version(old)
+            && version < 5
+        {
+            let backup = self.path.with_extension(format!("json.v{version}.bak"));
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&backup) {
+                Ok(mut file) => {
+                    file.write_all(old).map_err(|_| StoreError::Io)?;
+                    file.sync_all().map_err(|_| StoreError::Io)?;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(StoreError::Io),
+            }
+        }
         // NamedTempFile uses restrictive file permissions and replaces the old
         // file atomically on Unix and Windows. A failed persist keeps the old file.
         let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|_| StoreError::Io)?;
         file.write_all(&bytes).map_err(|_| StoreError::Io)?;
         file.as_file().sync_all().map_err(|_| StoreError::Io)?;
         file.persist(&self.path).map_err(|_| StoreError::Io)?;
+        #[cfg(unix)]
+        {
+            // Persist the rename itself: without a directory fsync a power
+            // loss can revert to the pre-rename directory entry even though
+            // the file contents were synced.
+            File::open(parent)
+                .map_err(|_| StoreError::Io)?
+                .sync_all()
+                .map_err(|_| StoreError::Io)?;
+        }
         self.expected = Some(bytes);
         Ok(data)
     }
@@ -608,6 +669,15 @@ fn import_presets(path: &Path, mut data: Data) -> Result<Data, StoreError> {
     }
     data.presets.extend(incoming.presets);
     Ok(data)
+}
+fn same_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
 }
 fn export_presets(path: &Path, data: &Data) -> Result<(), StoreError> {
     if !data.valid() {
@@ -702,7 +772,14 @@ impl Worker {
                             .set_file_name("srs-radio-presets.json")
                             .save_file()
                             .ok_or(StoreError::Canceled)
-                            .and_then(|path| export_presets(&path, &data).map(|()| data)),
+                            .and_then(|path| {
+                                // Never strand a preset bundle at the live
+                                // profile path (it would load as invalid).
+                                if same_file(&path, &store.path) {
+                                    return Err(StoreError::Exists);
+                                }
+                                export_presets(&path, &data).map(|()| data)
+                            }),
                     };
                     if results.send(result).is_err() {
                         break;
@@ -717,11 +794,18 @@ impl Worker {
         })
     }
     pub fn send(&self, command: Command) -> Result<(), StoreError> {
-        self.sender
+        match self
+            .sender
             .as_ref()
             .ok_or(StoreError::Io)?
             .try_send(command)
-            .map_err(|_| StoreError::Busy)
+        {
+            Ok(()) => Ok(()),
+            // A dead worker is an I/O failure (as `poll` reports), not a
+            // perpetual Busy that would mask the real problem.
+            Err(mpsc::TrySendError::Disconnected(_)) => Err(StoreError::Io),
+            Err(mpsc::TrySendError::Full(_)) => Err(StoreError::Busy),
+        }
     }
     pub fn poll(&self) -> Option<Result<Data, StoreError>> {
         match self.receiver.as_ref()?.try_recv() {

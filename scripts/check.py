@@ -10,7 +10,7 @@ import sys
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
-IGNORED = {".git", "target", ".scratch", ".venv", "__pycache__"}
+IGNORED = {".git", "target", ".scratch", ".venv", "__pycache__", "graphify-out"}
 LINK = re.compile(r"\[[^\]\n]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 
 
@@ -24,12 +24,22 @@ def check_docs():
                 continue
             source = Path(directory) / filename
             count += 1
-            in_fence = False
-            for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
-                if line.lstrip().startswith(("```", "~~~")):
-                    in_fence = not in_fence
+            try:
+                lines = source.read_text(encoding="utf-8").splitlines()
+            except UnicodeDecodeError as error:
+                errors.append(
+                    f"{source.relative_to(ROOT)}:{error.start}: invalid UTF-8 ({error.reason})")
+                continue
+            fence = None
+            for number, line in enumerate(lines, 1):
+                stripped = line.lstrip()
+                if fence is None and stripped.startswith(("```", "~~~")):
+                    fence = stripped[:3]
                     continue
-                if in_fence:
+                if fence is not None and stripped.startswith(fence):
+                    fence = None
+                    continue
+                if fence is not None:
                     continue
                 for match in LINK.finditer(line):
                     link = match.group(1).strip("<>")
@@ -39,11 +49,37 @@ def check_docs():
                     target = (source.parent / unquote(parsed.path)).resolve()
                     if not target.is_relative_to(ROOT) or not target.exists():
                         errors.append(f"{source.relative_to(ROOT)}:{number}: invalid local target {link}")
+    errors.extend(check_pins())
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return False
     print(f"Checked local file targets in {count} Markdown files (not anchors or remote URLs).", flush=True)
     return True
+
+
+def check_pins():
+    """The upstream revision and stock-server digest are duplicated across
+    scripts, CI and docs; fail if a future bump touches only some copies."""
+    errors = []
+    revisions = set()
+    for relative in ("scripts/reference_fixtures.py", "scripts/test_reference_codec.py"):
+        text = (ROOT / relative).read_text(encoding="utf-8")
+        revisions.update(re.findall(r'REVISION\s*=\s*"([0-9a-f]{40})"', text))
+    if len(revisions) != 1:
+        errors.append(f"upstream SRS revision pins disagree or are missing: {sorted(revisions)}")
+    else:
+        pin = next(iter(revisions))
+        for relative in (".github/workflows/ci.yml", "docs/PROTOCOL.md"):
+            if pin not in (ROOT / relative).read_text(encoding="utf-8"):
+                errors.append(f"{relative}: upstream revision pin {pin} is missing")
+    digests = set(re.findall(
+        r'SHA256\s*=\s*"([0-9a-f]{64})"',
+        (ROOT / "scripts/test_stock_server.py").read_text(encoding="utf-8")))
+    if len(digests) != 1:
+        errors.append(f"stock-server SHA-256 pin missing or ambiguous: {sorted(digests)}")
+    elif next(iter(digests)) not in (ROOT / "docs/SESSION.md").read_text(encoding="utf-8"):
+        errors.append("docs/SESSION.md: stock-server SHA-256 pin is missing")
+    return errors
 
 
 def main():

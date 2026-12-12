@@ -17,6 +17,10 @@ pub const APPLICATION_ID: &str = "io.github.KanikaBreed.DcsSrsRust";
 pub const POLL: Duration = Duration::from_millis(20);
 pub const FRESHNESS: Duration = Duration::from_millis(150);
 pub const PORTAL_HOLD_LIMIT: Duration = Duration::from_secs(120);
+/// Maximum continuous background hold for every adapter (portal edges and
+/// polled state alike). A wedged key/button can therefore never transmit
+/// indefinitely; re-arming requires a freshly observed release.
+pub const MAX_BACKGROUND_HOLD: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -110,6 +114,7 @@ pub struct Gate {
     sequence: u64,
     armed: bool,
     held: bool,
+    held_since: Option<Instant>,
     after: Option<Instant>,
 }
 impl Gate {
@@ -123,6 +128,7 @@ impl Gate {
     fn clear(&mut self) {
         self.armed = false;
         self.held = false;
+        self.held_since = None;
     }
     pub fn held(&self) -> bool {
         self.held
@@ -153,8 +159,22 @@ impl Gate {
             self.after = None;
             self.armed = true;
             self.held = false;
+            self.held_since = None;
         } else {
-            self.held = self.armed;
+            if self.armed && !self.held {
+                self.held_since = Some(now);
+            }
+            if self
+                .held_since
+                .is_some_and(|since| now.saturating_duration_since(since) >= MAX_BACKGROUND_HOLD)
+            {
+                // Cap reached: drop the hold and require a freshly observed
+                // release before another can start (via `after` + `armed`).
+                self.after = Some(now);
+                self.clear();
+            } else {
+                self.held = self.armed;
+            }
         }
     }
 }
@@ -163,7 +183,15 @@ pub(crate) fn clean(value: &str) -> String {
     value
         .chars()
         .filter(|c| {
-            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            !c.is_control()
+                && !matches!(
+                    *c,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{206f}'
+                )
         })
         .take(80)
         .collect()
@@ -212,6 +240,43 @@ mod tests {
             !gate.held(),
             "unseen release/press must not restart transmission"
         );
+    }
+    #[test]
+    fn background_hold_is_capped_and_needs_a_fresh_release() {
+        let mut gate = Gate::default();
+        let mut sample = Snapshot {
+            state: State::Ready,
+            level: Level::Released,
+            ..Snapshot::default()
+        };
+        gate.update(&sample, sample.at, sample.wall);
+        sample.level = Level::Held;
+        sample.sequence += 1;
+        let steps = (MAX_BACKGROUND_HOLD.as_millis() / POLL.as_millis()) as usize;
+        for _ in 0..steps {
+            sample.at += POLL;
+            sample.wall += POLL;
+            gate.update(&sample, sample.at, sample.wall);
+            assert!(gate.held(), "hold dropped before the cap");
+        }
+        // One more poll crosses the cap: the hold must drop and stay down
+        // while the (wedged) input still reports Held.
+        sample.at += POLL;
+        sample.wall += POLL;
+        gate.update(&sample, sample.at, sample.wall);
+        assert!(!gate.held(), "hold outlived the background cap");
+        sample.at += POLL;
+        sample.wall += POLL;
+        gate.update(&sample, sample.at, sample.wall);
+        assert!(!gate.held());
+        // A freshly observed release re-arms the gate.
+        sample.level = Level::Released;
+        sample.sequence += 1;
+        gate.update(&sample, sample.at, sample.wall);
+        sample.level = Level::Held;
+        sample.sequence += 1;
+        gate.update(&sample, sample.at, sample.wall);
+        assert!(gate.held());
     }
     #[test]
     fn sleep_wall_clock_and_backend_restarts_invalidate_even_with_fresh_monotonic_time() {

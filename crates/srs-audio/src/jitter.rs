@@ -84,6 +84,25 @@ impl<T: Copy> JitterBuffer<T> {
     pub fn statistics(&self) -> Statistics {
         self.statistics
     }
+    /// Forget all session state, including the sequence high-water mark.
+    /// Call only on an authenticated session/epoch change (for example the
+    /// disconnect path that discards a speaker slot): internal resets retain
+    /// the high-water mark so late relays cannot restart old audio, which
+    /// means one far-future sequence would otherwise mute this slot until
+    /// the buffer is dropped. Statistics are retained.
+    pub fn forget_session(&mut self) -> Result<(), CodecError> {
+        self.packets.clear();
+        self.next = None;
+        self.deadline = None;
+        self.highest = None;
+        self.played = None;
+        self.last_arrival = None;
+        self.started = false;
+        self.missing = 0;
+        self.metadata = None;
+        self.statistics.resets = self.statistics.resets.saturating_add(1);
+        self.decoder.reset()
+    }
     fn reset(&mut self) -> Result<(), CodecError> {
         self.packets.clear();
         self.next = None;
@@ -152,9 +171,10 @@ impl<T: Copy> JitterBuffer<T> {
         {
             if self.started
                 || next - sequence >= MAX_PENDING as u64
-                || self
-                    .highest
-                    .is_some_and(|n| n - sequence >= MAX_PENDING as u64)
+                || self.highest.is_some_and(|n| {
+                    n.checked_sub(sequence)
+                        .is_some_and(|gap| gap >= MAX_PENDING as u64)
+                })
             {
                 self.statistics.late = self.statistics.late.saturating_add(1);
                 return Ok(Push::Late);

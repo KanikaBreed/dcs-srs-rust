@@ -82,8 +82,18 @@ pub(crate) struct Policy {
 }
 impl Session {
     pub(crate) fn receive_policy(&self) -> Result<Arc<Policy>, Error> {
+        self.receive_policy_in(&self.settings, &self.radios)
+    }
+
+    /// Build (and thereby validate) a policy from a staged settings map and
+    /// radio snapshot, so callers can validate before committing either.
+    pub(crate) fn receive_policy_in(
+        &self,
+        settings: &std::collections::BTreeMap<String, String>,
+        radios: &[crate::Radio; crate::RADIO_COUNT],
+    ) -> Result<Arc<Policy>, Error> {
         let mut global = Vec::new();
-        if let Some(list) = self.settings.get("GLOBAL_LOBBY_FREQUENCIES") {
+        if let Some(list) = settings.get("GLOBAL_LOBBY_FREQUENCIES") {
             for value in list.split(',') {
                 if let Ok(mhz) = value.trim().parse::<f64>() {
                     let hz = mhz * 1e6;
@@ -99,7 +109,7 @@ impl Session {
         }
         Ok(Arc::new(Policy {
             radios: std::array::from_fn(|slot| {
-                let radio = &self.radios[slot];
+                let radio = &radios[slot];
                 ReceiveRadio {
                     frequency_hz: radio.frequency_hz,
                     guard_hz: radio.guard_hz,
@@ -109,8 +119,8 @@ impl Session {
                 }
             }),
             unit: self.identity.unit_id,
-            strict: self.setting_bool("STRICT_RADIO_ENCRYPTION", false)?,
-            irl_tx: self.setting_bool("IRL_RADIO_TX", false)?,
+            strict: Self::setting_bool_in(settings, "STRICT_RADIO_ENCRYPTION", false)?,
+            irl_tx: Self::setting_bool_in(settings, "IRL_RADIO_TX", false)?,
             global,
         }))
     }

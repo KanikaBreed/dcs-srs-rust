@@ -5,6 +5,9 @@ use std::{
     sync::mpsc::{self, Receiver, SyncSender},
     thread::JoinHandle,
 };
+/// Bound on enumerated devices per direction; realistic listings are far
+/// smaller, and an unbounded backend enumeration must not flood the UI.
+pub const MAX_DEVICES: usize = 256;
 pub struct Listing {
     pub inputs: Vec<DeviceInfo>,
     pub outputs: Vec<DeviceInfo>,
@@ -23,10 +26,13 @@ impl Worker {
             .spawn(move || {
                 while commands.recv().is_ok() {
                     let listing = (|| {
-                        Ok(Listing {
+                        let mut listing = Listing {
                             inputs: native::devices(Direction::Input).map_err(|_| ())?,
                             outputs: native::devices(Direction::Output).map_err(|_| ())?,
-                        })
+                        };
+                        listing.inputs.truncate(MAX_DEVICES);
+                        listing.outputs.truncate(MAX_DEVICES);
+                        Ok(listing)
                     })();
                     if results.send(listing).is_err() {
                         break;
