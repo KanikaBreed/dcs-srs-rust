@@ -622,10 +622,11 @@ async fn receive_levels_scale_each_radio_and_mute_keeps_decoders_and_rx_current(
                 _ => 1,
             }
         );
+        // Seq3 unmutes radio1 FULL: smoothed gain ramps 0 -> 50 this frame.
         let gain = match sequence {
             1 => 75,
             2 => 0,
-            _ => 100,
+            _ => 50,
         };
         for (actual, sample) in output.iter().zip(expected) {
             assert_eq!(*actual, (i32::from(sample) * gain / 100) as i16);
@@ -721,10 +722,12 @@ async fn stereo_routes_once_per_speaker_and_mono_preserves_all_radios() {
         assert_eq!(mix.speakers, 2);
         assert_eq!(mix.received_radios, (1 << 1) | (1 << 2));
         assert_eq!(mix.audible_speakers, if sequence == 3 { 1 } else { 2 });
+        // Gains/pans slew 50/frame toward targets (snap on first poll):
+        // seq2 radio1 pan is mid-ramp at -50 (right taper 1/2), seq3 at 0.
         let gains = match sequence {
             1 => [50, 25],
-            2 => [50, 75],
-            3 => [0, 50],
+            2 => [50, 50],
+            3 => [25, 50],
             _ => [75, 0],
         };
         for channel in 0..if sequence == 4 { 1 } else { 2 } {
