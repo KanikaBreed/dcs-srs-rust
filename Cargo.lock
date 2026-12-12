@@ -4434,6 +4434,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "srs-dcs"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "srs-client",
+ "srs-protocol",
+]
+
+[[package]]
 name = "srs-desktop"
 version = "0.1.0"
 dependencies = [
@@ -4446,6 +4456,7 @@ dependencies = [
  "slint-build",
  "srs-audio",
  "srs-client",
+ "srs-dcs",
  "srs-device",
  "srs-input",
  "srs-protocol",

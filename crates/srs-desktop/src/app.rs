@@ -47,6 +47,7 @@ struct App {
     ptt_key: u8,
     bindings: [Option<profiles::KeyBinding>; profiles::BINDING_COUNT],
     capturing: Option<usize>,
+    dcs_selected_seen: Option<usize>,
     modifiers: bool,
     ctrl: bool,
     shift: bool,
@@ -371,6 +372,7 @@ impl App {
             allow_server_eam_preset: ui.get_allow_server_preset(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
+            dcs_enabled: ui.get_dcs_enabled(),
         }
     }
     fn stop_background(&mut self, ui: &MainWindow) {
@@ -869,6 +871,7 @@ impl App {
             config.master = self.master_levels(ui);
             config.vox = self.vox(ui);
             config.tones = self.tones(ui);
+            config.dcs_enabled = ui.get_dcs_enabled();
             config.allow_server_preset = ui.get_allow_server_preset();
             config.retry = ui.get_retry();
             Handle::start(
@@ -1194,6 +1197,7 @@ impl App {
                     ui.set_tone_mids(tones.mids);
                     ui.set_tone_nato(tones.nato);
                     ui.set_tone_havequick(tones.havequick);
+                    ui.set_dcs_enabled(prefs.dcs_enabled);
                     if let Some(handle) = &self.handle {
                         handle.master.send_replace(self.master_levels(ui));
                         handle.vox.send_replace(self.vox(ui));
@@ -1250,6 +1254,13 @@ impl App {
         ui.set_clipped(snapshot.status.clipped_samples.to_string().into());
         ui.set_speakers(snapshot.status.peak_speakers.to_string().into());
         ui.set_transmitter(snapshot.transmitter.clone().into());
+        ui.set_dcs_linked(snapshot.dcs_linked);
+        if snapshot.dcs_selected.is_some() && snapshot.dcs_selected != self.dcs_selected_seen {
+            self.dcs_selected_seen = snapshot.dcs_selected;
+            if let Some(slot) = snapshot.dcs_selected {
+                self.select_radio(ui, slot as i32);
+            }
+        }
         let ready = !self.stopping
             && matches!(
                 snapshot.status.phase,
@@ -1432,6 +1443,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         ptt_key: 8,
         bindings: profiles::default_bindings(),
         capturing: None,
+        dcs_selected_seen: None,
         modifiers: false,
         ctrl: false,
         shift: false,
