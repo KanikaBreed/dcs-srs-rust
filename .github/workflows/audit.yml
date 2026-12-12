@@ -1,0 +1,31 @@
+name: Audit
+
+# Weekly drift/vulnerability detection: the pinned toolchain and floating
+# runner images only change under us between scheduled runs like this one.
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cargo-audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Audit workspace lockfile
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --file Cargo.lock
+          cargo audit --file fuzz/Cargo.lock

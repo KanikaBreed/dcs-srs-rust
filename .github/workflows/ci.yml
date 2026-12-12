@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Weekly run so floating runner/toolchain drift surfaces between PRs.
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
@@ -42,7 +45,10 @@ jobs:
           sudo apt-get install --yes --no-install-recommends libasound2-dev libudev-dev dbus-daemon pkg-config libopus0 libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libx11-xcb-dev libx11-dev libxcursor-dev xinput xvfb xauth x11-utils fonts-dejavu-core
       - name: Check documentation and Rust workspace
         run: python scripts/check.py
-      - name: Verify private native PTT adapters
+      # Every host runs the virtual joystick; X11/Wayland-portal adapters
+      # are Linux-only inside the script (Windows keyboard input is
+      # compile/unit-tested only -- see docs/TESTING.md).
+      - name: Verify private native PTT adapters (joystick everywhere, X11/portal on Linux)
         run: python scripts/test_background_input.py
       - name: Prepare native desktop validation build
         run: python scripts/build_desktop.py --out .scratch/desktop-ci
@@ -64,7 +70,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '10.0.114'
       - name: Verify fixtures against pinned upstream C#
         if: matrix.os == 'ubuntu-latest'
         shell: bash

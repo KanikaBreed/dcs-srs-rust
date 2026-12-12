@@ -71,8 +71,12 @@ def main():
     shutil.copy2(executable, output / executable.name)
     for source in ["LICENSE", "NOTICE.md", "Cargo.lock"]:
         shutil.copy2(ROOT / source, output / Path(source).name)
-    shutil.copytree(ROOT / "docs", output / "docs")
-    shutil.copytree(ROOT / "licenses", output / "licenses")
+    for source in ("docs", "licenses"):
+        for path in (ROOT / source).rglob("*"):
+            if path.is_symlink():
+                raise SystemExit(
+                    f"Refusing to bundle symlinked content: {path.relative_to(ROOT)}")
+        shutil.copytree(ROOT / source, output / source)
     launcher_note = ""
     if sys.platform == "linux":
         template = ROOT / "crates/srs-desktop/linux/io.github.KanikaBreed.DcsSrsRust.desktop"

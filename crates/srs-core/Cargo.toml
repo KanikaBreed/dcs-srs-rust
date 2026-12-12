@@ -11,7 +11,7 @@ description = "Shared radio-domain foundation for DCS SRS Rust"
 srs-protocol = { path = "../srs-protocol" }
 
 [dev-dependencies]
-serde_json = "1.0.154"
+serde_json.workspace = true
 
 [lints]
 workspace = true

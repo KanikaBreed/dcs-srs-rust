@@ -30,7 +30,10 @@ def main():
         portal = dict(os.environ, XDG_SESSION_TYPE="wayland", WAYLAND_DISPLAY="srs-private-test", SRS_PRIVATE_INPUT_BUS="1")
         with private_bus() as prefix:
             run("portal::native_tests::private_portal_order_denial_cancellation_and_disconnect", prefix, portal)
-    print("PASS: selected virtual joystick button/removal; private native input checks. No audio or shared-display input.")
+        print("PASS: virtual joystick button/removal; private X11 and portal input checks. No audio or shared-display input.")
+    else:
+        print("PASS: virtual joystick button/removal only (native keyboard adapters are "
+              "compile/unit-tested on this host). No audio or shared-display input.")
 
 
 if __name__ == "__main__":

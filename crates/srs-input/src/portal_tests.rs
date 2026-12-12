@@ -229,10 +229,10 @@ async fn signal(connection: &Connection, path: &str, id: &str, member: &str) {
 #[ignore = "requires the validation script's private dbus-run-session"]
 async fn private_portal_order_denial_cancellation_and_disconnect() {
     assert_eq!(std::env::var("SRS_PRIVATE_INPUT_BUS").as_deref(), Ok("1"));
+    let bus_address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap();
     assert!(
-        std::env::var("DBUS_SESSION_BUS_ADDRESS")
-            .unwrap()
-            .contains("/tmp/dbus-")
+        bus_address.contains("/tmp/dbus-") || bus_address.contains("srs-test-bus-"),
+        "portal test must run on the private test bus, got {bus_address}"
     );
     let shared = Arc::new(Shared::default());
     shared.require_identity.store(true, Ordering::SeqCst);

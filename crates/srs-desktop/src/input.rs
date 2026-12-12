@@ -167,9 +167,6 @@ impl UiInput {
             at: now,
         }
     }
-    pub fn armed(&self) -> bool {
-        self.armed_foreground() || self.armed_background()
-    }
     /// Foreground keys calibrated (pad/Space/F-key can start a hold).
     pub fn armed_foreground(&self) -> bool {
         self.keys.iter().any(HeldPtt::armed) && self.quiet_since.is_none()
@@ -255,7 +252,10 @@ mod tests {
         sample.sequence += 1;
         sample.at = now - Duration::from_millis(1);
         ui.background(&sample, now);
-        assert!(!ui.armed(), "pre-edit release sample cannot rearm");
+        assert!(
+            !ui.armed_foreground() && !ui.armed_background(),
+            "pre-edit release sample cannot rearm"
+        );
         sample.at = now;
         ui.background(&sample, now);
         sample.level = srs_input::Level::Held;
