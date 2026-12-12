@@ -397,6 +397,11 @@ async fn connected(
                     let _ = controller.release();
                     released = true;
                     lease.revoke();
+                    // Re-read readiness now: `ready` was snapshot before the
+                    // select wait (up to one 25 ms tick ago) and the phase
+                    // may have changed while waiting.
+                    let ready =
+                        matches!(status.borrow().phase, Phase::Receiving | Phase::Transmitting);
                     if !ready || edit.at.elapsed() >= crate::input::FRESHNESS {
                         view.send_modify(|s| { s.problem = Problem::Backlog; s.completed_edit = edit.id; });
                         continue;

@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 //! Endpoint syntax is checked on the UI thread; DNS runs only in the worker.
+//! Hostnames must be ASCII: internationalized names must be entered in
+//! punycode (`xn--…`) form, which the resolver then handles natively.
 use crate::session::Problem;
 use std::net::SocketAddr;
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,6 +13,15 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn parse(value: &str) -> Result<Self, Problem> {
         let value = value.trim();
+        // Rust's integer parser accepts a leading `+`; endpoint ports are
+        // decimal digits only, in both literal and hostname forms.
+        if value
+            .rsplit(':')
+            .next()
+            .is_some_and(|port| port.starts_with('+'))
+        {
+            return Err(Problem::Address);
+        }
         if let Ok(address) = value.parse::<SocketAddr>() {
             if !permitted(address) {
                 return Err(Problem::Address);
@@ -22,6 +33,9 @@ impl Endpoint {
             });
         }
         let (host, port) = value.rsplit_once(':').ok_or(Problem::Address)?;
+        if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Problem::Address);
+        }
         let port = port
             .parse::<u16>()
             .ok()
@@ -112,6 +126,8 @@ mod tests {
             "[::]:5002",
             "224.0.0.1:5002",
             "name:99999",
+            "srs.test:+5002",
+            "127.0.0.1:+5002",
             "bad name:5",
             "a..b:5",
             "-bad.test:5",

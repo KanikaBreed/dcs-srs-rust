@@ -78,7 +78,7 @@ fn rows(
                 routing: monitor[index + 1].routing() as i32,
                 muted: monitor[index + 1].muted(),
                 rx: rx[index + 1],
-                name: radio.name.as_str().into(),
+                name: srs_toc::observation::display_name(&radio.name).into(),
                 frequency: format!("{:.6}", radio.frequency_hz / 1e6).into(),
                 guard: if radio.guard_hz > 10_000.0 {
                     format!("{:.6}", radio.guard_hz / 1e6).into()
@@ -522,6 +522,7 @@ impl App {
         self.ptt.invalidate(Instant::now());
         self.publish(ui);
         ui.set_armed(false);
+        ui.set_armed_background(false);
     }
     fn event(&mut self, ui: &MainWindow, source: usize, event: Input) {
         if self.transfer != 0 {
@@ -554,8 +555,10 @@ impl App {
                     .unwrap_or_default()
                     .into(),
             );
-            ui.set_radio_name(radio.name.as_str().into());
-            let level = self.monitor[ui.get_selected() as usize];
+            ui.set_radio_name(srs_toc::observation::display_name(&radio.name).into());
+            let Some(level) = self.monitor.get(ui.get_selected() as usize).copied() else {
+                return;
+            };
             ui.set_volume(level.percent() as f32);
             ui.set_muted(level.muted());
             ui.set_routing(level.routing() as i32);
@@ -583,6 +586,8 @@ impl App {
                 self.handle = Some(handle);
                 self.stopping = false;
                 self.pending = None;
+                self.pending_selection = None;
+                self.pending_monitor = None;
                 self.last_problem = Problem::None;
                 self.last_received = [0; RADIO_COUNT];
                 self.restore_monitor = false;
@@ -997,7 +1002,8 @@ impl App {
         } else {
             self.ptt.invalidate_background();
         }
-        ui.set_armed(self.ptt.armed());
+        ui.set_armed(self.ptt.armed_foreground());
+        ui.set_armed_background(self.ptt.armed_background());
         ui.set_phase(if self.stopping && !finished {
             5
         } else {
@@ -1015,6 +1021,11 @@ impl App {
             self.invalidate(ui);
             self.handle.take(); // Finished thread: join cannot wait on network or devices.
             self.pending = None;
+            // A preset load pending at termination must not leak into the
+            // next session: only the retry branch may retain these, and it
+            // clears them itself (see the `retry_attempt` branch above).
+            self.pending_selection = None;
+            self.pending_monitor = None;
             ui.set_busy(false);
             ui.set_ready(false);
             ui.set_editing(false);

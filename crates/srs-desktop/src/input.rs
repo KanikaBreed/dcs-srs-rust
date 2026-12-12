@@ -90,15 +90,31 @@ impl UiInput {
         }
     }
     pub fn event(&mut self, source: usize, input: Input, now: Instant) {
+        if source >= self.keys.len() {
+            return;
+        }
         if now.saturating_duration_since(self.last_tick) >= FRESHNESS {
-            self.invalidate(now);
+            // Only the transition into quiet invalidates: re-invalidating
+            // while already quiet would destroy a Release calibration fed
+            // during quiet (see below).
+            if self.quiet_since.is_none() {
+                self.invalidate(now);
+            }
             self.quiet_since = Some(now);
         }
         if self.quiet_since.is_some() {
             self.quiet_since = Some(now);
+            // Calibration still advances during quiet: a Release/FocusLost/
+            // Invalidate teaches the key its physical state, so the user
+            // does not need a second tap after a stall. Presses and repeats
+            // remain suppressed, so nothing can transmit from queued events.
+            if matches!(input, Input::Release | Input::FocusLost | Input::Invalidate) {
+                self.keys[source].event(input, now);
+            }
             return;
         }
-        match self.keys[source].event(input, now) {
+        let action = self.keys[source].event(input, now);
+        match action {
             Action::Press if self.owner.is_none() => {
                 self.owner = Some(source);
                 self.generation = self.generation.wrapping_add(1);
@@ -123,7 +139,11 @@ impl UiInput {
                 .duration_since(self.last_wall)
                 .is_ok_and(|gap| gap < FRESHNESS)
         {
-            self.invalidate(now);
+            // Transition-only invalidation, as in `event`: a stale tick
+            // during quiet must not undo Release calibration.
+            if self.quiet_since.is_none() {
+                self.invalidate(now);
+            }
             self.quiet_since = Some(now);
         } else if self
             .quiet_since
@@ -148,8 +168,15 @@ impl UiInput {
         }
     }
     pub fn armed(&self) -> bool {
-        (self.keys.iter().any(HeldPtt::armed) || self.background.armed())
-            && self.quiet_since.is_none()
+        self.armed_foreground() || self.armed_background()
+    }
+    /// Foreground keys calibrated (pad/Space/F-key can start a hold).
+    pub fn armed_foreground(&self) -> bool {
+        self.keys.iter().any(HeldPtt::armed) && self.quiet_since.is_none()
+    }
+    /// Background binding calibrated (its own key/button can start a hold).
+    pub fn armed_background(&self) -> bool {
+        self.background.armed() && self.quiet_since.is_none()
     }
 }
 
@@ -277,7 +304,7 @@ mod tests {
         assert_eq!(lease.update(intent, true, intent.at), Update::Release);
     }
     #[test]
-    fn stall_discards_queued_release_and_press_then_needs_fresh_release() {
+    fn stall_discards_queued_press_and_uses_quiet_release_to_calibrate() {
         let now = Instant::now();
         let mut ui = UiInput::new(now);
         for ms in [50, 100, 150, 200] {
@@ -295,10 +322,11 @@ mod tests {
             ui.tick(at + Duration::from_millis(ms));
         }
         let at = at + Duration::from_millis(200);
+        // The Release observed during quiet calibrated the key, so the next
+        // post-quiet press works without a second tap. A repeat still does
+        // nothing on its own.
         ui.event(0, Input::Repeat, at);
-        ui.event(0, Input::Press, at);
         assert_eq!(ui.intent(1, at).radio, None);
-        ui.event(0, Input::Release, at);
         ui.event(0, Input::Press, at);
         assert_eq!(ui.intent(1, at).radio, Some(1));
         ui.focus(false, at);
