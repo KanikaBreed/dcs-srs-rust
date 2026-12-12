@@ -292,7 +292,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let config = parse(&args).map_err(io::Error::other)?;
-    let password = std::env::var("SRS_EAM_PASSWORD").map_err(|_| "SRS_EAM_PASSWORD is required")?;
+    let password = zeroize::Zeroizing::new(
+        std::env::var("SRS_EAM_PASSWORD").map_err(|_| "SRS_EAM_PASSWORD is required")?,
+    );
     let _terminal = if config.keyboard {
         Some(keyboard::TerminalGuard::open()?)
     } else {
@@ -305,7 +307,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Options::default(),
     )
     .await?;
-    session.authenticate(&password).await?;
+    session.authenticate(password.as_str()).await?;
+    // Zeroize the environment copy now; the session runs long after this.
     drop(password);
     let mut radios = disabled_radios();
     radios[1] = Radio::tuned(config.hz, config.mode);
