@@ -126,9 +126,24 @@ impl Session {
     }
 }
 impl Policy {
-    fn route(&self, packet: &ReceivedVoice, blocked: u16) -> Option<Reception> {
-        // TOC keeps the existing receive order independently of local levels. Use the
-        // first clear eligible frequency, one copy per original speaker/frame.
+    /// Choose the receiving radio for one packet copy by upstream's
+    /// `SortRadioReceivingPriorities` weights (desktop
+    /// `UDPClientAudioProcessor.cs` at d01f540c): decryptable +16, the
+    /// selected radio +8, nonzero local volume +4. Only decryptable,
+    /// unblocked (or intercom/MIDS/global) receptions are eligible
+    /// candidates here — as before, non-decryptable segments are dropped
+    /// rather than played as encryption-failure noise — so among
+    /// candidates the selected/volume weights decide. Ties keep packet
+    /// order (upstream's unstable sort leaves equal scores unspecified).
+    /// One copy per original speaker/frame.
+    fn route(
+        &self,
+        packet: &ReceivedVoice,
+        blocked: u16,
+        selected: usize,
+        monitor: &Monitor,
+    ) -> Option<Reception> {
+        let mut best: Option<(u8, Reception)> = None;
         for incoming in &packet.frequencies {
             let global = self.global.contains(&incoming.hz); // desktop uses exact equality
             let mut incoming = *incoming;
@@ -150,11 +165,20 @@ impl Policy {
                         || modulation == Modulation::MIDS
                         || global)
                 {
-                    return Some(route);
+                    let mut score = 16u8;
+                    if route.radio == selected {
+                        score += 8;
+                    }
+                    if monitor[route.radio].gain() > 0 {
+                        score += 4;
+                    }
+                    if best.is_none_or(|(best_score, _)| score > best_score) {
+                        best = Some((score, route));
+                    }
                 }
             }
         }
-        None
+        best.map(|(_, route)| route)
     }
 }
 
@@ -218,6 +242,8 @@ pub(crate) struct ReceiveState {
     stamp: Option<(u64, u16)>,
     streams: Vec<Stream>,
     monitor: Monitor,
+    /// UI-selected slot used by upstream receive-priority scoring.
+    selected: usize,
     smoothed: Option<[SmoothedLevel; RADIO_COUNT]>,
 }
 impl Default for ReceiveState {
@@ -227,6 +253,7 @@ impl Default for ReceiveState {
             stamp: None,
             streams: Vec::new(),
             monitor: DEFAULT_MONITOR,
+            selected: 1,
             smoothed: None,
         }
     }
@@ -245,6 +272,16 @@ impl VoiceConnection {
     /// frames (50 units/frame) instead of stepping instantly.
     pub fn set_monitor(&mut self, monitor: Monitor) {
         self.receive.monitor = monitor;
+    }
+
+    /// Record the UI-selected slot for upstream receive-priority scoring
+    /// (selected radio +8). Slots above the array are ignored rather
+    /// than clamped so a bogus caller value cannot silently retarget
+    /// scoring; already buffered frames keep their routed radio.
+    pub fn set_selected(&mut self, slot: usize) {
+        if slot < RADIO_COUNT {
+            self.receive.selected = slot;
+        }
     }
 
     /// Advance every radio's smoothed level one tick toward its monitor
@@ -400,7 +437,9 @@ impl VoiceConnection {
         {
             return Ok(QueueOutcome::Stale);
         }
-        let Some(route) = policy.route(packet, blocked) else {
+        let selected = self.receive.selected;
+        let monitor = self.receive.monitor;
+        let Some(route) = policy.route(packet, blocked, selected, &monitor) else {
             return Ok(QueueOutcome::Ineligible);
         };
         srs_audio::validate_packet(&packet.audio).map_err(VoiceError::Codec)?;

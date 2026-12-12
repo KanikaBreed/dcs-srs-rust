@@ -274,10 +274,10 @@ impl Worker<'_> {
         let mut mix_at = Instant::now();
         self.release()?;
         let mut levels = *monitor.borrow_and_update();
-        self.voice
-            .as_mut()
-            .ok_or(VoiceError::NotReady)?
-            .set_monitor(levels);
+        let mut selected = inputs.borrow_and_update().selected;
+        let voice = self.voice.as_mut().ok_or(VoiceError::NotReady)?;
+        voice.set_monitor(levels);
+        voice.set_selected(selected);
         let mut master_levels = *master.borrow_and_update();
         let mut vox_settings = *vox.borrow_and_update();
         let mut vox_until = Instant::now();
@@ -345,6 +345,15 @@ impl Worker<'_> {
                 }
             }
             let intent = *inputs.borrow_and_update();
+            // Keep upstream receive-priority scoring's selected radio
+            // current; selection alone never retunes or touches PTT.
+            if intent.selected != selected {
+                selected = intent.selected;
+                self.voice
+                    .as_mut()
+                    .ok_or(VoiceError::NotReady)?
+                    .set_selected(selected);
+            }
             let now = Instant::now();
             if intent.generation != generation {
                 generation = intent.generation;
