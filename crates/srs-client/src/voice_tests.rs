@@ -367,6 +367,63 @@ async fn receive_gate_rejects_wrong_keys_and_modulation_but_allows_guard() {
 }
 
 #[tokio::test]
+async fn receive_priority_scoring_prefers_selected_then_audible_radio() {
+    use crate::receive::{DEFAULT_MONITOR, QueueOutcome, RadioLevel};
+    let (mut voice, _server, _peer, auth, _live) = registered().await;
+    tokio::time::pause();
+    update_policy(&auth, |p| {
+        p.radios[2] = srs_core::ReceiveRadio {
+            frequency_hz: 252_000_000.0,
+            encryption_key: Some(7),
+            modulation: Modulation::AM,
+            ..srs_core::ReceiveRadio::default()
+        };
+    });
+    let segment = |hz| Frequency {
+        hz,
+        modulation: Modulation::AM,
+        encryption: 7,
+    };
+    let mut pcm = [0; srs_audio::OUTPUT_SAMPLES];
+    // Both segments decryptable and audible; selected radio 1 (score
+    // 16+8+4) beats radio 2 (16+4) despite arriving second in the packet.
+    let mut packet = audio_packet(&voice, 1);
+    packet.frequencies = vec![segment(252_000_000.0), segment(251_000_000.0)];
+    assert!(matches!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Queued | QueueOutcome::Resynchronized
+    ));
+    tokio::time::advance(Duration::from_millis(80)).await;
+    assert_eq!(voice.poll_audio(&mut pcm).unwrap().unwrap().radio, 1);
+    // Volume bit: no candidate is selected, radio 1 is muted, so radio 2
+    // (16+4) beats radio 1 (16) despite arriving second.
+    voice.set_selected(9);
+    let mut levels = DEFAULT_MONITOR;
+    levels[1] = RadioLevel::new(100, true).unwrap();
+    voice.set_monitor(levels);
+    let mut packet = audio_packet(&voice, 2);
+    packet.frequencies = vec![segment(251_000_000.0), segment(252_000_000.0)];
+    voice.buffer_voice(&packet).unwrap();
+    tokio::time::advance(Duration::from_millis(80)).await;
+    assert_eq!(voice.poll_audio(&mut pcm).unwrap().unwrap().radio, 2);
+    // Equal scores keep packet order: radio 2's segment comes first.
+    voice.set_monitor(DEFAULT_MONITOR);
+    let mut packet = audio_packet(&voice, 3);
+    packet.frequencies = vec![segment(252_000_000.0), segment(251_000_000.0)];
+    voice.buffer_voice(&packet).unwrap();
+    tokio::time::advance(Duration::from_millis(80)).await;
+    assert_eq!(voice.poll_audio(&mut pcm).unwrap().unwrap().radio, 2);
+    // Out-of-range selections are ignored, keeping the previous slot.
+    voice.set_selected(1);
+    voice.set_selected(99);
+    let mut packet = audio_packet(&voice, 4);
+    packet.frequencies = vec![segment(252_000_000.0), segment(251_000_000.0)];
+    voice.buffer_voice(&packet).unwrap();
+    tokio::time::advance(Duration::from_millis(80)).await;
+    assert_eq!(voice.poll_audio(&mut pcm).unwrap().unwrap().radio, 1);
+}
+
+#[tokio::test]
 async fn tune_and_control_revocation_clear_queued_audio_before_playout() {
     let (mut voice, _server, _peer, auth, live) = registered().await;
     tokio::time::pause();
