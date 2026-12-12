@@ -4,6 +4,7 @@ export { Strings }
 export struct PeerRow { name: string, coalition: int }
 export struct PolicyRow { index: int, state: int }
 export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool }
+export struct BindingRow { slot: int, value: string, capturing: bool }
 global Theme {
     out property<color> background: #171b20;
     out property<color> panel: #222830;
@@ -113,6 +114,9 @@ export component MainWindow inherits Window {
     callback navigate(int);
     callback refresh-devices();
     callback rebind(int);
+    in property<[BindingRow]> bindings;
+    callback capture-binding(int);
+    callback clear-binding(int);
     in property<bool> storage-busy;
     in property<bool> transfer-busy;
     in property<int> storage-status;
@@ -379,6 +383,14 @@ export component MainWindow inherits Window {
                 Label { text: Strings.controls-help; wrap: word-wrap; }
                 Label { text: Strings.radio-shortcuts-help; wrap: word-wrap; }
                 Label { text: Strings.radio-actions-help; wrap: word-wrap; }
+                Text { text: Strings.key-bindings; color: Theme.accent; font-weight: 700; }
+                Label { text: Strings.bindings-help; wrap: word-wrap; }
+                for row in root.bindings: HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.binding-label(row.slot); vertical-alignment: center; }
+                    Label { text: row.capturing ? Strings.binding-capturing : (row.value == "" ? Strings.binding-unbound : row.value); vertical-alignment: center; color: row.capturing ? Theme.tx : Theme.muted; }
+                    Button { text: Strings.capture-binding; enabled: !root.diagnostic-active && !root.storage-busy; clicked => { root.capture-binding(row.slot); } }
+                    Button { text: Strings.clear-binding; enabled: !root.diagnostic-active && !root.storage-busy && !row.capturing && row.value != ""; clicked => { root.clear-binding(row.slot); } }
+                }
                 Text { text: Strings.background-ptt; color: Theme.accent; font-weight: 700; }
                 HorizontalLayout { spacing: 12px;
                     ComboBox { model: [Strings.disabled, Strings.global-keyboard, Strings.joystick]; current-index <=> root.background-mode; accessible-label: Strings.background-ptt;

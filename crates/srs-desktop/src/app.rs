@@ -5,7 +5,7 @@ use crate::{
     keyboard,
     profiles::{self, Command, Data, Preset, Server, Worker},
     session::{Config, Edit, Handle, Problem, frequency},
-    ui::{MainWindow, PeerRow, PolicyRow, RadioRow, Strings},
+    ui::{BindingRow, MainWindow, PeerRow, PolicyRow, RadioRow, Strings},
 };
 use slint::winit_030::{
     EventResult, WinitWindowAccessor,
@@ -45,6 +45,8 @@ struct App {
     missing_input: Option<String>,
     missing_output: Option<String>,
     ptt_key: u8,
+    bindings: [Option<profiles::KeyBinding>; profiles::BINDING_COUNT],
+    capturing: Option<usize>,
     modifiers: bool,
     ctrl: bool,
     shift: bool,
@@ -104,6 +106,75 @@ fn rows(
             .collect::<Vec<_>>(),
     ))
     .into()
+}
+/// Human-readable chord for a stored binding, e.g. `Ctrl+Alt+Shift+E`.
+fn binding_text(binding: profiles::KeyBinding) -> String {
+    use profiles::BindingKey;
+    let key = match binding.key {
+        BindingKey::PageUp => "PageUp".to_owned(),
+        BindingKey::PageDown => "PageDown".to_owned(),
+        BindingKey::ArrowUp => "ArrowUp".to_owned(),
+        BindingKey::ArrowDown => "ArrowDown".to_owned(),
+        BindingKey::ArrowLeft => "ArrowLeft".to_owned(),
+        BindingKey::ArrowRight => "ArrowRight".to_owned(),
+        BindingKey::Function(n) => format!("F{n}"),
+        BindingKey::Char(byte) => {
+            let character = char::from(byte);
+            if binding.shift && character.is_ascii_alphabetic() {
+                character.to_ascii_uppercase().to_string()
+            } else {
+                character.to_string()
+            }
+        }
+    };
+    let mut parts = String::new();
+    if binding.ctrl {
+        parts.push_str("Ctrl+");
+    }
+    if binding.alt {
+        parts.push_str("Alt+");
+    }
+    if binding.shift {
+        parts.push_str("Shift+");
+    }
+    parts.push_str(&key);
+    parts
+}
+fn binding_model(
+    bindings: &[Option<profiles::KeyBinding>; profiles::BINDING_COUNT],
+    capturing: Option<usize>,
+) -> ModelRc<BindingRow> {
+    Rc::new(VecModel::from(
+        bindings
+            .iter()
+            .enumerate()
+            .map(|(index, binding)| BindingRow {
+                slot: index as i32,
+                value: binding.map_or_else(String::new, binding_text).into(),
+                capturing: capturing == Some(index),
+            })
+            .collect::<Vec<_>>(),
+    ))
+    .into()
+}
+/// Assign a chord to one action, clearing it from every other action so
+/// a stored table can never dispatch ambiguously.
+fn assign_binding(
+    bindings: &mut [Option<profiles::KeyBinding>],
+    index: usize,
+    binding: profiles::KeyBinding,
+) {
+    if index >= bindings.len() {
+        return;
+    }
+    for (other, slot) in bindings.iter_mut().enumerate() {
+        if other != index && *slot == Some(binding) {
+            *slot = None;
+        }
+    }
+    if let Some(slot) = bindings.get_mut(index) {
+        *slot = Some(binding);
+    }
 }
 fn device_model(devices: &[DeviceInfo], default_label: SharedString) -> ModelRc<SharedString> {
     let mut labels = vec![default_label];
@@ -280,6 +351,7 @@ impl App {
             denoise_enabled: ui.get_denoise_enabled(),
             denoise_attenuation_db: ui.get_denoise_attenuation().round().clamp(-60.0, 0.0) as i8,
             allow_server_eam_preset: ui.get_allow_server_preset(),
+            bindings: self.bindings,
         }
     }
     fn stop_background(&mut self, ui: &MainWindow) {
@@ -401,6 +473,44 @@ impl App {
             ui.set_background_enabled(false);
         }
         Some(snapshot)
+    }
+    fn refresh_bindings(&self, ui: &MainWindow) {
+        ui.set_bindings(binding_model(&self.bindings, self.capturing));
+    }
+    fn bindings_changed(&mut self, ui: &MainWindow) {
+        self.invalidate(ui);
+        self.refresh_bindings(ui);
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
+    fn start_capture(&mut self, ui: &MainWindow, index: i32) {
+        if let Ok(index) = usize::try_from(index)
+            && index < profiles::BINDING_COUNT
+        {
+            self.invalidate(ui);
+            self.capturing = Some(index);
+            self.refresh_bindings(ui);
+        }
+    }
+    fn clear_binding(&mut self, ui: &MainWindow, index: i32) {
+        if let Ok(index) = usize::try_from(index)
+            && let Some(slot) = self.bindings.get_mut(index)
+        {
+            *slot = None;
+            if self.capturing == Some(index) {
+                self.capturing = None;
+            }
+            self.bindings_changed(ui);
+        }
+    }
+    fn captured_binding(&mut self, ui: &MainWindow, index: usize, binding: profiles::KeyBinding) {
+        assign_binding(&mut self.bindings, index, binding);
+        self.capturing = None;
+        self.bindings_changed(ui);
+    }
+    fn cancel_capture(&mut self, ui: &MainWindow) {
+        self.capturing = None;
+        self.invalidate(ui);
+        self.refresh_bindings(ui);
     }
     fn rebind(&mut self, ui: &MainWindow, key: i32) {
         if let Ok(key) = u8::try_from(key)
@@ -1034,6 +1144,9 @@ impl App {
                     self.stop_background(ui);
                     self.rebind(ui, data.preferences.ptt_key as i32);
                     let prefs = &data.preferences;
+                    self.bindings = prefs.bindings;
+                    self.capturing = None;
+                    self.refresh_bindings(ui);
                     ui.set_background_mode(i32::from(prefs.background_mode));
                     ui.set_background_key(i32::from(prefs.background_key) - 1);
                     ui.set_background_shift(prefs.background_modifiers & 1 != 0);
@@ -1287,6 +1400,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         missing_input: None,
         missing_output: None,
         ptt_key: 8,
+        bindings: profiles::default_bindings(),
+        capturing: None,
         modifiers: false,
         ctrl: false,
         shift: false,
@@ -1310,6 +1425,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         rx_active: [false; RADIO_COUNT],
     }));
     app.borrow_mut().refresh_devices(&ui);
+    app.borrow_mut().refresh_bindings(&ui);
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     // Weak UI references prevent callback cycles. try_borrow_mut handles Slint's
     // nested pointer cancellation when a state update disables the PTT pad;
@@ -1333,6 +1449,12 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_rebind, |state, window, key| {
         state.rebind(&window, key);
+    });
+    callback!(on_capture_binding, |state, window, index| {
+        state.start_capture(&window, index);
+    });
+    callback!(on_clear_binding, |state, window, index| {
+        state.clear_binding(&window, index);
     });
     callback!(on_background_action, |state, window, action| {
         state.background_action(&window, action);
@@ -1436,14 +1558,53 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                     is_synthetic,
                     ..
                 } => {
-                    if let Some(action) = keyboard::radio_action(
+                    // Capture mode consumes every key event: a valid
+                    // Ctrl/Alt chord is assigned (clearing duplicates),
+                    // Escape cancels, anything else keeps waiting.
+                    if let Some(index) = state.capturing {
+                        if event.state == ElementState::Pressed && !event.repeat && !is_synthetic {
+                            if keyboard::is_escape(&event.logical_key) {
+                                state.cancel_capture(&window);
+                            } else if let Some(binding) = keyboard::capture_binding(
+                                &event.logical_key,
+                                state.ctrl,
+                                state.shift,
+                                state.alt,
+                            ) {
+                                state.captured_binding(&window, index, binding);
+                            } else {
+                                state.invalidate(&window);
+                            }
+                        }
+                        return EventResult::PreventDefault;
+                    }
+                    if let Some(bound) = keyboard::bound_action(
                         &event.logical_key,
                         state.ctrl,
                         state.shift,
                         state.alt,
+                        &state.bindings,
                     ) {
                         if event.state == ElementState::Pressed && !event.repeat && !is_synthetic {
-                            state.radio_action(&window, action);
+                            match bound {
+                                keyboard::BoundAction::Next => {
+                                    let selected = window.get_selected();
+                                    state.select_radio(
+                                        &window,
+                                        if selected >= 10 { 1 } else { selected + 1 },
+                                    );
+                                }
+                                keyboard::BoundAction::Previous => {
+                                    let selected = window.get_selected();
+                                    state.select_radio(
+                                        &window,
+                                        if selected <= 1 { 10 } else { selected - 1 },
+                                    );
+                                }
+                                keyboard::BoundAction::Adjust(action) => {
+                                    state.radio_action(&window, action);
+                                }
+                            }
                         }
                         return EventResult::PreventDefault;
                     }
@@ -1451,25 +1612,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                         keyboard::radio_shortcut(&event.logical_key, state.ctrl, state.shift)
                     {
                         if event.state == ElementState::Pressed && !event.repeat && !is_synthetic {
-                            let selected = window.get_selected();
-                            let slot = match shortcut {
-                                keyboard::RadioShortcut::Next => {
-                                    if selected >= 10 {
-                                        1
-                                    } else {
-                                        selected + 1
-                                    }
-                                }
-                                keyboard::RadioShortcut::Previous => {
-                                    if selected <= 1 {
-                                        10
-                                    } else {
-                                        selected - 1
-                                    }
-                                }
-                                keyboard::RadioShortcut::Direct(slot) => i32::from(slot),
-                            };
-                            state.select_radio(&window, slot);
+                            let keyboard::RadioShortcut::Direct(slot) = shortcut;
+                            state.select_radio(&window, i32::from(slot));
                         }
                         return EventResult::PreventDefault;
                     }
@@ -2072,7 +2216,62 @@ mod device_tests {
 
 #[cfg(test)]
 mod pure_tests {
-    use super::App;
+    use super::{App, assign_binding, binding_model, binding_text};
+    use crate::profiles::{BINDING_COUNT, BindingKey, KeyBinding};
+    use slint::Model;
+
+    fn chord(key: BindingKey) -> KeyBinding {
+        KeyBinding {
+            key,
+            ctrl: true,
+            shift: false,
+            alt: false,
+        }
+    }
+    #[test]
+    fn assigning_a_chord_clears_it_from_other_actions() {
+        let mut bindings = crate::profiles::default_bindings();
+        let next = bindings[0].unwrap();
+        assign_binding(&mut bindings, 12, next);
+        assert_eq!(bindings[12], Some(next));
+        assert_eq!(bindings[0], None, "duplicate chord cleared");
+        // Out-of-range assignment is a no-op, never a panic.
+        assign_binding(&mut bindings, BINDING_COUNT + 1, next);
+        assert_eq!(bindings[12], Some(next));
+    }
+    #[test]
+    fn binding_rows_and_text_reflect_capture_state() {
+        let mut bindings = crate::profiles::default_bindings();
+        bindings[1] = None;
+        let model = binding_model(&bindings, Some(0));
+        assert_eq!(model.row_count(), BINDING_COUNT);
+        let first = model.row_data(0).unwrap();
+        assert_eq!(first.slot, 0);
+        assert!(first.capturing);
+        assert_eq!(first.value.as_str(), "Ctrl+PageDown");
+        let second = model.row_data(1).unwrap();
+        assert_eq!(second.value.as_str(), "", "unbound rows carry no chord");
+        assert!(!second.capturing);
+        assert_eq!(
+            binding_text(KeyBinding {
+                key: BindingKey::Char(b'e'),
+                ctrl: true,
+                shift: true,
+                alt: true,
+            }),
+            "Ctrl+Alt+Shift+E"
+        );
+        assert_eq!(
+            binding_text(KeyBinding {
+                key: BindingKey::Function(8),
+                ctrl: false,
+                shift: false,
+                alt: true,
+            }),
+            "Alt+F8"
+        );
+        assert_eq!(binding_text(chord(BindingKey::ArrowUp)), "Ctrl+ArrowUp");
+    }
 
     #[test]
     fn frequency_and_key_steps_clamp_to_documented_bands() {

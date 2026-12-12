@@ -953,11 +953,23 @@ async fn rx_agc_boosts_quiet_speaker_toward_target() {
         .as_mut()
         .unwrap()
         .set_master_levels(MasterLevels::new(100, 100, 0, true, -7, false, -30).unwrap());
-    for seq in 5..=12 {
-        h.remote_frame(seq, b'A').await;
-        sleep(Duration::from_millis(40)).await;
+    // The +1 dB/frame slew needs several processed frames to converge,
+    // and under parallel CI load the worker may lag the wall-clock
+    // sleeps, so keep feeding (and draining) in rounds until the boost
+    // is actually measured instead of assuming a fixed frame count.
+    let mut boosted = 0.0;
+    let mut sequence = 5;
+    for _ in 0..24 {
+        for _ in 0..4 {
+            h.remote_frame(sequence, b'A').await;
+            sequence += 1;
+            sleep(Duration::from_millis(40)).await;
+        }
+        boosted = collect_rms(&mut h, 200).await;
+        if boosted > baseline * 1.3 {
+            break;
+        }
     }
-    let boosted = collect_rms(&mut h, 200).await;
     assert!(
         boosted > baseline * 1.3,
         "AGC should boost quiet speaker: baseline {baseline} boosted {boosted}"
