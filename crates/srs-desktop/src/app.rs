@@ -1809,6 +1809,14 @@ mod tests {
                     ui.invoke_pointer_input(0);
                     *step = 34;
                 }
+                34 if ui.get_phase() != 3 => {
+                    // The step-33 press may have landed in the post-stall
+                    // quiet window, where presses are discarded by design;
+                    // re-issue release+press until TX actually enters
+                    // instead of waiting on a single shot forever.
+                    ui.invoke_pointer_input(1);
+                    ui.invoke_pointer_input(0);
+                }
                 34 if ui.get_phase() == 3 => {
                     ui.invoke_edit_routing(1);
                     assert_eq!(ui.get_routing(), 1);
