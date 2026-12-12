@@ -1,0 +1,53 @@
+name: Fuzz
+
+# Weekly bounded coverage-guided fuzz smoke for the protocol targets.
+# This is a detection aid, not a completeness claim: 60 s per target per
+# week, seeded from the committed independent fixtures. A crash fails the
+# job and prints the artifact bytes to the log;
+# fix findings by adding a minimal regression test (see fuzz/README.md).
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: fuzz smoke (60s per target)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nightly Rust
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+      - name: Install cargo-fuzz
+        run: cargo +nightly install cargo-fuzz --locked
+      - name: Seed corpus from committed fixtures
+        run: |
+          mkdir -p fuzz/corpus/voice fuzz/corpus/control
+          cp crates/srs-protocol/tests/fixtures/*.bin fuzz/corpus/voice/
+          cp crates/srs-protocol/tests/fixtures/*.jsonl fuzz/corpus/control/
+      - name: Boundedly fuzz voice and control targets
+        run: |
+          status=0
+          cargo +nightly fuzz run voice -- -max_len=65536 -max_total_time=60 || status=1
+          cargo +nightly fuzz run control -- -max_len=8192 -max_total_time=60 || status=1
+          exit $status
+      - name: Show crash artifacts
+        if: failure()
+        run: |
+          find fuzz/corpus fuzz/artifacts -type f \( -name 'crash-*' -o -name 'leak-*' \) 2>/dev/null | head -n 20 | while read -r artifact; do
+            echo "=== $artifact"
+            od -An -tx1 "$artifact" | head -n 20
+          done
+          echo "--- recently added corpus files (potential reproducers)"
+          find fuzz/corpus -type f -newer fuzz/Cargo.toml 2>/dev/null | head -n 50

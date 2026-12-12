@@ -1,6 +1,8 @@
 # Protocol fuzz targets
 
-These targets call the public packet and TCP framing APIs. They are separate from the normal workspace, so libFuzzer is not an application dependency. Linux CI compile-checks both targets; this is not a claim of a completed fuzz campaign.
+These targets call the public packet and TCP framing APIs. They are separate from the normal workspace, so libFuzzer is not an application dependency. Linux CI compile-checks both targets on every PR, and a weekly scheduled workflow (`.github/workflows/fuzz.yml`) runs bounded 60-second campaigns per target seeded from the committed fixtures. That is a recurring smoke check, not a completeness claim: longer campaigns with a grown persistent corpus remain a manual activity.
+
+The first scheduled-style runs (2026-12-12, run locally before the workflow was added) found and fixed a real 1-ulp float roundtrip drift in control decoding; see `float_numbers_roundtrip_exactly_after_decode_canonicalization` in the protocol tests.
 
 Install cargo-fuzz and a nightly Rust toolchain to run coverage-guided fuzzing:
 
