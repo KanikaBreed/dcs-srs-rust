@@ -64,6 +64,7 @@ pub async fn listener(
     edits: mpsc::Sender<Edit>,
     linked: watch::Sender<bool>,
     selected: watch::Sender<Option<usize>>,
+    unit_id: watch::Sender<Option<u32>>,
     timing: Timing,
 ) {
     let mut buffer = vec![0u8; MAX_DATAGRAM_BYTES];
@@ -90,6 +91,9 @@ pub async fn listener(
                                 }
                                 if state.selected.is_some() {
                                     selected.send_replace(state.selected);
+                                }
+                                if state.unit_id.is_some() {
+                                    unit_id.send_replace(state.unit_id);
                                 }
                                 let unchanged = last_sent
                                     .as_ref()
@@ -136,6 +140,88 @@ pub async fn listener(
     }
 }
 
+/// Build one outbound combined-state payload from the live session
+/// views. `selected` is the UI/Lua-selected slot; `unit_id` is the
+/// last Lua-reported cockpit unit id (0 before any datagram).
+pub(crate) fn build_payload(
+    status: &srs_toc::Status,
+    radios: &[Radio; srs_client::RADIO_COUNT],
+    details: &srs_toc::observation::SessionDetails,
+    selected: Option<usize>,
+    unit_id: Option<u32>,
+    now_ms: u64,
+) -> String {
+    let sending = status.transmitting_radio.map(usize::from).map(|slot| {
+        let encrypted = radios
+            .get(slot)
+            .is_some_and(|radio| radio.encryption_key.is_some());
+        (slot, encrypted)
+    });
+    let receiving: [srs_dcs::ReceivingMark; srs_client::RADIO_COUNT] =
+        std::array::from_fn(|slot| srs_dcs::ReceivingMark {
+            at_ms: status.receiving[slot].at_ms,
+            secondary: status.receiving[slot].secondary,
+        });
+    srs_dcs::serialize_combined(&srs_dcs::CombinedInput {
+        radios,
+        selected,
+        unit_id: unit_id.unwrap_or(0),
+        sending,
+        receiving: &receiving,
+        tuned_counts: details.tuned_counts,
+        client_count: details.total_clients.min(i32::MAX as usize) as i32,
+        now_ms,
+    })
+}
+
+/// Send combined state to DCS (7080) and flight panels (7082) on
+/// change, with a 60 s forced resend mirroring upstream's ping
+/// cadence. Runs only while a session is connected; the caller aborts
+/// it when the session attempt ends.
+pub async fn sender(
+    socket: UdpSocket,
+    mut stop: watch::Receiver<bool>,
+    status: watch::Receiver<srs_toc::Status>,
+    radios: watch::Receiver<[Radio; srs_client::RADIO_COUNT]>,
+    details: watch::Receiver<srs_toc::observation::SessionDetails>,
+    inputs: watch::Receiver<crate::input::Intent>,
+    unit_id: watch::Receiver<Option<u32>>,
+) {
+    let mut last_payload: Option<String> = None;
+    let mut last_sent_at: Option<Instant> = None;
+    let mut ticker = tokio::time::interval(Duration::from_millis(250));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.changed() => return,
+            _ = ticker.tick() => {}
+        }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let payload = build_payload(
+            &status.borrow(),
+            &radios.borrow(),
+            &details.borrow(),
+            Some(inputs.borrow().selected),
+            *unit_id.borrow(),
+            now_ms,
+        );
+        let forced = last_sent_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(60));
+        if last_payload.as_ref() != Some(&payload) || forced {
+            for port in [srs_dcs::DCS_OUTGOING_PORT, srs_dcs::DCS_OUTGOING_OTHER_PORT] {
+                let _ = socket
+                    .send_to(payload.as_bytes(), ("127.0.0.1", port))
+                    .await;
+            }
+            last_payload = Some(payload);
+            last_sent_at = Some(Instant::now());
+        }
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -162,12 +248,14 @@ mod tests {
         let (stop_tx, stop_rx) = watch::channel(false);
         let (linked_tx, mut linked_rx) = watch::channel(false);
         let (selected_tx, mut selected_rx) = watch::channel(None);
+        let (unit_tx, _unit_rx) = watch::channel(None);
         let task = tokio::spawn(listener(
             socket,
             stop_rx,
             edits_tx,
             linked_tx,
             selected_tx,
+            unit_tx,
             Timing {
                 tick: Duration::from_millis(20),
                 min_interval: Duration::from_millis(50),
@@ -244,5 +332,41 @@ mod tests {
         assert!(unlinked.is_ok(), "link should expire after silence");
         stop_tx.send_replace(true);
         let _ = timeout(Duration::from_secs(2), task).await;
+    }
+
+    #[test]
+    fn build_payload_maps_status_marks_and_counts() {
+        let mut radios = srs_client::disabled_radios();
+        radios[2] = Radio::tuned(252_000_000.0, Modulation::FM);
+        radios[2].encryption_key = Some(3);
+        let status = srs_toc::Status {
+            transmitting_radio: Some(2),
+            receiving: std::array::from_fn(|slot| {
+                if slot == 2 {
+                    srs_toc::ReceiveMark {
+                        at_ms: 49_900,
+                        secondary: true,
+                    }
+                } else {
+                    srs_toc::ReceiveMark::default()
+                }
+            }),
+            ..srs_toc::Status::default()
+        };
+        let details = srs_toc::observation::SessionDetails {
+            total_clients: 7,
+            tuned_counts: std::array::from_fn(|slot| if slot == 2 { 5 } else { 0 }),
+            ..srs_toc::observation::SessionDetails::default()
+        };
+        let payload = build_payload(&status, &radios, &details, Some(2), Some(4242), 50_000);
+        let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(value["RadioInfo"]["unitId"], 4242);
+        assert_eq!(value["RadioInfo"]["selected"], 2);
+        assert_eq!(value["RadioSendingState"]["SendingOn"], 2);
+        assert_eq!(value["RadioSendingState"]["IsEncrypted"], 1);
+        assert_eq!(value["RadioReceivingState"][2]["IsSecondary"], true);
+        assert_eq!(value["RadioReceivingState"][2]["IsReceiving"], true);
+        assert_eq!(value["TunedClients"][2], 5);
+        assert_eq!(value["ClientCountConnected"], 7);
     }
 }
