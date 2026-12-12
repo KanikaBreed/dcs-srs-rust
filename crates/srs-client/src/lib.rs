@@ -199,9 +199,11 @@ impl Default for DcsRadioCustom {
 fn radio_from_custom(custom: DcsRadioCustom) -> Option<Radio> {
     let modulation = Modulation(custom.modulation);
     if modulation == Modulation::DISABLED {
-        let mut radio = Radio::default();
-        radio.name = custom.name;
-        radio.model = custom.model;
+        let radio = Radio {
+            name: custom.name,
+            model: custom.model,
+            ..Radio::default()
+        };
         return radio.validate().ok().map(|()| radio);
     }
     // Upstream forces MIDS to its channel-1 center frequency.
