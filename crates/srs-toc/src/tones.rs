@@ -82,11 +82,29 @@ fn synth(kind: ToneKind) -> Vec<i16> {
     samples
 }
 
+/// NATO continuous hum: 150 Hz sine at ~1.6% full scale, matching the
+/// measured level/dominance of upstream's looping NATO_TONE.wav
+/// (2.5 s loop, peak 432/32768 at volume 1.2) without copying samples.
+const NATO_HZ: f32 = 150.0;
+const NATO_AMPLITUDE: f32 = 0.016;
+/// HAVEQUICK clicks: ~10 ms bursts roughly once per second, matching
+/// the measured burst length/cadence of upstream's HAVEQUICK_TONE.wav
+/// (loud short clicks, low duty cycle) without copying samples.
+const HQ_BURST_HZ: f32 = 1000.0;
+const HQ_BURST_SAMPLES: usize = 480;
+const HQ_BURST_AMPLITUDE: f32 = 0.5;
+const HQ_BURST_PERIOD_TICKS: u8 = 25;
+/// Samples generated per 40 ms mix tick at the output rate.
+const TICK_SAMPLES: usize = srs_audio::OUTPUT_SAMPLES;
+
 pub struct ToneEngine {
     settings: ToneSettings,
     rx_active: [bool; RADIO_COUNT],
     rx_misses: [u8; RADIO_COUNT],
     tx_active: Option<(usize, Modulation, bool)>,
+    nato_phase: f32,
+    hq_active: bool,
+    hq_ticks: u8,
     pending: Vec<i16>,
     pos: usize,
 }
@@ -97,6 +115,9 @@ impl ToneEngine {
             rx_active: [false; RADIO_COUNT],
             rx_misses: [0; RADIO_COUNT],
             tx_active: None,
+            nato_phase: 0.0,
+            hq_active: false,
+            hq_ticks: 0,
             pending: Vec::new(),
             pos: 0,
         }
@@ -110,17 +131,49 @@ impl ToneEngine {
         self.rx_active = [false; RADIO_COUNT];
         self.rx_misses = [0; RADIO_COUNT];
         self.tx_active = None;
+        self.nato_phase = 0.0;
+        self.hq_active = false;
+        self.hq_ticks = 0;
         self.pending.clear();
         self.pos = 0;
     }
     pub fn pending_len(&self) -> usize {
         self.pending.len() - self.pos
     }
-    fn push(&mut self, kind: ToneKind) {
-        let samples = synth(kind);
+    fn extend_pending(&mut self, samples: Vec<i16>) {
         if self.pending_len() + samples.len() <= MAX_PENDING_SAMPLES {
             self.pending.extend(samples);
         }
+    }
+    fn push(&mut self, kind: ToneKind) {
+        self.extend_pending(synth(kind));
+    }
+    /// One 40 ms tick of the continuous NATO hum at the output rate.
+    fn push_nato_tick(&mut self) {
+        let rate = srs_audio::OUTPUT_RATE as f32;
+        let step = 2.0 * std::f32::consts::PI * NATO_HZ / rate;
+        let mut samples = Vec::with_capacity(TICK_SAMPLES);
+        for _ in 0..TICK_SAMPLES {
+            let value = NATO_AMPLITUDE * self.nato_phase.sin() * 32_767.0;
+            samples.push(value.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+            self.nato_phase += step;
+            if self.nato_phase >= 2.0 * std::f32::consts::PI {
+                self.nato_phase -= 2.0 * std::f32::consts::PI;
+            }
+        }
+        self.extend_pending(samples);
+    }
+    /// One short HAVEQUICK click burst (decaying 10 ms sine).
+    fn push_hq_beep(&mut self) {
+        let rate = srs_audio::OUTPUT_RATE as f32;
+        let mut samples = Vec::with_capacity(HQ_BURST_SAMPLES);
+        for index in 0..HQ_BURST_SAMPLES {
+            let decay = 1.0 - index as f32 / HQ_BURST_SAMPLES as f32;
+            let phase = 2.0 * std::f32::consts::PI * HQ_BURST_HZ * index as f32 / rate;
+            let value = HQ_BURST_AMPLITUDE * decay * phase.sin() * 32_767.0;
+            samples.push(value.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+        }
+        self.extend_pending(samples);
     }
     /// Copy up to `out.len()` pending samples into `out`; returns the
     /// count written (0 when nothing is queued).
@@ -202,13 +255,15 @@ impl ToneEngine {
     /// Advance one 40 ms mix tick. `received`/`encrypted` are the mix
     /// bitmasks for decoded frames this tick; `tx_now` is the currently
     /// transmitting `(slot, modulation, encrypted)`; `info` resolves a
-    /// slot's `(modulation, encrypted)` for RX variant selection.
+    /// slot's `(modulation, encrypted, audible)` for RX variant
+    /// selection and continuous-tone gating (muted/zero-volume radios
+    /// stay silent, as upstream's per-radio volume would silence them).
     pub fn on_mix_tick(
         &mut self,
         received: u16,
         encrypted: u16,
         tx_now: Option<(usize, Modulation, bool)>,
-        info: &dyn Fn(usize) -> Option<(Modulation, bool)>,
+        info: &dyn Fn(usize) -> Option<(Modulation, bool, bool)>,
     ) {
         // Transmit edges first so a TX start tone precedes any RX tone
         // beginning in the same tick.
@@ -240,7 +295,7 @@ impl ToneEngine {
                 if !self.rx_active[slot] {
                     self.rx_active[slot] = true;
                     let encrypted_now = encrypted & (1 << slot) != 0;
-                    let modulation = info(slot).map_or(Modulation::AM, |(m, _)| m);
+                    let modulation = info(slot).map_or(Modulation::AM, |(m, _, _)| m);
                     if let Some(kind) = self.rx_start_kind(slot, encrypted_now, modulation) {
                         self.push(kind);
                     }
@@ -250,11 +305,52 @@ impl ToneEngine {
                 if self.rx_misses[slot] >= RX_HANGOVER_TICKS {
                     self.rx_active[slot] = false;
                     self.rx_misses[slot] = 0;
-                    let modulation = info(slot).map_or(Modulation::AM, |(m, _)| m);
+                    let modulation = info(slot).map_or(Modulation::AM, |(m, _, _)| m);
                     if let Some(kind) = self.rx_end_kind(slot, modulation) {
                         self.push(kind);
                     }
                 }
+            }
+        }
+        // Continuous tones under live reception (upstream mixes these
+        // into each receiving radio's pipeline): NATO hum for
+        // FM/SINCGARS, periodic clicks for HAVEQUICK. Only radios with
+        // decoded audio this tick and nonzero audible level contribute.
+        let mut hq_now = false;
+        for slot in 0..RADIO_COUNT {
+            if received & (1 << slot) == 0 {
+                continue;
+            }
+            let Some((modulation, _, audible)) = info(slot) else {
+                continue;
+            };
+            if !audible {
+                continue;
+            }
+            match modulation {
+                Modulation::FM | Modulation::SINCGARS if self.settings.nato => {
+                    self.push_nato_tick();
+                }
+                Modulation::HAVEQUICK if self.settings.havequick => hq_now = true,
+                _ => {}
+            }
+        }
+        if self.settings.havequick {
+            if hq_now {
+                if !self.hq_active {
+                    self.hq_active = true;
+                    self.hq_ticks = 0;
+                    self.push_hq_beep();
+                } else {
+                    self.hq_ticks = self.hq_ticks.saturating_add(1);
+                    if self.hq_ticks >= HQ_BURST_PERIOD_TICKS {
+                        self.hq_ticks = 0;
+                        self.push_hq_beep();
+                    }
+                }
+            } else {
+                self.hq_active = false;
+                self.hq_ticks = 0;
             }
         }
     }
@@ -276,8 +372,8 @@ mod tests {
         }
         out
     }
-    fn info_am(_slot: usize) -> Option<(Modulation, bool)> {
-        Some((Modulation::AM, false))
+    fn info_am(_slot: usize) -> Option<(Modulation, bool, bool)> {
+        Some((Modulation::AM, false, true))
     }
     #[test]
     fn synth_lengths_gaps_and_levels_are_deterministic() {
@@ -343,7 +439,7 @@ mod tests {
             synth(ToneKind::EncryptedRxStart).len()
         );
         // MIDS: no RX start tone, MIDS end tone after hangover.
-        let info_mids = |_slot: usize| Some((Modulation::MIDS, false));
+        let info_mids = |_slot: usize| Some((Modulation::MIDS, false, true));
         let mut mids_engine = ToneEngine::new(settings);
         mids_engine.on_mix_tick(1 << 2, 0, None, &info_mids);
         assert_eq!(mids_engine.pending_len(), 0);
@@ -461,5 +557,81 @@ mod tests {
         }
         assert!(engine.pending_len() <= MAX_PENDING_SAMPLES);
         assert!(engine.pending_len() > 0);
+    }
+    #[test]
+    fn nato_hum_is_quiet_continuous_and_gated_by_audibility() {
+        let settings = ToneSettings {
+            nato: true,
+            ..ToneSettings::default()
+        };
+        let mut engine = ToneEngine::new(settings);
+        let info_fm = |_slot: usize| Some((Modulation::FM, false, true));
+        engine.on_mix_tick(1 << 1, 0, None, &info_fm);
+        let first = drain_all(&mut engine);
+        assert_eq!(first.len(), TICK_SAMPLES, "one tick of hum per active tick");
+        let peak = first.iter().map(|s| s.unsigned_abs()).max().unwrap();
+        assert!((350..=700).contains(&peak), "hum peak {peak} near 524");
+        let crossings = first
+            .windows(2)
+            .filter(|w| (w[0] < 0) != (w[1] < 0))
+            .count();
+        assert!(
+            (10..=14).contains(&crossings),
+            "150 Hz over 40 ms is 6 cycles: {crossings} crossings"
+        );
+        // Phase-continuous: the next tick continues the same hum.
+        engine.on_mix_tick(1 << 1, 0, None, &info_fm);
+        assert_eq!(drain_all(&mut engine).len(), TICK_SAMPLES);
+        // Muted/zero-volume radios and AM modulation emit nothing.
+        let info_muted = |_slot: usize| Some((Modulation::FM, false, false));
+        engine.on_mix_tick(1 << 1, 0, None, &info_muted);
+        assert_eq!(engine.pending_len(), 0);
+        engine.on_mix_tick(1 << 1, 0, None, &info_am);
+        assert_eq!(engine.pending_len(), 0, "AM has no NATO hum");
+        // SINCGARS counts as FM-family for the NATO tone.
+        let info_sincgars = |_slot: usize| Some((Modulation::SINCGARS, false, true));
+        engine.on_mix_tick(1 << 3, 0, None, &info_sincgars);
+        assert_eq!(engine.pending_len(), TICK_SAMPLES);
+    }
+    #[test]
+    fn havequick_clicks_at_activation_and_each_second() {
+        let settings = ToneSettings {
+            havequick: true,
+            ..ToneSettings::default()
+        };
+        let mut engine = ToneEngine::new(settings);
+        let info_hq = |_slot: usize| Some((Modulation::HAVEQUICK, false, true));
+        engine.on_mix_tick(1 << 1, 0, None, &info_hq);
+        let beep = drain_all(&mut engine);
+        assert_eq!(beep.len(), HQ_BURST_SAMPLES);
+        assert!(beep.iter().any(|s| *s != 0));
+        let peak = beep.iter().map(|s| s.unsigned_abs()).max().unwrap();
+        assert!(peak > 8000, "click burst peak {peak} is loud but short");
+        // No further bursts for 24 ticks; the 26th active tick beeps again.
+        for _ in 0..24 {
+            engine.on_mix_tick(1 << 1, 0, None, &info_hq);
+            assert_eq!(engine.pending_len(), 0);
+        }
+        engine.on_mix_tick(1 << 1, 0, None, &info_hq);
+        assert_eq!(drain_all(&mut engine).len(), HQ_BURST_SAMPLES);
+        // Silence resets the cadence: next activation clicks immediately.
+        engine.on_mix_tick(0, 0, None, &info_hq);
+        engine.on_mix_tick(1 << 1, 0, None, &info_hq);
+        assert_eq!(drain_all(&mut engine).len(), HQ_BURST_SAMPLES);
+        // Muted HQ radios do not click.
+        let info_muted = |_slot: usize| Some((Modulation::HAVEQUICK, false, false));
+        engine.on_mix_tick(0, 0, None, &info_muted);
+        engine.on_mix_tick(1 << 1, 0, None, &info_muted);
+        assert_eq!(engine.pending_len(), 0);
+    }
+    #[test]
+    fn tone_bits_cover_nato_and_havequick() {
+        let all = ToneSettings::from_bits(255);
+        assert!(all.nato && all.havequick && all.rx_start && all.mids);
+        assert_eq!(all.bits(), 255);
+        let only_nato = ToneSettings::from_bits(64);
+        assert!(only_nato.nato && !only_nato.havequick && !only_nato.rx_start);
+        assert_eq!(only_nato.bits(), 64);
+        assert_eq!(ToneSettings::default().bits(), 0);
     }
 }
