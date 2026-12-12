@@ -87,6 +87,14 @@ export global Strings {
     out property<string> denoise: @tr("audio.denoise" => "Microphone denoise (noise gate)");
     out property<string> denoise-attenuation: @tr("audio.denoise-attenuation" => "Denoise attenuation");
     out property<string> dsp-help: @tr("audio.dsp-help" => "Receive AGC normalizes the mixed output toward the target level (quiet speakers boosted, loud ones trimmed). The microphone gate attenuates frames near the tracked room-noise floor by up to the attenuation; speech well above the floor passes unchanged. Both are local session processing with no server-side effect.");
+    out property<string> radio-sounds: @tr("audio.sounds" => "Radio sounds (local cue tones)");
+    out property<string> tone-tx-start: @tr("audio.tone-tx-start" => "Tone when transmission starts");
+    out property<string> tone-tx-end: @tr("audio.tone-tx-end" => "Tone when transmission ends");
+    out property<string> tone-rx-start: @tr("audio.tone-rx-start" => "Tone when reception starts");
+    out property<string> tone-rx-end: @tr("audio.tone-rx-end" => "Tone when reception ends");
+    out property<string> tone-encryption: @tr("audio.tone-encryption" => "Encryption (KY58-style) tone variants");
+    out property<string> tone-mids: @tr("audio.tone-mids" => "MIDS tone variants (no receive-start tone)");
+    out property<string> tones-help: @tr("audio.tones-help" => "Short synthesized beeps played only in your headphones when your transmission or a reception starts/ends — they are never transmitted. These are original synthesized tones in the same roles as upstream's radio effect sounds, not stock recordings. All off by default here (upstream defaults them on); changes apply live and persist with Save controls.");
     out property<string> unavailable: @tr("desktop.unavailable" => "PTT UNAVAILABLE • Connect and tune a radio");
     out property<string> ptt-help: @tr("desktop.ptt-help" => "Foreground only • 5 second hold limit • Release and press again after interruption");
     out property<string> privacy: @tr("desktop.privacy" => "Connect opens the chosen microphone and output. Passwords are not saved. Use headphones.");

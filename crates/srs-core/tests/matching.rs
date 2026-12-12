@@ -45,6 +45,7 @@ fn independent_upstream_matcher_cases() {
             radio: u(&expected["radio"]) as usize,
             secondary: expected["secondary"].as_bool().unwrap(),
             decryptable: expected["decryptable"].as_bool().unwrap(),
+            encrypted: u(&case["key"]) != 0,
         });
         if case["name"] == "guard-fallback-inherited-key" {
             assert!(

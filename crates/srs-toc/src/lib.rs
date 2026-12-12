@@ -3,7 +3,10 @@
 pub mod held;
 mod input;
 pub mod observation;
-pub use input::{Controller, INPUT_LEASE, InputEvents, MasterLevels, VoxSettings, controls};
+mod tones;
+pub use input::{
+    Controller, INPUT_LEASE, InputEvents, MasterLevels, ToneSettings, VoxSettings, controls,
+};
 use srs_audio::{Encoder, MAX_OPUS_BYTES, OUTPUT_SAMPLES};
 use srs_client::{
     Event, Session,
@@ -222,6 +225,10 @@ struct Worker<'a> {
     /// True while the current transmission permit was started by VOX (the
     /// hold timer, not a manual intent, ends it).
     vox_tx: bool,
+    /// Local cue-tone edge detection and pending synthesized samples.
+    /// Survives `release()` flushes (TX end tones play after release)
+    /// but is cleared on authorization-epoch changes.
+    tone_engine: tones::ToneEngine,
     status: watch::Sender<Status>,
     stats: Status,
 }
@@ -256,6 +263,7 @@ impl Worker<'_> {
         mut monitor: watch::Receiver<Monitor>,
         mut master: watch::Receiver<input::MasterLevels>,
         mut vox: watch::Receiver<input::VoxSettings>,
+        mut tones: watch::Receiver<input::ToneSettings>,
     ) -> Result<Status, Error> {
         let capture_signal = self.capture.stop_signal();
         let playback_signal = self.playback.stop_signal();
@@ -280,6 +288,8 @@ impl Worker<'_> {
         voice.set_selected(selected);
         let mut master_levels = *master.borrow_and_update();
         let mut vox_settings = *vox.borrow_and_update();
+        let mut tone_settings = *tones.borrow_and_update();
+        self.tone_engine.set_settings(tone_settings);
         let mut vox_until = Instant::now();
         let mut agc_gain_db = 0.0f64;
         let mut denoise = DenoiseGate::default();
@@ -326,6 +336,11 @@ impl Worker<'_> {
                     }
                 }
             }
+            let latest_tones = *tones.borrow_and_update();
+            if latest_tones != tone_settings {
+                tone_settings = latest_tones;
+                self.tone_engine.set_settings(tone_settings);
+            }
             let revision = self
                 .voice
                 .as_ref()
@@ -336,6 +351,7 @@ impl Worker<'_> {
                 agc_gain_db = 0.0;
                 self.stats.last_speaker = None;
                 self.release()?;
+                self.tone_engine.clear();
                 // Renewing a held input cannot restart a policy-revoked transmit.
                 let intent = *inputs.borrow_and_update();
                 // A press following an acknowledged local edit already names
@@ -543,6 +559,19 @@ impl Worker<'_> {
                         });
                     }
                 }
+                if voice.authorization_revision()? == authorization {
+                    // Edge-detect RX/TX activity for local cue tones.
+                    // Runs on mix ticks only (40 ms), outside callbacks.
+                    let tx_now = voice
+                        .transmitting_radio()
+                        .and_then(|slot| voice.radio_info(slot).map(|(m, e)| (slot, m, e)));
+                    self.tone_engine.on_mix_tick(
+                        mix.received_radios,
+                        mix.received_encrypted,
+                        tx_now,
+                        &|slot| voice.radio_info(slot),
+                    );
+                }
                 if voice.authorization_revision()? == authorization && mix.audible_speakers > 0 {
                     if master_levels.rx_agc_enabled {
                         agc_gain_db = agc_step(
@@ -562,6 +591,20 @@ impl Worker<'_> {
                     } else {
                         scale_samples(&mut pcm[0], master_levels.mono_percent());
                     }
+                    // Cue tones mix in after AGC/master scaling at their
+                    // fixed local level; they never pump the AGC.
+                    let mut tone_chunk = [0i16; OUTPUT_SAMPLES];
+                    let tone_count = self.tone_engine.take(&mut tone_chunk);
+                    if tone_count > 0 {
+                        for (sample, tone) in pcm[0].iter_mut().zip(&tone_chunk[..tone_count]) {
+                            *sample = sample.saturating_add(*tone);
+                        }
+                        if stereo {
+                            for (sample, tone) in pcm[1].iter_mut().zip(&tone_chunk[..tone_count]) {
+                                *sample = sample.saturating_add(*tone);
+                            }
+                        }
+                    }
                     let output = if stereo {
                         self.playback
                             .enqueue_stereo(&pcm[0], &pcm[1], now.into_std())
@@ -579,6 +622,28 @@ impl Worker<'_> {
                     }
                     self.stats.peak_speakers = self.stats.peak_speakers.max(mix.speakers);
                     self.stats.clipped_samples += mix.clipped_samples as u64;
+                } else if voice.authorization_revision()? == authorization
+                    && self.tone_engine.pending_len() > 0
+                {
+                    // No audible voice this tick (e.g. a TX end tone, or
+                    // an RX end tone after speech stopped): enqueue tones
+                    // alone so they still play. Overflow drops the chunk
+                    // and counts like any other playback overflow.
+                    let mut tone_chunk = [0i16; OUTPUT_SAMPLES];
+                    self.tone_engine.take(&mut tone_chunk);
+                    let output = if stereo {
+                        self.playback
+                            .enqueue_stereo(&tone_chunk, &tone_chunk, now.into_std())
+                    } else {
+                        self.playback.enqueue(&tone_chunk, now.into_std())
+                    };
+                    match output {
+                        Ok(()) => {}
+                        Err(srs_device::Error::QueueFull) => {
+                            self.stats.playback_overflows += 1;
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
                 }
             }
             self.publish();
@@ -766,6 +831,7 @@ pub async fn run_with_views(
         permit: None,
         vox_permit: None,
         vox_tx: false,
+        tone_engine: tones::ToneEngine::new(input::ToneSettings::default()),
         status,
         stats: Status::default(),
     };
@@ -776,7 +842,7 @@ pub async fn run_with_views(
     tokio::select! {
         biased;
         result = pump(session, sender, inputs.1, radios, details) => { result?; Err(VoiceError::ControlDisconnected.into()) },
-        result = worker.drive(inputs.0, receiver, inputs.2, inputs.3, inputs.4) => result,
+        result = worker.drive(inputs.0, receiver, inputs.2, inputs.3, inputs.4, inputs.5) => result,
     }
 }
 

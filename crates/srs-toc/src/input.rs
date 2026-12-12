@@ -129,6 +129,43 @@ impl VoxSettings {
         })
     }
 }
+/// Local radio cue-tone settings (TX/RX start/end boops, KY58-style
+/// encryption tones, MIDS tones), mirroring upstream's per-effect
+/// profile toggles. Tones are synthesized locally; nothing is sent on
+/// the wire. All off by default here (upstream defaults them on), so
+/// upgrading never surprises existing users with new sounds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ToneSettings {
+    pub rx_start: bool,
+    pub rx_end: bool,
+    pub tx_start: bool,
+    pub tx_end: bool,
+    pub encryption: bool,
+    pub mids: bool,
+}
+impl ToneSettings {
+    /// Bit layout for profile persistence:
+    /// 1=rx_start, 2=rx_end, 4=tx_start, 8=tx_end, 16=encryption, 32=mids.
+    pub const MAX_BITS: u8 = 63;
+    pub fn from_bits(bits: u8) -> Self {
+        Self {
+            rx_start: bits & 1 != 0,
+            rx_end: bits & 2 != 0,
+            tx_start: bits & 4 != 0,
+            tx_end: bits & 8 != 0,
+            encryption: bits & 16 != 0,
+            mids: bits & 32 != 0,
+        }
+    }
+    pub fn bits(self) -> u8 {
+        u8::from(self.rx_start)
+            | (u8::from(self.rx_end) << 1)
+            | (u8::from(self.tx_start) << 2)
+            | (u8::from(self.tx_end) << 3)
+            | (u8::from(self.encryption) << 4)
+            | (u8::from(self.mids) << 5)
+    }
+}
 /// Not cloneable: dropping the sole owner shuts down its session.
 pub struct Controller {
     sender: watch::Sender<Intent>,
@@ -137,6 +174,7 @@ pub struct Controller {
     monitor: watch::Sender<Monitor>,
     master: watch::Sender<MasterLevels>,
     vox: watch::Sender<VoxSettings>,
+    tones: watch::Sender<ToneSettings>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -144,6 +182,7 @@ pub struct InputEvents(
     pub(crate) watch::Receiver<Monitor>,
     pub(crate) watch::Receiver<MasterLevels>,
     pub(crate) watch::Receiver<VoxSettings>,
+    pub(crate) watch::Receiver<ToneSettings>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -155,6 +194,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (monitor, levels) = watch::channel(DEFAULT_MONITOR);
     let (master, master_levels) = watch::channel(MasterLevels::default());
     let (vox, vox_settings) = watch::channel(VoxSettings::default());
+    let (tones, tone_settings) = watch::channel(ToneSettings::default());
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -164,8 +204,16 @@ pub fn controls() -> (Controller, InputEvents) {
             monitor,
             master,
             vox,
+            tones,
         },
-        InputEvents(receiver, updates, levels, master_levels, vox_settings),
+        InputEvents(
+            receiver,
+            updates,
+            levels,
+            master_levels,
+            vox_settings,
+            tone_settings,
+        ),
     )
 }
 impl Controller {
@@ -187,6 +235,12 @@ impl Controller {
     /// transmission releases it immediately in the worker (see drive).
     pub fn set_vox(&mut self, settings: VoxSettings) {
         self.vox.send_replace(settings);
+    }
+
+    /// Latest local cue-tone settings. Receive-only: never retunes,
+    /// grants/revokes transmit, or changes queued voice routing.
+    pub fn set_tones(&mut self, settings: ToneSettings) {
+        self.tones.send_replace(settings);
     }
 
     /// Latest UI-selected radio slot for VOX transmissions. Selection
