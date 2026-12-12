@@ -33,6 +33,49 @@ pub enum RadioShortcut {
     /// Directly select this 1-based radio slot (1..=10).
     Direct(u8),
 }
+/// Foreground selected-radio adjustment actions (window focused only).
+/// Frequency magnitudes follow upstream's MHz step bindings
+/// (100/10/1/0.1/0.01/0.001 MHz; we expose the five reachable with
+/// modifier chords, 0.001 MHz excluded so plain Shift+arrows stay
+/// available for text selection). Alt is required for every arrow chord
+/// so plain/Ctrl PageUp/PageDown selection shortcuts keep working.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RadioAction {
+    FreqUp(f64),
+    FreqDown(f64),
+    ToggleGuard,
+    ToggleEncryption,
+    EncKeyUp,
+    EncKeyDown,
+}
+pub fn radio_action(key: &Key, ctrl: bool, shift: bool, alt: bool) -> Option<RadioAction> {
+    match key {
+        Key::Named(NamedKey::PageUp | NamedKey::PageDown) => {
+            let magnitude = match (ctrl, shift, alt) {
+                (true, true, true) => 100e6,
+                (true, false, true) => 10e6,
+                (false, false, true) => 1e6,
+                (false, true, true) => 100e3,
+                (true, true, false) => 10e3,
+                _ => return None,
+            };
+            Some(if matches!(key, Key::Named(NamedKey::PageUp)) {
+                RadioAction::FreqUp(magnitude)
+            } else {
+                RadioAction::FreqDown(magnitude)
+            })
+        }
+        Key::Character(character) => match (character.as_str(), ctrl, shift, alt) {
+            ("g", true, false, false) => Some(RadioAction::ToggleGuard),
+            ("e", true, false, false) => Some(RadioAction::ToggleEncryption),
+            ("e", true, true, false) => Some(RadioAction::EncKeyUp),
+            ("e", true, false, true) => Some(RadioAction::EncKeyDown),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub fn radio_shortcut(key: &Key, ctrl: bool, shift: bool) -> Option<RadioShortcut> {
     if !ctrl {
         return None;
@@ -94,6 +137,62 @@ mod tests {
             radio_shortcut(&Key::Named(NamedKey::Tab), true, false),
             None,
             "Tab traversal is never consumed"
+        );
+    }
+    #[test]
+    fn radio_actions_map_modifier_chords_to_magnitudes() {
+        let up = Key::Named(NamedKey::PageUp);
+        let down = Key::Named(NamedKey::PageDown);
+        assert_eq!(
+            radio_action(&up, false, false, true),
+            Some(RadioAction::FreqUp(1e6))
+        );
+        assert_eq!(
+            radio_action(&down, false, false, true),
+            Some(RadioAction::FreqDown(1e6))
+        );
+        assert_eq!(
+            radio_action(&up, false, true, true),
+            Some(RadioAction::FreqUp(100e3))
+        );
+        assert_eq!(
+            radio_action(&up, true, false, true),
+            Some(RadioAction::FreqUp(10e6))
+        );
+        assert_eq!(
+            radio_action(&up, true, true, true),
+            Some(RadioAction::FreqUp(100e6))
+        );
+        assert_eq!(
+            radio_action(&up, true, true, false),
+            Some(RadioAction::FreqUp(10e3))
+        );
+        // No Alt: selection shortcuts (or plain navigation) own these keys.
+        assert_eq!(radio_action(&up, true, false, false), None);
+        assert_eq!(radio_action(&up, false, false, false), None);
+        assert_eq!(
+            radio_action(&Key::Character("g".into()), true, false, false),
+            Some(RadioAction::ToggleGuard)
+        );
+        assert_eq!(
+            radio_action(&Key::Character("g".into()), false, false, false),
+            None
+        );
+        assert_eq!(
+            radio_action(&Key::Character("e".into()), true, false, false),
+            Some(RadioAction::ToggleEncryption)
+        );
+        assert_eq!(
+            radio_action(&Key::Character("e".into()), true, true, false),
+            Some(RadioAction::EncKeyUp)
+        );
+        assert_eq!(
+            radio_action(&Key::Character("e".into()), true, false, true),
+            Some(RadioAction::EncKeyDown)
+        );
+        assert_eq!(
+            radio_action(&Key::Character("e".into()), false, false, false),
+            None
         );
     }
     #[test]
