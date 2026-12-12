@@ -794,10 +794,12 @@ async fn receive_settings_invalidate_queued_audio_without_changing_local_radios(
     let VoiceEvent::Voice(frame) = voice.next_event().await.unwrap() else {
         panic!("expected voice");
     };
-    assert_eq!(
+    // Under strict encryption the unencrypted segment no longer matches
+    // clear, but it queues to play as encryption-failure noise.
+    assert!(matches!(
         voice.buffer_voice(&frame).unwrap(),
-        QueueOutcome::Ineligible
-    );
+        QueueOutcome::Queued | QueueOutcome::Resynchronized
+    ));
     // Partial settings updates preserve strictness; MHz parsing grants global
     // decryption override only, and still obeys strict local key matching.
     send(

@@ -325,27 +325,29 @@ fn update_policy(
 }
 
 #[tokio::test]
-async fn receive_gate_rejects_wrong_keys_and_modulation_but_allows_guard() {
+async fn receive_gate_queues_wrong_keys_as_noise_and_allows_guard() {
     use crate::receive::QueueOutcome;
     let (mut voice, _server, _peer, auth, _live) = registered().await;
     tokio::time::pause();
     let mut packet = audio_packet(&voice, 1);
     packet.frequencies[0].encryption = 8;
-    assert_eq!(
-        voice.buffer_voice(&packet).unwrap(),
-        QueueOutcome::Ineligible
-    );
-    packet.frequencies[0].encryption = 0;
+    // Wrong key no longer drops the frame: it queues to play as noise
+    // (audibility covered by the dedicated noise test below).
     assert!(matches!(
         voice.buffer_voice(&packet).unwrap(),
         QueueOutcome::Queued | QueueOutcome::Resynchronized
     ));
+    packet.frequencies[0].encryption = 0;
+    assert!(matches!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Queued | QueueOutcome::Resynchronized | QueueOutcome::Duplicate
+    ));
     update_policy(&auth, |p| p.strict = true);
     packet.generation = auth.borrow().revision;
-    assert_eq!(
+    assert!(matches!(
         voice.buffer_voice(&packet).unwrap(),
-        QueueOutcome::Ineligible
-    );
+        QueueOutcome::Queued | QueueOutcome::Resynchronized
+    ));
     packet.frequencies[0].encryption = 7;
     packet.frequencies[0].modulation = Modulation::FM;
     assert_eq!(
@@ -421,6 +423,81 @@ async fn receive_priority_scoring_prefers_selected_then_audible_radio() {
     voice.buffer_voice(&packet).unwrap();
     tokio::time::advance(Duration::from_millis(80)).await;
     assert_eq!(voice.poll_audio(&mut pcm).unwrap().unwrap().radio, 1);
+}
+
+#[tokio::test]
+async fn wrong_key_plays_noise_and_clear_segment_wins_priority() {
+    use crate::receive::QueueOutcome;
+    let (mut voice, _server, _peer, auth, _live) = registered().await;
+    tokio::time::pause();
+    update_policy(&auth, |p| {
+        p.radios[2] = srs_core::ReceiveRadio {
+            frequency_hz: 252_000_000.0,
+            encryption_key: Some(7),
+            modulation: Modulation::AM,
+            ..srs_core::ReceiveRadio::default()
+        };
+    });
+    let mut pcm = [0; srs_audio::OUTPUT_SAMPLES];
+    let rms = |samples: &[i16]| {
+        (samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
+    };
+    // Wrong key on radio 1 (the default selected radio): queues and
+    // plays as bounded static, never as the clear 700 Hz voice.
+    let mut packet = audio_packet(&voice, 1);
+    packet.frequencies[0].encryption = 8;
+    assert!(matches!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Queued | QueueOutcome::Resynchronized
+    ));
+    tokio::time::advance(Duration::from_millis(80)).await;
+    let frame = voice.poll_audio(&mut pcm).unwrap().unwrap();
+    assert_eq!(frame.radio, 1);
+    let noise_rms = rms(&pcm);
+    assert!(
+        (1200.0..3800.0).contains(&noise_rms),
+        "noise rms {noise_rms} within uniform ±4096 expectation"
+    );
+    assert!(pcm.iter().all(|s| s.unsigned_abs() <= 4096));
+    let crossings = pcm.windows(2).filter(|w| (w[0] < 0) != (w[1] < 0)).count();
+    assert!(
+        crossings > 300,
+        "static crosses zero far more often than the 700 Hz voice: {crossings}"
+    );
+    // A clear segment on radio 2 (decryptable +16) outranks the
+    // wrong-key segment on the selected radio 1 (8+4): voice plays.
+    let mut packet = audio_packet(&voice, 2);
+    packet.frequencies = vec![
+        Frequency {
+            hz: 251_000_000.0,
+            modulation: Modulation::AM,
+            encryption: 8,
+        },
+        Frequency {
+            hz: 252_000_000.0,
+            modulation: Modulation::AM,
+            encryption: 7,
+        },
+    ];
+    voice.buffer_voice(&packet).unwrap();
+    tokio::time::advance(Duration::from_millis(80)).await;
+    let frame = voice.poll_audio(&mut pcm).unwrap().unwrap();
+    assert_eq!(frame.radio, 2);
+    assert!(
+        rms(&pcm) > 5000.0,
+        "clear voice rms {} should dwarf noise",
+        rms(&pcm)
+    );
+    // Strict mode does not change this: an unencrypted sender on a
+    // keyed radio is still matched and plays as noise.
+    update_policy(&auth, |p| p.strict = true);
+    let mut packet = audio_packet(&voice, 3);
+    packet.frequencies[0].encryption = 0;
+    packet.generation = auth.borrow().revision;
+    assert!(matches!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Queued | QueueOutcome::Resynchronized
+    ));
 }
 
 #[tokio::test]
