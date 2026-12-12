@@ -6,16 +6,26 @@ use tokio::{sync::watch, time::Instant};
 
 pub const INPUT_LEASE: Duration = Duration::from_millis(250);
 
-/// Master microphone/output gains and stereo balance for one session.
+/// Master microphone/output gains, stereo balance and DSP for one session.
 /// Percents are linear (100 = unity, 200 = +6 dB); balance is -100 (full
 /// left) .. 0 (center) .. 100 (full right). Applied by the session worker
 /// to captured PCM before encoding and to mixed PCM before the device
-/// writer; never in a device callback.
+/// writer; never in a device callback. DSP (both off by default, opt-in):
+/// microphone noise gate and receive automatic gain control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MasterLevels {
     pub mic_percent: u16,
     pub output_percent: u16,
     pub balance: i16,
+    /// Receive AGC: normalize the mixed output toward `agc_target_db`.
+    pub rx_agc_enabled: bool,
+    /// AGC target RMS level in dBFS (-24..=-3; -7 ≈ upstream's 14000 target).
+    pub agc_target_db: i8,
+    /// Microphone noise gate (downward expander) before encoding.
+    pub denoise_enabled: bool,
+    /// Gate attenuation for below-floor frames in dB (-60..=0; upstream
+    /// DenoiseAttenuation default is -30).
+    pub denoise_attenuation_db: i8,
 }
 impl Default for MasterLevels {
     fn default() -> Self {
@@ -23,19 +33,37 @@ impl Default for MasterLevels {
             mic_percent: 100,
             output_percent: 100,
             balance: 0,
+            rx_agc_enabled: false,
+            agc_target_db: -7,
+            denoise_enabled: false,
+            denoise_attenuation_db: -30,
         }
     }
 }
 impl MasterLevels {
     pub const MAX_GAIN_PERCENT: u16 = 200;
-    pub fn new(mic_percent: u16, output_percent: u16, balance: i16) -> Option<Self> {
+    pub fn new(
+        mic_percent: u16,
+        output_percent: u16,
+        balance: i16,
+        rx_agc_enabled: bool,
+        agc_target_db: i8,
+        denoise_enabled: bool,
+        denoise_attenuation_db: i8,
+    ) -> Option<Self> {
         (mic_percent <= Self::MAX_GAIN_PERCENT
             && output_percent <= Self::MAX_GAIN_PERCENT
-            && (-100..=100).contains(&balance))
+            && (-100..=100).contains(&balance)
+            && (-24..=-3).contains(&agc_target_db)
+            && (-60..=0).contains(&denoise_attenuation_db))
         .then_some(Self {
             mic_percent,
             output_percent,
             balance,
+            rx_agc_enabled,
+            agc_target_db,
+            denoise_enabled,
+            denoise_attenuation_db,
         })
     }
     /// Effective left-channel percent after the master balance taper.
@@ -286,20 +314,24 @@ mod tests {
     fn master_levels_validate_ranges_and_taper() {
         assert_eq!(
             MasterLevels::default(),
-            MasterLevels::new(100, 100, 0).unwrap()
+            MasterLevels::new(100, 100, 0, false, -7, false, -30).unwrap()
         );
-        assert!(MasterLevels::new(201, 100, 0).is_none());
-        assert!(MasterLevels::new(100, 201, 0).is_none());
-        assert!(MasterLevels::new(100, 100, 101).is_none());
-        assert!(MasterLevels::new(100, 100, -101).is_none());
-        let centered = MasterLevels::new(150, 200, 0).unwrap();
+        assert!(MasterLevels::new(201, 100, 0, false, -7, false, -30).is_none());
+        assert!(MasterLevels::new(100, 201, 0, false, -7, false, -30).is_none());
+        assert!(MasterLevels::new(100, 100, 101, false, -7, false, -30).is_none());
+        assert!(MasterLevels::new(100, 100, -101, false, -7, false, -30).is_none());
+        assert!(MasterLevels::new(100, 100, 0, false, -25, false, -30).is_none());
+        assert!(MasterLevels::new(100, 100, 0, false, -2, false, -30).is_none());
+        assert!(MasterLevels::new(100, 100, 0, false, -7, false, -61).is_none());
+        assert!(MasterLevels::new(100, 100, 0, false, -7, false, 1).is_none());
+        let centered = MasterLevels::new(150, 200, 0, true, -12, true, -45).unwrap();
         assert_eq!(
             (centered.left_percent(), centered.right_percent()),
             (200, 200)
         );
-        let right = MasterLevels::new(100, 200, 50).unwrap();
+        let right = MasterLevels::new(100, 200, 50, false, -7, false, -30).unwrap();
         assert_eq!((right.left_percent(), right.right_percent()), (100, 200));
-        let left = MasterLevels::new(100, 200, -100).unwrap();
+        let left = MasterLevels::new(100, 200, -100, false, -7, false, -30).unwrap();
         assert_eq!(
             (
                 left.left_percent(),

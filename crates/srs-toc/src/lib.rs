@@ -109,6 +109,87 @@ fn frame_dbfs(samples: &[i16]) -> f64 {
     (20.0 * (sum / samples.len() as f64).sqrt().log10()).clamp(-96.0, 0.0)
 }
 
+fn db_to_linear(db: f64) -> f64 {
+    10f64.powf(db / 20.0)
+}
+
+/// One receive-AGC step: desired gain is the error to target clamped to
+/// [-12, +24] dB, slewed at most +1 dB/frame upward (slow release, avoids
+/// pumping noise between words) and -3 dB/frame downward (fast cut on
+/// loud bursts). Callers invoke only for audible mixed frames, so silence
+/// never winds the gain up.
+fn agc_step(current_gain_db: f64, frame_db: f64, target_db: f64) -> f64 {
+    let desired = (target_db - frame_db).clamp(-12.0, 24.0);
+    current_gain_db + (desired - current_gain_db).clamp(-3.0, 1.0)
+}
+
+/// Combined RMS level of a stereo/mono mix buffer in dBFS.
+fn mix_dbfs(pcm: &[[i16; OUTPUT_SAMPLES]; 2], stereo: bool) -> f64 {
+    let mut sum = 0.0f64;
+    let mut count = 0u64;
+    for (index, channel) in pcm.iter().enumerate() {
+        if stereo || index == 0 {
+            for sample in channel {
+                let v = f64::from(*sample) / 32768.0;
+                sum += v * v;
+                count += 1;
+            }
+        }
+    }
+    if count == 0 || sum == 0.0 {
+        -96.0
+    } else {
+        (20.0 * (sum / count as f64).sqrt().log10()).clamp(-96.0, 0.0)
+    }
+}
+
+/// Microphone noise gate (downward expander): tracks a slowly rising noise
+/// floor and attenuates frames within 12 dB of it by the configured
+/// attenuation. This is a level gate, not spectral denoise (upstream uses
+/// SpeexDSP); gains are smoothed per frame to avoid clicks.
+#[derive(Debug)]
+struct DenoiseGate {
+    floor_db: f64,
+    gain: f64,
+}
+impl Default for DenoiseGate {
+    fn default() -> Self {
+        Self {
+            floor_db: -96.0,
+            gain: 1.0,
+        }
+    }
+}
+impl DenoiseGate {
+    fn factor(&mut self, level_db: f64, attenuation_db: i8) -> f64 {
+        if level_db < self.floor_db {
+            self.floor_db = level_db;
+        } else {
+            self.floor_db += (level_db - self.floor_db) * 0.02;
+        }
+        let target = if level_db < self.floor_db + 12.0 {
+            db_to_linear(f64::from(attenuation_db))
+        } else {
+            1.0
+        };
+        self.gain += (target - self.gain) * 0.5;
+        self.gain
+    }
+}
+
+/// Float-factor scaling with saturation (used by mic gain x gate and RX
+/// AGC). Runs on the worker only; never in a device callback.
+fn scale_samples_f64(samples: &mut [i16], factor: f64) {
+    if (factor - 1.0).abs() < f64::EPSILON {
+        return;
+    }
+    for sample in samples.iter_mut() {
+        *sample = (f64::from(*sample) * factor)
+            .round()
+            .clamp(-32768.0, 32767.0) as i16;
+    }
+}
+
 /// Linear percent scaling with saturation (100 = unity). Runs on the worker
 /// before encoding/enqueueing only; never in a device callback.
 fn scale_samples(samples: &mut [i16], percent: u32) {
@@ -189,6 +270,8 @@ impl Worker<'_> {
         let mut master_levels = *master.borrow_and_update();
         let mut vox_settings = *vox.borrow_and_update();
         let mut vox_until = Instant::now();
+        let mut agc_gain_db = 0.0f64;
+        let mut denoise = DenoiseGate::default();
         let mut wall = std::time::SystemTime::now();
         loop {
             let current_wall = std::time::SystemTime::now();
@@ -239,6 +322,7 @@ impl Worker<'_> {
                 .authorization_revision()?;
             if revision != authorization {
                 authorization = revision;
+                agc_gain_db = 0.0;
                 self.release()?;
                 // Renewing a held input cannot restart a policy-revoked transmit.
                 let intent = *inputs.borrow_and_update();
@@ -279,11 +363,12 @@ impl Worker<'_> {
             if let Some(permit) = &self.permit {
                 self.capture.renew(permit, now.into_std())?;
                 if let Some(frame) = self.capture.next_frame(permit, now.into_std())? {
+                    let level = frame_dbfs(&frame.samples);
                     // VOX hold: loud frames extend the hold; once quiet past
                     // the hold, release without encoding the silent tail.
                     let mut vox_stop = false;
                     if self.vox_tx {
-                        if frame_dbfs(&frame.samples) >= f64::from(vox_settings.threshold_db) {
+                        if level >= f64::from(vox_settings.threshold_db) {
                             vox_until =
                                 now + Duration::from_millis(u64::from(vox_settings.hold_ms));
                         } else if now >= vox_until {
@@ -294,7 +379,15 @@ impl Worker<'_> {
                         self.release()?;
                     } else {
                         let mut samples = frame.samples;
-                        scale_samples(&mut samples, u32::from(master_levels.mic_percent));
+                        let gate = if master_levels.denoise_enabled {
+                            denoise.factor(level, master_levels.denoise_attenuation_db)
+                        } else {
+                            1.0
+                        };
+                        scale_samples_f64(
+                            &mut samples,
+                            f64::from(master_levels.mic_percent) / 100.0 * gate,
+                        );
                         let n = encoder.encode(&samples, &mut encoded)?;
                         self.capture
                             .validate_frame(&frame, Instant::now().into_std())?;
@@ -354,7 +447,18 @@ impl Worker<'_> {
                     // is still current, then switch permits.
                     encoder.reset()?;
                     let mut samples = frame.samples;
-                    scale_samples(&mut samples, u32::from(master_levels.mic_percent));
+                    let gate = if master_levels.denoise_enabled {
+                        denoise.factor(
+                            frame_dbfs(&frame.samples),
+                            master_levels.denoise_attenuation_db,
+                        )
+                    } else {
+                        1.0
+                    };
+                    scale_samples_f64(
+                        &mut samples,
+                        f64::from(master_levels.mic_percent) / 100.0 * gate,
+                    );
                     let n = encoder.encode(&samples, &mut encoded)?;
                     if self
                         .voice
@@ -412,6 +516,18 @@ impl Worker<'_> {
                     }
                 }
                 if voice.authorization_revision()? == authorization && mix.audible_speakers > 0 {
+                    if master_levels.rx_agc_enabled {
+                        agc_gain_db = agc_step(
+                            agc_gain_db,
+                            mix_dbfs(&pcm, stereo),
+                            f64::from(master_levels.agc_target_db),
+                        );
+                        let factor = db_to_linear(agc_gain_db);
+                        scale_samples_f64(&mut pcm[0], factor);
+                        if stereo {
+                            scale_samples_f64(&mut pcm[1], factor);
+                        }
+                    }
                     if stereo {
                         scale_samples(&mut pcm[0], master_levels.left_percent());
                         scale_samples(&mut pcm[1], master_levels.right_percent());
@@ -638,7 +754,7 @@ pub async fn run_with_views(
 
 #[cfg(test)]
 mod tests {
-    use super::{frame_dbfs, scale_samples};
+    use super::{DenoiseGate, agc_step, frame_dbfs, scale_samples, scale_samples_f64};
 
     #[test]
     fn frame_levels_measure_dbfs() {
@@ -675,5 +791,51 @@ mod tests {
         let mut halves = [1001, -1001];
         scale_samples(&mut halves, 50);
         assert_eq!(halves, [500, -500]);
+    }
+    #[test]
+    fn agc_slews_up_slowly_down_fast_and_clamps() {
+        // Quiet frame vs -7 target: boost rises at most +1 dB/frame.
+        assert_eq!(agc_step(0.0, -40.0, -7.0), 1.0);
+        assert_eq!(agc_step(10.0, -40.0, -7.0), 11.0);
+        // Loud frame: cut falls at most -3 dB/frame toward the desired gain.
+        assert_eq!(agc_step(0.0, 0.0, -7.0), -3.0);
+        assert_eq!(agc_step(-11.0, 0.0, -7.0), -10.0);
+        // Desired gain itself clamps at -12 dB for very hot frames.
+        assert_eq!(agc_step(-11.0, 0.0, -24.0), -12.0);
+        // At target: no change. Boost ceiling is +24 dB.
+        assert_eq!(agc_step(5.0, -12.0, -7.0), 5.0);
+        assert_eq!(agc_step(23.5, -96.0, -7.0), 24.0);
+    }
+    #[test]
+    fn denoise_gate_attenuates_settled_noise_and_recovers_for_speech() {
+        let mut gate = DenoiseGate::default();
+        // Constant -60 dBFS room tone: floor tracks up, gate closes to ~-30 dB.
+        let mut factor = 1.0;
+        for _ in 0..300 {
+            factor = gate.factor(-60.0, -30);
+        }
+        assert!(factor < 0.05, "settled quiet gate factor {factor}");
+        // A loud burst reopens the gate quickly (0.5 smoothing per frame).
+        factor = gate.factor(-13.0, -30);
+        assert!(factor > 0.4, "first loud frame factor {factor}");
+        factor = gate.factor(-13.0, -30);
+        assert!(factor > 0.7, "second loud frame factor {factor}");
+        // Sub-floor drop tracks instantly downward.
+        let mut gate = DenoiseGate::default();
+        for _ in 0..300 {
+            gate.factor(-30.0, -30);
+        }
+        let dropped = gate.factor(-90.0, -30);
+        assert!(dropped < 0.1, "sub-floor frame factor {dropped}");
+    }
+    #[test]
+    fn float_scaling_saturates_and_is_identity_at_unity() {
+        let mut samples = [10_000, -10_000, 100];
+        scale_samples_f64(&mut samples, 1.0);
+        assert_eq!(samples, [10_000, -10_000, 100]);
+        scale_samples_f64(&mut samples, 4.0);
+        assert_eq!(samples, [32767, -32768, 400]);
+        scale_samples_f64(&mut samples, 0.0316);
+        assert!(samples[2] < 20, "{}", samples[2]);
     }
 }
