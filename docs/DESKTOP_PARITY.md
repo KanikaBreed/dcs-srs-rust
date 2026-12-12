@@ -31,7 +31,7 @@ The requested direction is familiar stock SRS look, feel and feature coverage, w
 
 Feature work proceeds separately from appearance, using the inventory above:
 
-1. Audio controls: master output/microphone gain, continuous channel balance and signal processing, with deterministic signal and listening validation.
+1. Audio controls: master output/microphone gain and global stereo balance implemented with deterministic signal tests (listening validation pending); continuous per-radio balance and signal processing (denoise/AGC target/max levels) remain pending.
 2. Input parity: per-radio selection/PTT, next/previous radio and tuning actions, broader HOTAS bindings.
 3. Radio workflow: compact radio window/overlay, server presets and transmitter information where authorized by server policy.
 4. Optional VOX, radio effects, recording and consent, each with explicit behavior and validation.

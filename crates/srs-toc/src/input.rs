@@ -5,6 +5,62 @@ use std::time::Duration;
 use tokio::{sync::watch, time::Instant};
 
 pub const INPUT_LEASE: Duration = Duration::from_millis(250);
+
+/// Master microphone/output gains and stereo balance for one session.
+/// Percents are linear (100 = unity, 200 = +6 dB); balance is -100 (full
+/// left) .. 0 (center) .. 100 (full right). Applied by the session worker
+/// to captured PCM before encoding and to mixed PCM before the device
+/// writer; never in a device callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MasterLevels {
+    pub mic_percent: u16,
+    pub output_percent: u16,
+    pub balance: i16,
+}
+impl Default for MasterLevels {
+    fn default() -> Self {
+        Self {
+            mic_percent: 100,
+            output_percent: 100,
+            balance: 0,
+        }
+    }
+}
+impl MasterLevels {
+    pub const MAX_GAIN_PERCENT: u16 = 200;
+    pub fn new(mic_percent: u16, output_percent: u16, balance: i16) -> Option<Self> {
+        (mic_percent <= Self::MAX_GAIN_PERCENT
+            && output_percent <= Self::MAX_GAIN_PERCENT
+            && (-100..=100).contains(&balance))
+        .then_some(Self {
+            mic_percent,
+            output_percent,
+            balance,
+        })
+    }
+    /// Effective left-channel percent after the master balance taper.
+    pub fn left_percent(&self) -> u32 {
+        let taper = if self.balance > 0 {
+            (100 - self.balance) as u32
+        } else {
+            100
+        };
+        u32::from(self.output_percent) * taper / 100
+    }
+    /// Effective right-channel percent after the master balance taper.
+    pub fn right_percent(&self) -> u32 {
+        let taper = if self.balance < 0 {
+            (100 + self.balance) as u32
+        } else {
+            100
+        };
+        u32::from(self.output_percent) * taper / 100
+    }
+    /// Mono devices have no balance axis; only the master output gain applies.
+    pub fn mono_percent(&self) -> u32 {
+        u32::from(self.output_percent)
+    }
+}
 #[derive(Clone, Copy)]
 pub(crate) struct Intent {
     pub generation: u64,
@@ -17,11 +73,13 @@ pub struct Controller {
     radios: srs_client::commands::RadioControl,
     configuring: bool,
     monitor: watch::Sender<Monitor>,
+    master: watch::Sender<MasterLevels>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
     pub(crate) srs_client::commands::RadioUpdates,
     pub(crate) watch::Receiver<Monitor>,
+    pub(crate) watch::Receiver<MasterLevels>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -30,6 +88,7 @@ pub fn controls() -> (Controller, InputEvents) {
         held: None,
     });
     let (monitor, levels) = watch::channel(DEFAULT_MONITOR);
+    let (master, master_levels) = watch::channel(MasterLevels::default());
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -37,8 +96,9 @@ pub fn controls() -> (Controller, InputEvents) {
             radios,
             configuring: false,
             monitor,
+            master,
         },
-        InputEvents(receiver, updates, levels),
+        InputEvents(receiver, updates, levels, master_levels),
     )
 }
 impl Controller {
@@ -46,6 +106,14 @@ impl Controller {
     /// The worker flushes downstream audio before mixing with the new levels.
     pub fn set_monitor(&mut self, monitor: Monitor) {
         self.monitor.send_replace(monitor);
+    }
+
+    /// Latest local master levels (microphone gain, output gain, balance).
+    /// Receive-only: never retunes radios or grants/revokes transmit. The
+    /// worker flushes queued playback when output-affecting levels change;
+    /// microphone gain applies from the next captured frame.
+    pub fn set_master_levels(&mut self, levels: MasterLevels) {
+        self.master.send_replace(levels);
     }
 
     /// Release PTT before changing radio state. A cancelled update leaves this
@@ -137,5 +205,38 @@ impl Controller {
             held: None,
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MasterLevels;
+
+    #[test]
+    fn master_levels_validate_ranges_and_taper() {
+        assert_eq!(
+            MasterLevels::default(),
+            MasterLevels::new(100, 100, 0).unwrap()
+        );
+        assert!(MasterLevels::new(201, 100, 0).is_none());
+        assert!(MasterLevels::new(100, 201, 0).is_none());
+        assert!(MasterLevels::new(100, 100, 101).is_none());
+        assert!(MasterLevels::new(100, 100, -101).is_none());
+        let centered = MasterLevels::new(150, 200, 0).unwrap();
+        assert_eq!(
+            (centered.left_percent(), centered.right_percent()),
+            (200, 200)
+        );
+        let right = MasterLevels::new(100, 200, 50).unwrap();
+        assert_eq!((right.left_percent(), right.right_percent()), (100, 200));
+        let left = MasterLevels::new(100, 200, -100).unwrap();
+        assert_eq!(
+            (
+                left.left_percent(),
+                left.right_percent(),
+                left.mono_percent()
+            ),
+            (200, 0, 200)
+        );
     }
 }

@@ -69,6 +69,12 @@ export global Strings {
     public pure function talk(key: int) -> string { key == 0 ? @tr("ptt.mouse-talk" => "HOLD TO TALK") : @tr("ptt.key-talk" => "HOLD TO TALK • F{0}", key) }
     out property<string> release: @tr("desktop.release" => "TRANSMITTING • Release to stop");
     public pure function arm(key: int) -> string { key == 0 ? @tr("ptt.mouse-arm" => "TAP & RELEASE THIS PAD TO ARM") : @tr("ptt.key-arm" => "TAP & RELEASE TO ARM • F{0} or this pad", key) }
+    out property<string> audio-levels: @tr("audio.levels" => "Audio levels");
+    out property<string> mic-gain: @tr("audio.mic-gain" => "Microphone gain");
+    out property<string> output-gain: @tr("audio.output-gain" => "Output gain");
+    out property<string> balance: @tr("audio.balance" => "Balance");
+    public pure function percent(value: int) -> string { @tr("audio.percent" => "{0}%", value) }
+    out property<string> audio-levels-help: @tr("audio.levels-help" => "Applies to the live session: microphone gain from the next transmitted frame; output/balance changes flush queued audio. Balance has no effect on mono output devices. Use Save controls to persist.");
     out property<string> unavailable: @tr("desktop.unavailable" => "PTT UNAVAILABLE • Connect and tune a radio");
     out property<string> ptt-help: @tr("desktop.ptt-help" => "Foreground only • 5 second hold limit • Release and press again after interruption");
     out property<string> privacy: @tr("desktop.privacy" => "Connect opens the chosen microphone and output. Passwords are not saved. Use headphones.");
