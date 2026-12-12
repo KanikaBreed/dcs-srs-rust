@@ -998,6 +998,7 @@ impl App {
         ui.set_overflows(snapshot.status.playback_overflows.to_string().into());
         ui.set_clipped(snapshot.status.clipped_samples.to_string().into());
         ui.set_speakers(snapshot.status.peak_speakers.to_string().into());
+        ui.set_transmitter(snapshot.transmitter.clone().into());
         let ready = !self.stopping
             && matches!(
                 snapshot.status.phase,

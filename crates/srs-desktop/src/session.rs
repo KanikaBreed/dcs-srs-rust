@@ -115,6 +115,10 @@ pub struct Snapshot {
     pub details: srs_toc::observation::SessionDetails,
     pub retry_attempt: u8,
     pub monitor: Monitor,
+    /// Resolved "name · radio · frequency" for the last speaker, empty
+    /// unless the server policy allows transmitter names and the speaker
+    /// is in the current roster.
+    pub transmitter: String,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -128,9 +132,39 @@ impl Default for Snapshot {
             details: srs_toc::observation::SessionDetails::default(),
             retry_attempt: 0,
             monitor: DEFAULT_MONITOR,
+            transmitter: String::new(),
         }
     }
 }
+/// Join the last heard speaker to the roster, gated by the server's
+/// `SHOW_TRANSMITTER_NAME` policy (default false upstream). Names arrive
+/// pre-sanitized in `SessionDetails`; unknown speakers stay anonymous.
+fn resolve_transmitter(
+    details: &srs_toc::observation::SessionDetails,
+    status: &srs_toc::Status,
+) -> String {
+    let Some(speaker) = status.last_speaker else {
+        return String::new();
+    };
+    let show = srs_toc::observation::POLICY_KEYS
+        .iter()
+        .position(|key| *key == "SHOW_TRANSMITTER_NAME")
+        .is_some_and(|index| details.policy[index] == Some(true));
+    if !show {
+        return String::new();
+    }
+    let id = String::from_utf8_lossy(&speaker.id).into_owned();
+    let Some(peer) = details.clients.iter().find(|peer| peer.id == id) else {
+        return String::new();
+    };
+    format!(
+        "{} · radio {} · {:.3} MHz",
+        peer.name,
+        speaker.radio,
+        speaker.frequency_hz as f64 / 1e6
+    )
+}
+
 pub struct Edit {
     pub id: u64,
     pub at: Instant,
@@ -418,6 +452,7 @@ async fn connected(
                 snapshot.monitor = current_monitor;
                 snapshot.details = details.borrow().clone();
                 snapshot.radios = radios.borrow().clone();
+                snapshot.transmitter = resolve_transmitter(&snapshot.details, &snapshot.status);
             });
             tokio::select! {
                 biased;
@@ -559,6 +594,58 @@ mod tests {
         );
         assert_eq!(view.borrow().retry_attempt, 0);
         server.await.unwrap();
+    }
+    #[test]
+    fn transmitter_resolution_is_policy_gated_and_roster_joined() {
+        use srs_toc::observation::{POLICY_KEYS, PeerSummary, SessionDetails};
+        use srs_toc::{SpeakerInfo, Status};
+        let mut details = SessionDetails {
+            clients: vec![PeerSummary {
+                id: "GGGGGGGGGGGGGGGGGGGGGG".into(),
+                name: "Ground".into(),
+                coalition: Some(2),
+            }],
+            ..SessionDetails::default()
+        };
+        let status = Status {
+            last_speaker: Some(SpeakerInfo {
+                id: *b"GGGGGGGGGGGGGGGGGGGGGG",
+                radio: 3,
+                frequency_hz: 251_000_000,
+            }),
+            ..Status::default()
+        };
+        assert_eq!(
+            resolve_transmitter(&details, &status),
+            "",
+            "policy unset hides"
+        );
+        let index = POLICY_KEYS
+            .iter()
+            .position(|key| *key == "SHOW_TRANSMITTER_NAME")
+            .unwrap();
+        details.policy[index] = Some(false);
+        assert_eq!(
+            resolve_transmitter(&details, &status),
+            "",
+            "policy false hides"
+        );
+        details.policy[index] = Some(true);
+        assert_eq!(
+            resolve_transmitter(&details, &status),
+            "Ground · radio 3 · 251.000 MHz"
+        );
+        details.clients.clear();
+        assert_eq!(
+            resolve_transmitter(&details, &status),
+            "",
+            "unknown speaker"
+        );
+        assert_eq!(
+            resolve_transmitter(&details, &Status::default()),
+            "",
+            "no speaker heard"
+        );
     }
     #[test]
     fn device_policy_and_protocol_errors_are_terminal() {
