@@ -142,11 +142,18 @@ pub struct ToneSettings {
     pub tx_end: bool,
     pub encryption: bool,
     pub mids: bool,
+    /// Continuous 150 Hz hum mixed under FM/SINCGARS reception
+    /// (upstream NATO tone role).
+    pub nato: bool,
+    /// Periodic short clicks mixed under HAVEQUICK reception
+    /// (upstream HAVEQUICK tone role).
+    pub havequick: bool,
 }
 impl ToneSettings {
     /// Bit layout for profile persistence:
-    /// 1=rx_start, 2=rx_end, 4=tx_start, 8=tx_end, 16=encryption, 32=mids.
-    pub const MAX_BITS: u8 = 63;
+    /// 1=rx_start, 2=rx_end, 4=tx_start, 8=tx_end, 16=encryption,
+    /// 32=mids, 64=nato, 128=havequick.
+    pub const MAX_BITS: u8 = 255;
     pub fn from_bits(bits: u8) -> Self {
         Self {
             rx_start: bits & 1 != 0,
@@ -155,6 +162,8 @@ impl ToneSettings {
             tx_end: bits & 8 != 0,
             encryption: bits & 16 != 0,
             mids: bits & 32 != 0,
+            nato: bits & 64 != 0,
+            havequick: bits & 128 != 0,
         }
     }
     pub fn bits(self) -> u8 {
@@ -164,6 +173,8 @@ impl ToneSettings {
             | (u8::from(self.tx_end) << 3)
             | (u8::from(self.encryption) << 4)
             | (u8::from(self.mids) << 5)
+            | (u8::from(self.nato) << 6)
+            | (u8::from(self.havequick) << 7)
     }
 }
 /// Not cloneable: dropping the sole owner shuts down its session.

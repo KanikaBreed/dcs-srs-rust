@@ -334,6 +334,8 @@ impl App {
             tx_end: ui.get_tone_tx_end(),
             encryption: ui.get_tone_encryption(),
             mids: ui.get_tone_mids(),
+            nato: ui.get_tone_nato(),
+            havequick: ui.get_tone_havequick(),
         }
     }
     fn tone_action(&mut self, ui: &MainWindow) {
@@ -1190,6 +1192,8 @@ impl App {
                     ui.set_tone_tx_end(tones.tx_end);
                     ui.set_tone_encryption(tones.encryption);
                     ui.set_tone_mids(tones.mids);
+                    ui.set_tone_nato(tones.nato);
+                    ui.set_tone_havequick(tones.havequick);
                     if let Some(handle) = &self.handle {
                         handle.master.send_replace(self.master_levels(ui));
                         handle.vox.send_replace(self.vox(ui));

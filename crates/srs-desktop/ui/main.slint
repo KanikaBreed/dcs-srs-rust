@@ -89,6 +89,8 @@ export component MainWindow inherits Window {
     in-out property<bool> tone-tx-end: false;
     in-out property<bool> tone-encryption: false;
     in-out property<bool> tone-mids: false;
+    in-out property<bool> tone-nato: false;
+    in-out property<bool> tone-havequick: false;
     in property<[string]> joysticks;
     in property<bool> background-enabled;
     in property<int> background-state;
@@ -495,6 +497,8 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.tone-rx-end; checked <=> root.tone-rx-end; toggled => { root.tone-action(); } }
                 CheckBox { text: Strings.tone-encryption; checked <=> root.tone-encryption; toggled => { root.tone-action(); } }
                 CheckBox { text: Strings.tone-mids; checked <=> root.tone-mids; toggled => { root.tone-action(); } }
+                CheckBox { text: Strings.tone-nato; checked <=> root.tone-nato; toggled => { root.tone-action(); } }
+                CheckBox { text: Strings.tone-havequick; checked <=> root.tone-havequick; toggled => { root.tone-action(); } }
                 Label { text: Strings.tones-help; wrap: word-wrap; }
                 Label { text: root.storage-status == 0 ? (root.controls-saved ? Strings.controls-saved : Strings.controls-unsaved) : Strings.storage(root.storage-status); wrap: word-wrap; }
             } }

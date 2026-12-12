@@ -569,7 +569,12 @@ impl Worker<'_> {
                         mix.received_radios,
                         mix.received_encrypted,
                         tx_now,
-                        &|slot| voice.radio_info(slot),
+                        &|slot| {
+                            voice.radio_info(slot).map(|(m, e)| {
+                                let level = levels[slot];
+                                (m, e, level.percent() > 0 && !level.muted())
+                            })
+                        },
                     );
                 }
                 if voice.authorization_revision()? == authorization && mix.audible_speakers > 0 {
