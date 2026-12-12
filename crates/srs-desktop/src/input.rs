@@ -9,6 +9,9 @@ pub struct Intent {
     pub generation: u64,
     pub radio: Option<usize>,
     pub at: Instant,
+    /// Currently selected radio slot (1..=10), published even while no
+    /// input is held so VOX can transmit on the selected radio.
+    pub selected: usize,
 }
 pub struct UiInput {
     keys: [HeldPtt; 3],
@@ -165,6 +168,7 @@ impl UiInput {
             generation: self.generation,
             radio: self.owner.map(|_| radio),
             at: now,
+            selected: radio,
         }
     }
     /// Foreground keys calibrated (pad/Space/F-key can start a hold).
@@ -290,6 +294,7 @@ mod tests {
             generation: 1,
             radio: Some(2),
             at: now,
+            selected: 2,
         };
         assert_eq!(lease.update(intent, false, now), Update::Release);
         assert_eq!(lease.update(intent, true, now), Update::Release);

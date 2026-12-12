@@ -224,6 +224,20 @@ impl App {
         }
         ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
     }
+    fn vox(&self, ui: &MainWindow) -> srs_toc::VoxSettings {
+        srs_toc::VoxSettings::new(
+            ui.get_vox_enabled(),
+            ui.get_vox_threshold().round().clamp(-60.0, -10.0) as i8,
+            ui.get_vox_hold().round().clamp(0.0, 3000.0) as u16,
+        )
+        .unwrap_or_default()
+    }
+    fn vox_action(&mut self, ui: &MainWindow) {
+        if let Some(handle) = &self.handle {
+            handle.vox.send_replace(self.vox(ui));
+        }
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
     fn controls(&self, ui: &MainWindow) -> profiles::Preferences {
         profiles::Preferences {
             ptt_key: self.ptt_key,
@@ -241,6 +255,9 @@ impl App {
             mic_gain: Self::gain_percent(ui.get_mic_gain()),
             output_gain: Self::gain_percent(ui.get_output_gain()),
             balance: ui.get_balance().round().clamp(-100.0, 100.0) as i16,
+            vox_enabled: ui.get_vox_enabled(),
+            vox_threshold_db: ui.get_vox_threshold().round().clamp(-60.0, -10.0) as i8,
+            vox_hold_ms: ui.get_vox_hold().round().clamp(0.0, 3000.0) as u16,
         }
     }
     fn stop_background(&mut self, ui: &MainWindow) {
@@ -607,6 +624,7 @@ impl App {
             config.radios = self.radios.clone();
             config.monitor = self.monitor;
             config.master = self.master_levels(ui);
+            config.vox = self.vox(ui);
             config.retry = ui.get_retry();
             Handle::start(
                 config,
@@ -911,8 +929,12 @@ impl App {
                     ui.set_mic_gain(f32::from(prefs.mic_gain));
                     ui.set_output_gain(f32::from(prefs.output_gain));
                     ui.set_balance(f32::from(prefs.balance));
+                    ui.set_vox_enabled(prefs.vox_enabled);
+                    ui.set_vox_threshold(f32::from(prefs.vox_threshold_db));
+                    ui.set_vox_hold(f32::from(prefs.vox_hold_ms));
                     if let Some(handle) = &self.handle {
                         handle.master.send_replace(self.master_levels(ui));
+                        handle.vox.send_replace(self.vox(ui));
                     }
                     self.wanted_joystick = prefs.joystick_guid.clone();
                 }
@@ -1195,6 +1217,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_master_action, |state, window| {
         state.master_action(&window);
+    });
+    callback!(on_vox_action, |state, window| {
+        state.vox_action(&window);
     });
     callback!(on_diagnostic_action, |state, window, action| {
         state.diagnostic_action(&window, action);

@@ -75,6 +75,12 @@ export global Strings {
     out property<string> balance: @tr("audio.balance" => "Balance");
     public pure function percent(value: int) -> string { @tr("audio.percent" => "{0}%", value) }
     out property<string> audio-levels-help: @tr("audio.levels-help" => "Applies to the live session: microphone gain from the next transmitted frame; output/balance changes flush queued audio. Balance has no effect on mono output devices. Use Save controls to persist.");
+    out property<string> vox: @tr("audio.vox" => "Voice-activated transmission (VOX)");
+    out property<string> vox-threshold: @tr("audio.vox-threshold" => "VOX threshold");
+    out property<string> vox-hold: @tr("audio.vox-hold" => "VOX hold (ms)");
+    public pure function decibels(value: int) -> string { @tr("audio.db" => "{0} dB", value) }
+    public pure function milliseconds(value: int) -> string { @tr("audio.ms" => "{0} ms", value) }
+    out property<string> vox-help: @tr("audio.vox-help" => "When enabled, speaking above the threshold starts transmitting on the selected radio; transmission continues for the hold time after speech stops. Level-only detection (no voice classifier): sustained loud noise above threshold will also trigger. Manual PTT always overrides; disabling VOX while it transmits stops immediately.");
     out property<string> unavailable: @tr("desktop.unavailable" => "PTT UNAVAILABLE • Connect and tune a radio");
     out property<string> ptt-help: @tr("desktop.ptt-help" => "Foreground only • 5 second hold limit • Release and press again after interruption");
     out property<string> privacy: @tr("desktop.privacy" => "Connect opens the chosen microphone and output. Passwords are not saved. Use headphones.");

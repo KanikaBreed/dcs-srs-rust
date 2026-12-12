@@ -73,12 +73,16 @@ export component MainWindow inherits Window {
     in-out property<float> mic-gain: 100;
     in-out property<float> output-gain: 100;
     in-out property<float> balance: 0;
+    in-out property<bool> vox-enabled: false;
+    in-out property<float> vox-threshold: -45;
+    in-out property<float> vox-hold: 300;
     in property<[string]> joysticks;
     in property<bool> background-enabled;
     in property<int> background-state;
     in property<string> background-trigger;
     callback background-action(int);
     callback master-action();
+    callback vox-action();
     in property<bool> diagnostic-active;
     in property<int> diagnostic-mode;
     in property<int> diagnostic-state: -1;
@@ -411,6 +415,24 @@ export component MainWindow inherits Window {
                     Label { text: Strings.percent(round(root.balance)); vertical-alignment: center; }
                 }
                 Label { text: Strings.audio-levels-help; wrap: word-wrap; }
+                CheckBox { text: Strings.vox; checked <=> root.vox-enabled; toggled => { root.vox-action(); } }
+                if root.vox-enabled: VerticalLayout { spacing: 8px;
+                    HorizontalLayout { spacing: 12px;
+                        Label { text: Strings.vox-threshold; vertical-alignment: center; }
+                        Slider { minimum: -60; maximum: -10; step: 1; value <=> root.vox-threshold; accessible-label: Strings.vox-threshold;
+                            changed(value) => { root.vox-action(); }
+                        }
+                        Label { text: Strings.decibels(round(root.vox-threshold)); vertical-alignment: center; }
+                    }
+                    HorizontalLayout { spacing: 12px;
+                        Label { text: Strings.vox-hold; vertical-alignment: center; }
+                        Slider { minimum: 0; maximum: 3000; step: 100; value <=> root.vox-hold; accessible-label: Strings.vox-hold;
+                            changed(value) => { root.vox-action(); }
+                        }
+                        Label { text: Strings.milliseconds(round(root.vox-hold)); vertical-alignment: center; }
+                    }
+                    Label { text: Strings.vox-help; wrap: word-wrap; }
+                }
                 Label { text: root.storage-status == 0 ? (root.controls-saved ? Strings.controls-saved : Strings.controls-unsaved) : Strings.storage(root.storage-status); wrap: word-wrap; }
             } }
         }
