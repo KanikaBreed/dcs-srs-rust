@@ -149,6 +149,9 @@ pub struct Preferences {
     /// Local cue-tone toggles as a bitfield (see
     /// `srs_toc::ToneSettings::from_bits`); 0 = all tones off.
     pub tone_effects: u8,
+    /// Listen on loopback UDP for DCS Lua Export cockpit radio state
+    /// (applied on connect; requires the DCS Export script).
+    pub dcs_enabled: bool,
 }
 
 impl Preferences {
@@ -244,6 +247,7 @@ impl Default for Preferences {
             allow_server_eam_preset: true,
             bindings: default_bindings(),
             tone_effects: 0,
+            dcs_enabled: false,
         }
     }
 }
@@ -258,7 +262,7 @@ pub struct Data {
 impl Default for Data {
     fn default() -> Self {
         Self {
-            version: 13,
+            version: 14,
             servers: vec![],
             presets: vec![],
             preferences: Preferences::default(),
@@ -399,7 +403,7 @@ impl Data {
             let mut seen = std::collections::HashSet::new();
             names.into_iter().all(|name| seen.insert(name))
         }
-        self.version == 13
+        self.version == 14
             && self.preferences.ptt_key <= 12
             && self.preferences.bindings_valid()
             && (-24..=-3).contains(&self.preferences.agc_target_db)
@@ -954,6 +958,64 @@ impl From<LegacyV12Preferences> for Preferences {
             allow_server_eam_preset: old.allow_server_eam_preset,
             bindings: old.bindings,
             tone_effects: old.tone_effects,
+            dcs_enabled: false,
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV13 {
+    version: u32,
+    servers: Vec<Server>,
+    presets: Vec<Preset>,
+    preferences: LegacyV13Preferences,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV13Preferences {
+    ptt_key: u8,
+    background_mode: u8,
+    background_key: u8,
+    background_modifiers: u8,
+    joystick_guid: String,
+    joystick_button: u8,
+    mic_gain: u16,
+    output_gain: u16,
+    balance: i16,
+    vox_enabled: bool,
+    vox_threshold_db: i8,
+    vox_hold_ms: u16,
+    rx_agc_enabled: bool,
+    agc_target_db: i8,
+    denoise_enabled: bool,
+    denoise_attenuation_db: i8,
+    allow_server_eam_preset: bool,
+    bindings: [Option<KeyBinding>; BINDING_COUNT],
+    tone_effects: u8,
+}
+impl From<LegacyV13Preferences> for Preferences {
+    fn from(old: LegacyV13Preferences) -> Self {
+        Self {
+            ptt_key: old.ptt_key,
+            background_mode: old.background_mode,
+            background_key: old.background_key,
+            background_modifiers: old.background_modifiers,
+            joystick_guid: old.joystick_guid,
+            joystick_button: old.joystick_button,
+            mic_gain: old.mic_gain,
+            output_gain: old.output_gain,
+            balance: old.balance,
+            vox_enabled: old.vox_enabled,
+            vox_threshold_db: old.vox_threshold_db,
+            vox_hold_ms: old.vox_hold_ms,
+            rx_agc_enabled: old.rx_agc_enabled,
+            agc_target_db: old.agc_target_db,
+            denoise_enabled: old.denoise_enabled,
+            denoise_attenuation_db: old.denoise_attenuation_db,
+            allow_server_eam_preset: old.allow_server_eam_preset,
+            bindings: old.bindings,
+            tone_effects: old.tone_effects,
+            dcs_enabled: false,
         }
     }
 }
@@ -979,7 +1041,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 preferences: Preferences::default(),
                 servers: old.servers,
                 presets: old
@@ -1008,7 +1070,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: Preferences::default(),
@@ -1020,7 +1082,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1032,7 +1094,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1044,7 +1106,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1056,7 +1118,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1068,7 +1130,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1080,7 +1142,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1092,7 +1154,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1104,7 +1166,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -1116,7 +1178,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -1128,13 +1190,25 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 13,
+                version: 14,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
             }
         }
-        13 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
+        13 => {
+            let old: LegacyV13 = serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?;
+            if old.version != 13 {
+                return Err(StoreError::Invalid);
+            }
+            Data {
+                version: 14,
+                servers: old.servers,
+                presets: old.presets,
+                preferences: old.preferences.into(),
+            }
+        }
+        14 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
         _ => return Err(StoreError::Invalid),
     };
     if !data.valid() {
@@ -1193,12 +1267,12 @@ impl Store {
         if read(&self.path)? != self.expected {
             return Err(StoreError::Conflict);
         }
-        // One-time backup of a legacy file before its first v13 rewrite, so a
+        // One-time backup of a legacy file before its first v14 rewrite, so a
         // future migration mis-decode can be recovered from the original
         // bytes. Written create-new: never overwrites an earlier backup.
         if let Some(old) = &self.expected
             && let Some(version) = file_version(old)
-            && version < 13
+            && version < 14
         {
             let backup = self.path.with_extension(format!("json.v{version}.bak"));
             let mut options = OpenOptions::new();
@@ -1797,7 +1871,7 @@ mod tests {
             .unwrap();
         s.save(data).unwrap();
         let data = store(path.clone()).load().unwrap();
-        assert_eq!(data.version, 13);
+        assert_eq!(data.version, 14);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -1854,8 +1928,9 @@ mod tests {
         prefs.remove("allow_server_eam_preset");
         prefs.remove("bindings");
         prefs.remove("tone_effects");
+        prefs.remove("dcs_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 13);
+        assert_eq!(data.version, 14);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -1883,10 +1958,11 @@ mod tests {
         prefs.remove("allow_server_eam_preset");
         prefs.remove("bindings");
         prefs.remove("tone_effects");
+        prefs.remove("dcs_enabled");
         prefs.insert("mic_gain".into(), 150.into());
         prefs.insert("balance".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 13);
+        assert_eq!(data.version, 14);
         assert_eq!(
             (
                 data.preferences.vox_enabled,
@@ -1914,10 +1990,11 @@ mod tests {
         prefs.remove("allow_server_eam_preset");
         prefs.remove("bindings");
         prefs.remove("tone_effects");
+        prefs.remove("dcs_enabled");
         prefs.insert("vox_enabled".into(), true.into());
         prefs.insert("vox_threshold_db".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 13);
+        assert_eq!(data.version, 14);
         assert_eq!(
             (
                 data.preferences.rx_agc_enabled,
@@ -1946,10 +2023,11 @@ mod tests {
         prefs.remove("allow_server_eam_preset");
         prefs.remove("bindings");
         prefs.remove("tone_effects");
+        prefs.remove("dcs_enabled");
         prefs.insert("denoise_enabled".into(), true.into());
         prefs.insert("agc_target_db".into(), (-12).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 13);
+        assert_eq!(data.version, 14);
         assert!(
             data.preferences.allow_server_eam_preset,
             "upstream default true"
@@ -1986,10 +2064,14 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("tone_effects");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("dcs_enabled");
         old["presets"][0]["radios"][0]["routing"] = "left".into();
         old["presets"][0]["radios"][1]["routing"] = "right".into();
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 13);
+        assert_eq!(data.version, 14);
         let monitor = data.presets[0].monitor().unwrap();
         assert_eq!(monitor[1].pan(), -100);
         assert_eq!(monitor[2].pan(), 100);
@@ -2008,8 +2090,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("tone_effects");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("dcs_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 13);
+        assert_eq!(data.version, 14);
         assert_eq!(data.preferences.bindings, default_bindings());
         assert_eq!(data.preferences.tone_effects, 0);
         assert!(data.preferences.allow_server_eam_preset);
@@ -2034,8 +2120,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("tone_effects");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("dcs_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 13);
+        assert_eq!(data.version, 14);
         assert_eq!(data.preferences.bindings, custom.preferences.bindings);
         assert_eq!(data.preferences.tone_effects, 0, "tones default off");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -2055,11 +2145,36 @@ mod tests {
     fn v12_migrates_to_v13_preserving_tone_bits() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 12.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("dcs_enabled");
         old["preferences"]["tone_effects"] = 0b1100_0101.into();
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 13);
+        assert_eq!(data.version, 14);
         assert_eq!(data.preferences.tone_effects, 0b1100_0101);
+        assert!(!data.preferences.dcs_enabled);
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
+    }
+    #[test]
+    fn v13_migrates_to_v14_with_link_off_and_flag_roundtrips() {
+        let mut old = serde_json::to_value(example()).unwrap();
+        old["version"] = 13.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("dcs_enabled");
+        let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(data.version, 14);
+        assert!(!data.preferences.dcs_enabled, "v13 files link off");
+        assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
+        // The flag itself roundtrips at v14.
+        let mut linked = data;
+        linked.preferences.dcs_enabled = true;
+        assert_eq!(
+            decode(&serde_json::to_vec(&linked).unwrap()).unwrap(),
+            linked
+        );
     }
     #[test]
     fn background_bindings_roundtrip_and_v4_migrates_without_enabling_input() {

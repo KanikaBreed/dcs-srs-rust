@@ -1,5 +1,6 @@
 //! Desktop-only application adapter. The shared audio/network crates have no UI dependency.
 mod app;
+mod dcs;
 mod devices;
 mod endpoint;
 mod input;

@@ -61,6 +61,8 @@ export component MainWindow inherits Window {
     in property<bool> device-busy;
     in-out property<bool> retry;
     in-out property<bool> allow-server-preset: true;
+    in-out property<bool> dcs-enabled: false;
+    in property<bool> dcs-linked: false;
     in property<int> retry-attempt;
     in property<int> ptt-key: 8;
     in property<bool> controls-saved: true;
@@ -222,6 +224,9 @@ export component MainWindow inherits Window {
                 Label { text: Strings.retry-help; wrap: word-wrap; }
                 CheckBox { text: Strings.allow-server-preset; checked <=> root.allow-server-preset; enabled: !root.busy; }
                 Label { text: Strings.allow-server-preset-help; wrap: word-wrap; }
+                CheckBox { text: Strings.dcs-link; checked <=> root.dcs-enabled; enabled: !root.busy; }
+                Label { text: Strings.dcs-link-help; wrap: word-wrap; }
+                Label { text: root.dcs-linked ? Strings.dcs-linked-text : Strings.dcs-unlinked-text; wrap: word-wrap; }
                 Text { text: Strings.audio-test; color: Theme.accent; font-weight: 700; }
                 Label { text: Strings.audio-test-help; wrap: word-wrap; }
                 HorizontalLayout { spacing: 8px;

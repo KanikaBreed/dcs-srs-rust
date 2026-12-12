@@ -54,6 +54,9 @@ pub struct Config {
     /// Apply the server's EAM radio preset at login when offered.
     pub allow_server_preset: bool,
     pub retry: bool,
+    /// Listen on loopback UDP for DCS Lua Export cockpit radio state.
+    pub dcs_enabled: bool,
+    pub dcs_port: u16,
 }
 impl Config {
     pub fn parse(
@@ -84,6 +87,8 @@ impl Config {
             tones: srs_toc::ToneSettings::default(),
             allow_server_preset: true,
             retry: false,
+            dcs_enabled: false,
+            dcs_port: srs_dcs::DCS_INCOMING_PORT,
         })
     }
 }
@@ -124,6 +129,11 @@ pub struct Snapshot {
     /// unless the server policy allows transmitter names and the speaker
     /// is in the current roster.
     pub transmitter: String,
+    /// A valid DCS Lua radio-state datagram arrived within the
+    /// freshness window.
+    pub dcs_linked: bool,
+    /// Latest cockpit-reported selected slot (1..=10), if any.
+    pub dcs_selected: Option<usize>,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -138,6 +148,8 @@ impl Default for Snapshot {
             retry_attempt: 0,
             monitor: DEFAULT_MONITOR,
             transmitter: String::new(),
+            dcs_linked: false,
+            dcs_selected: None,
         }
     }
 }
@@ -196,6 +208,10 @@ impl Handle {
         let (vox, vox_settings) = watch::channel(config.vox);
         let (tones, tone_settings) = watch::channel(config.tones);
         let (edits, requests) = mpsc::channel(1);
+        let (dcs_linked_tx, dcs_linked) = watch::channel(false);
+        let (dcs_selected_tx, dcs_selected) = watch::channel(None);
+        let dcs_edits = edits.clone();
+        let dcs_stop = stopped.clone();
         let (view, receiver) = watch::channel(Snapshot {
             radios: config.radios.clone(),
             monitor: config.monitor,
@@ -209,10 +225,28 @@ impl Handle {
                     .build()
                 {
                     Ok(runtime) => runtime.block_on(async {
+                        if config.dcs_enabled {
+                            let port = config.dcs_port;
+                            tokio::spawn(async move {
+                                if let Ok(socket) =
+                                    tokio::net::UdpSocket::bind(("127.0.0.1", port)).await
+                                {
+                                    crate::dcs::listener(
+                                        socket,
+                                        dcs_stop,
+                                        dcs_edits,
+                                        dcs_linked_tx,
+                                        dcs_selected_tx,
+                                        crate::dcs::Timing::PRODUCTION,
+                                    )
+                                    .await;
+                                }
+                            });
+                        }
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -290,6 +324,8 @@ struct Watches {
     master: watch::Receiver<srs_toc::MasterLevels>,
     vox: watch::Receiver<srs_toc::VoxSettings>,
     tones: watch::Receiver<srs_toc::ToneSettings>,
+    dcs_linked: watch::Receiver<bool>,
+    dcs_selected: watch::Receiver<Option<usize>>,
 }
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -353,7 +389,11 @@ async fn connected(
         mut master,
         mut vox,
         mut tones,
+        mut dcs_linked,
+        dcs_selected: mut dcs_selected_w,
     } = watches;
+    let mut current_dcs_linked = *dcs_linked.borrow_and_update();
+    let mut current_dcs_selected = *dcs_selected_w.borrow_and_update();
     view.send_modify(|s| {
         s.problem = Problem::None;
         s.status.phase = Phase::Connecting;
@@ -462,6 +502,12 @@ async fn connected(
             if tones.has_changed().unwrap_or(false) {
                 controller.set_tones(*tones.borrow_and_update());
             }
+            if dcs_linked.has_changed().unwrap_or(false) {
+                current_dcs_linked = *dcs_linked.borrow_and_update();
+            }
+            if dcs_selected_w.has_changed().unwrap_or(false) {
+                current_dcs_selected = *dcs_selected_w.borrow_and_update();
+            }
             let current = *status.borrow();
             let ready = matches!(current.phase, Phase::Receiving | Phase::Transmitting);
             let intent = *inputs.borrow_and_update();
@@ -497,6 +543,8 @@ async fn connected(
                 snapshot.details = details.borrow().clone();
                 snapshot.radios = radios.borrow().clone();
                 snapshot.transmitter = resolve_transmitter(&snapshot.details, &snapshot.status);
+                snapshot.dcs_linked = current_dcs_linked;
+                snapshot.dcs_selected = current_dcs_selected;
             });
             tokio::select! {
                 biased;
@@ -505,6 +553,8 @@ async fn connected(
                 _ = master.changed() => { controller.set_master_levels(*master.borrow_and_update()); },
                 _ = vox.changed() => { controller.set_vox(*vox.borrow_and_update()); },
                 _ = tones.changed() => { controller.set_tones(*tones.borrow_and_update()); },
+                _ = dcs_linked.changed() => { current_dcs_linked = *dcs_linked.borrow_and_update(); },
+                _ = dcs_selected_w.changed() => { current_dcs_selected = *dcs_selected_w.borrow_and_update(); },
                 edit = edits.recv() => {
                     let Some(edit) = edit else { return Ok(()); };
                     let _ = controller.release();
@@ -598,6 +648,8 @@ mod tests {
         let (_master, master) = watch::channel(srs_toc::MasterLevels::default());
         let (_vox, vox) = watch::channel(srs_toc::VoxSettings::default());
         let (_tones, tones) = watch::channel(srs_toc::ToneSettings::default());
+        let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
+        let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (view, _) = watch::channel(Snapshot::default());
         let began = Instant::now();
         assert_eq!(
@@ -610,6 +662,8 @@ mod tests {
                     master,
                     vox,
                     tones,
+                    dcs_linked: dcs_linked_rx,
+                    dcs_selected: dcs_selected_rx,
                 },
                 &view,
             )
@@ -646,6 +700,8 @@ mod tests {
         let (_master, master) = watch::channel(srs_toc::MasterLevels::default());
         let (_vox, vox) = watch::channel(srs_toc::VoxSettings::default());
         let (_tones, tones) = watch::channel(srs_toc::ToneSettings::default());
+        let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
+        let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (view, _) = watch::channel(Snapshot::default());
         assert_eq!(
             reconnecting(
@@ -657,6 +713,8 @@ mod tests {
                     master,
                     vox,
                     tones,
+                    dcs_linked: dcs_linked_rx,
+                    dcs_selected: dcs_selected_rx,
                 },
                 &view,
             )

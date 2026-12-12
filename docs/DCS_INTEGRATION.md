@@ -1,12 +1,14 @@
 # DCS integration scoping
 
-Status: **design only — no implementation yet.** This document scopes a
-future DCS World adapter for the standalone TOC client (TASKS D01),
+Status: **phase 1 implemented** (opt-in loopback listener applying
+cockpit radio state/selection when the Settings opt-in is on; see
+TASKS U30). Phases 2–5 below remain unimplemented. This document
+scopes a DCS World adapter for the standalone TOC client (TASKS D01),
 based on the pinned upstream reference
 `d01f540ce5e363e9ac841775c8f7e2253138cd81` (inspected read-only via
-`git show` from the clean `DCS-SRS-reference` checkout). Nothing here
-is implemented; the standalone client remains fully functional without
-DCS, and no inert DCS controls exist in the UI.
+`git show` from the clean `DCS-SRS-reference` checkout). The
+standalone client remains fully functional without DCS, and the DCS
+opt-in defaults off.
 
 ## Upstream shape (what we would interoperate with)
 
@@ -98,13 +100,17 @@ freshness — must be documented before enabling by default).
 
 ## Phased plan
 
-1. **Listener + cockpit→SRS radio sync (read-only cockpit).**
-   `srs-dcs` schemas for `DCSPlayerRadioInfo`; loopback worker;
-   apply radios/selected through the validated edit path; surface
-   "DCS linked" state in the UI. Validation: a fake-Lua test harness
-   (python, like `test_stock_server.py`'s fake servers) sending
-   canned known-good JSON and asserting applied radios and drop
-   behavior for malformed/oversized/stale datagrams. No DCS needed.
+1. **Listener + cockpit→SRS radio sync (read-only cockpit) — DONE.**
+   `srs-dcs` schemas for `DCSPlayerRadioInfo`; loopback worker
+   (`srs-desktop/src/dcs.rs`, 127.0.0.1:9084, dedupe + 250 ms edit
+   coalescing, 3 s freshness for the linked indicator); radios applied
+   through the validated session edit path (PTT released first, as
+   for GUI edits), selected slot adopted edge-wise by the UI.
+   Opt-in via Settings (default off, schema v14). Validation: schema
+   unit tests plus a real-UDP listener integration test (malformed
+   drop, apply, dedupe, change, freshness unlink). A python fake-Lua
+   end-to-end harness against the desktop binary remains future work.
+   No DCS needed.
 2. **Outbound state to DCS (7080).** `CombinedRadioState` on change +
    ping; tuned-client counts from roster radios. Fake-Lua harness
    asserts shape and cadence.
