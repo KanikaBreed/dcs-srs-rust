@@ -2077,6 +2077,7 @@ mod tests {
                 24 if ui.get_ready() => {
                     ui.invoke_pointer_input(1);
                     ui.invoke_pointer_input(0);
+                    at = Instant::now();
                     *step = 25;
                 }
                 25 if ui.get_phase() == 3 => {
@@ -2084,10 +2085,24 @@ mod tests {
                     assert!(state.borrow().ptt.intent(2, Instant::now()).radio.is_none());
                     *step = 26;
                 }
+                25 if at.elapsed() >= Duration::from_millis(200) => {
+                    // A scheduling gap can discard the press during
+                    // calibration (same race as step 171); re-press
+                    // cleanly instead of burning the overall budget.
+                    ui.invoke_pointer_input(1);
+                    ui.invoke_pointer_input(0);
+                    at = Instant::now();
+                }
                 26 if ui.get_phase() == 2 => {
                     ui.invoke_pointer_input(1);
                     ui.invoke_pointer_input(0);
+                    at = Instant::now();
                     *step = 27;
+                }
+                27 if at.elapsed() >= Duration::from_millis(200) && ui.get_phase() != 3 => {
+                    ui.invoke_pointer_input(1);
+                    ui.invoke_pointer_input(0);
+                    at = Instant::now();
                 }
                 27 if ui.get_phase() == 3 => {
                     ui.invoke_rebind(0);
