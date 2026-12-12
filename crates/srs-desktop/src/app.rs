@@ -46,6 +46,8 @@ struct App {
     missing_output: Option<String>,
     ptt_key: u8,
     modifiers: bool,
+    ctrl: bool,
+    shift: bool,
     details: srs_toc::observation::SessionDetails,
     pending: Option<u64>,
     pending_selection: Option<usize>,
@@ -554,6 +556,15 @@ impl App {
             self.publish(ui);
         } else {
             self.invalidate(ui);
+        }
+    }
+    /// Shared by the radio list, prev/next buttons and keyboard shortcuts.
+    /// Selection changes always release PTT first (via `invalidate`).
+    fn select_radio(&mut self, ui: &MainWindow, slot: i32) {
+        if (1..=10).contains(&slot) {
+            self.invalidate(ui);
+            ui.set_selected(slot);
+            self.editor(ui);
         }
     }
     fn editor(&self, ui: &MainWindow) {
@@ -1134,6 +1145,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         missing_output: None,
         ptt_key: 8,
         modifiers: false,
+        ctrl: false,
+        shift: false,
         details: srs_toc::observation::SessionDetails::default(),
         pending: None,
         pending_selection: None,
@@ -1193,11 +1206,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         state.disconnect(&window);
     });
     callback!(on_select_radio, |state, window, slot| {
-        if (1..=10).contains(&slot) {
-            state.invalidate(&window);
-            window.set_selected(slot);
-            state.editor(&window);
-        }
+        state.select_radio(&window, slot);
     });
     callback!(on_edit_routing, |state, window, routing| {
         state.edit_routing(&window, routing);
@@ -1260,6 +1269,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                 }
                 WindowEvent::ModifiersChanged(modifiers) => {
                     state.modifiers = !modifiers.state().is_empty();
+                    state.ctrl = modifiers.state().control_key();
+                    state.shift = modifiers.state().shift_key();
                     if state.modifiers {
                         state.ptt.invalidate_foreground(Instant::now());
                         state.publish(&window);
@@ -1273,21 +1284,49 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                     event,
                     is_synthetic,
                     ..
-                } if keyboard::matches(&event.logical_key, state.ptt_key) => {
-                    if window.get_background_enabled() && window.get_background_mode() == 1 {
-                        return EventResult::Propagate;
+                } => {
+                    if let Some(shortcut) =
+                        keyboard::radio_shortcut(&event.logical_key, state.ctrl, state.shift)
+                    {
+                        if event.state == ElementState::Pressed && !event.repeat && !is_synthetic {
+                            let selected = window.get_selected();
+                            let slot = match shortcut {
+                                keyboard::RadioShortcut::Next => {
+                                    if selected >= 10 {
+                                        1
+                                    } else {
+                                        selected + 1
+                                    }
+                                }
+                                keyboard::RadioShortcut::Previous => {
+                                    if selected <= 1 {
+                                        10
+                                    } else {
+                                        selected - 1
+                                    }
+                                }
+                                keyboard::RadioShortcut::Direct(slot) => i32::from(slot),
+                            };
+                            state.select_radio(&window, slot);
+                        }
+                        return EventResult::PreventDefault;
                     }
-                    if state.modifiers {
-                        state.invalidate(&window);
-                        return EventResult::Propagate;
+                    if keyboard::matches(&event.logical_key, state.ptt_key) {
+                        if window.get_background_enabled() && window.get_background_mode() == 1 {
+                            return EventResult::Propagate;
+                        }
+                        if state.modifiers {
+                            state.invalidate(&window);
+                            return EventResult::Propagate;
+                        }
+                        let input = match (event.state, event.repeat, is_synthetic) {
+                            (ElementState::Released, _, _) => Input::Release,
+                            (_, true, _) | (_, _, true) => Input::Repeat,
+                            _ => Input::Press,
+                        };
+                        state.event(&window, 0, input);
+                        return EventResult::PreventDefault;
                     }
-                    let input = match (event.state, event.repeat, is_synthetic) {
-                        (ElementState::Released, _, _) => Input::Release,
-                        (_, true, _) | (_, _, true) => Input::Repeat,
-                        _ => Input::Press,
-                    };
-                    state.event(&window, 0, input);
-                    return EventResult::PreventDefault;
                 }
                 _ => (),
             }
