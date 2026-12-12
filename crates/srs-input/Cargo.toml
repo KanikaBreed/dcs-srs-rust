@@ -22,7 +22,7 @@ zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
 serde_json.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_System_StationsAndDesktops", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_System_StationsAndDesktops", "Win32_System_Threading"] }
 
 [lints.rust]
 # Only the small Windows scalar key-state adapter permits audited FFI.
