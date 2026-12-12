@@ -83,6 +83,12 @@ export component MainWindow inherits Window {
     in-out property<float> agc-target: -7;
     in-out property<bool> denoise-enabled: false;
     in-out property<float> denoise-attenuation: -30;
+    in-out property<bool> tone-rx-start: false;
+    in-out property<bool> tone-rx-end: false;
+    in-out property<bool> tone-tx-start: false;
+    in-out property<bool> tone-tx-end: false;
+    in-out property<bool> tone-encryption: false;
+    in-out property<bool> tone-mids: false;
     in property<[string]> joysticks;
     in property<bool> background-enabled;
     in property<int> background-state;
@@ -90,6 +96,7 @@ export component MainWindow inherits Window {
     callback background-action(int);
     callback master-action();
     callback vox-action();
+    callback tone-action();
     callback radio-adjust(int);
     in property<bool> diagnostic-active;
     in property<int> diagnostic-mode;
@@ -481,6 +488,14 @@ export component MainWindow inherits Window {
                     Label { text: Strings.decibels(round(root.denoise-attenuation)); vertical-alignment: center; }
                 }
                 Label { text: Strings.dsp-help; wrap: word-wrap; }
+                Text { text: Strings.radio-sounds; color: Theme.accent; font-weight: 700; }
+                CheckBox { text: Strings.tone-tx-start; checked <=> root.tone-tx-start; toggled => { root.tone-action(); } }
+                CheckBox { text: Strings.tone-tx-end; checked <=> root.tone-tx-end; toggled => { root.tone-action(); } }
+                CheckBox { text: Strings.tone-rx-start; checked <=> root.tone-rx-start; toggled => { root.tone-action(); } }
+                CheckBox { text: Strings.tone-rx-end; checked <=> root.tone-rx-end; toggled => { root.tone-action(); } }
+                CheckBox { text: Strings.tone-encryption; checked <=> root.tone-encryption; toggled => { root.tone-action(); } }
+                CheckBox { text: Strings.tone-mids; checked <=> root.tone-mids; toggled => { root.tone-action(); } }
+                Label { text: Strings.tones-help; wrap: word-wrap; }
                 Label { text: root.storage-status == 0 ? (root.controls-saved ? Strings.controls-saved : Strings.controls-unsaved) : Strings.storage(root.storage-status); wrap: word-wrap; }
             } }
         }

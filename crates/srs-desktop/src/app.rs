@@ -326,6 +326,22 @@ impl App {
         }
         ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
     }
+    fn tones(&self, ui: &MainWindow) -> srs_toc::ToneSettings {
+        srs_toc::ToneSettings {
+            rx_start: ui.get_tone_rx_start(),
+            rx_end: ui.get_tone_rx_end(),
+            tx_start: ui.get_tone_tx_start(),
+            tx_end: ui.get_tone_tx_end(),
+            encryption: ui.get_tone_encryption(),
+            mids: ui.get_tone_mids(),
+        }
+    }
+    fn tone_action(&mut self, ui: &MainWindow) {
+        if let Some(handle) = &self.handle {
+            handle.tones.send_replace(self.tones(ui));
+        }
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
     fn controls(&self, ui: &MainWindow) -> profiles::Preferences {
         profiles::Preferences {
             ptt_key: self.ptt_key,
@@ -352,6 +368,7 @@ impl App {
             denoise_attenuation_db: ui.get_denoise_attenuation().round().clamp(-60.0, 0.0) as i8,
             allow_server_eam_preset: ui.get_allow_server_preset(),
             bindings: self.bindings,
+            tone_effects: self.tones(ui).bits(),
         }
     }
     fn stop_background(&mut self, ui: &MainWindow) {
@@ -849,6 +866,7 @@ impl App {
             config.monitor = self.monitor;
             config.master = self.master_levels(ui);
             config.vox = self.vox(ui);
+            config.tones = self.tones(ui);
             config.allow_server_preset = ui.get_allow_server_preset();
             config.retry = ui.get_retry();
             Handle::start(
@@ -1165,9 +1183,17 @@ impl App {
                     ui.set_denoise_enabled(prefs.denoise_enabled);
                     ui.set_denoise_attenuation(f32::from(prefs.denoise_attenuation_db));
                     ui.set_allow_server_preset(prefs.allow_server_eam_preset);
+                    let tones = srs_toc::ToneSettings::from_bits(prefs.tone_effects);
+                    ui.set_tone_rx_start(tones.rx_start);
+                    ui.set_tone_rx_end(tones.rx_end);
+                    ui.set_tone_tx_start(tones.tx_start);
+                    ui.set_tone_tx_end(tones.tx_end);
+                    ui.set_tone_encryption(tones.encryption);
+                    ui.set_tone_mids(tones.mids);
                     if let Some(handle) = &self.handle {
                         handle.master.send_replace(self.master_levels(ui));
                         handle.vox.send_replace(self.vox(ui));
+                        handle.tones.send_replace(self.tones(ui));
                     }
                     self.wanted_joystick = prefs.joystick_guid.clone();
                 }
@@ -1464,6 +1490,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_vox_action, |state, window| {
         state.vox_action(&window);
+    });
+    callback!(on_tone_action, |state, window| {
+        state.tone_action(&window);
     });
     callback!(on_radio_adjust, |state, window, code| {
         state.radio_button(&window, code);
