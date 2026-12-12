@@ -70,11 +70,15 @@ export component MainWindow inherits Window {
     in-out property<bool> background-super;
     in-out property<int> joystick-index: -1;
     in-out property<int> joystick-button: 1;
+    in-out property<float> mic-gain: 100;
+    in-out property<float> output-gain: 100;
+    in-out property<float> balance: 0;
     in property<[string]> joysticks;
     in property<bool> background-enabled;
     in property<int> background-state;
     in property<string> background-trigger;
     callback background-action(int);
+    callback master-action();
     in property<bool> diagnostic-active;
     in property<int> diagnostic-mode;
     in property<int> diagnostic-state: -1;
@@ -379,6 +383,29 @@ export component MainWindow inherits Window {
                 }
                 Label { text: Strings.background-status(root.background-state) + (root.background-trigger == "" ? "" : " · " + root.background-trigger); wrap: word-wrap; }
                 Label { text: Strings.background-help; wrap: word-wrap; }
+                Text { text: Strings.audio-levels; color: Theme.accent; font-weight: 700; }
+                HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.mic-gain; vertical-alignment: center; }
+                    Slider { minimum: 0; maximum: 200; step: 1; value <=> root.mic-gain; accessible-label: Strings.mic-gain;
+                        changed(value) => { root.master-action(); }
+                    }
+                    Label { text: Strings.percent(round(root.mic-gain)); vertical-alignment: center; }
+                }
+                HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.output-gain; vertical-alignment: center; }
+                    Slider { minimum: 0; maximum: 200; step: 1; value <=> root.output-gain; accessible-label: Strings.output-gain;
+                        changed(value) => { root.master-action(); }
+                    }
+                    Label { text: Strings.percent(round(root.output-gain)); vertical-alignment: center; }
+                }
+                HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.balance; vertical-alignment: center; }
+                    Slider { minimum: -100; maximum: 100; step: 1; value <=> root.balance; accessible-label: Strings.balance;
+                        changed(value) => { root.master-action(); }
+                    }
+                    Label { text: Strings.percent(round(root.balance)); vertical-alignment: center; }
+                }
+                Label { text: Strings.audio-levels-help; wrap: word-wrap; }
                 Label { text: root.storage-status == 0 ? (root.controls-saved ? Strings.controls-saved : Strings.controls-unsaved) : Strings.storage(root.storage-status); wrap: word-wrap; }
             } }
         }

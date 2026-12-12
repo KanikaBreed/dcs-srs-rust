@@ -205,6 +205,23 @@ impl App {
             }
         }
     }
+    fn gain_percent(value: f32) -> u16 {
+        value.round().clamp(0.0, 200.0) as u16
+    }
+    fn master_levels(&self, ui: &MainWindow) -> srs_toc::MasterLevels {
+        srs_toc::MasterLevels::new(
+            Self::gain_percent(ui.get_mic_gain()),
+            Self::gain_percent(ui.get_output_gain()),
+            ui.get_balance().round().clamp(-100.0, 100.0) as i16,
+        )
+        .unwrap_or_default()
+    }
+    fn master_action(&mut self, ui: &MainWindow) {
+        if let Some(handle) = &self.handle {
+            handle.master.send_replace(self.master_levels(ui));
+        }
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
     fn controls(&self, ui: &MainWindow) -> profiles::Preferences {
         profiles::Preferences {
             ptt_key: self.ptt_key,
@@ -219,6 +236,9 @@ impl App {
                 .get(ui.get_joystick_index() as usize)
                 .map_or_else(|| self.wanted_joystick.clone(), |d| d.guid.clone()),
             joystick_button: (ui.get_joystick_button().clamp(1, 128) - 1) as u8,
+            mic_gain: Self::gain_percent(ui.get_mic_gain()),
+            output_gain: Self::gain_percent(ui.get_output_gain()),
+            balance: ui.get_balance().round().clamp(-100.0, 100.0) as i16,
         }
     }
     fn stop_background(&mut self, ui: &MainWindow) {
@@ -575,6 +595,7 @@ impl App {
         let result = self.config(ui, password).and_then(|mut config| {
             config.radios = self.radios.clone();
             config.monitor = self.monitor;
+            config.master = self.master_levels(ui);
             config.retry = ui.get_retry();
             Handle::start(
                 config,
@@ -876,6 +897,12 @@ impl App {
                     ui.set_background_alt(prefs.background_modifiers & 4 != 0);
                     ui.set_background_super(prefs.background_modifiers & 8 != 0);
                     ui.set_joystick_button(i32::from(prefs.joystick_button) + 1);
+                    ui.set_mic_gain(f32::from(prefs.mic_gain));
+                    ui.set_output_gain(f32::from(prefs.output_gain));
+                    ui.set_balance(f32::from(prefs.balance));
+                    if let Some(handle) = &self.handle {
+                        handle.master.send_replace(self.master_levels(ui));
+                    }
                     self.wanted_joystick = prefs.joystick_guid.clone();
                 }
                 self.profiles = data;
@@ -1152,6 +1179,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_background_action, |state, window, action| {
         state.background_action(&window, action);
+    });
+    callback!(on_master_action, |state, window| {
+        state.master_action(&window);
     });
     callback!(on_diagnostic_action, |state, window, action| {
         state.diagnostic_action(&window, action);

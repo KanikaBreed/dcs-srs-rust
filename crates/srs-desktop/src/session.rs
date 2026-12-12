@@ -48,6 +48,7 @@ pub struct Config {
     pub output: String,
     pub radios: [Radio; RADIO_COUNT],
     pub monitor: Monitor,
+    pub master: srs_toc::MasterLevels,
     pub retry: bool,
 }
 impl Config {
@@ -74,6 +75,7 @@ impl Config {
             output,
             radios: disabled_radios(),
             monitor: DEFAULT_MONITOR,
+            master: srs_toc::MasterLevels::default(),
             retry: false,
         })
     }
@@ -138,6 +140,7 @@ pub struct Handle {
     pub input: watch::Sender<Intent>,
     pub edits: mpsc::Sender<Edit>,
     pub monitor: watch::Sender<Monitor>,
+    pub master: watch::Sender<srs_toc::MasterLevels>,
     pub view: watch::Receiver<Snapshot>,
     thread: Option<JoinHandle<()>>,
 }
@@ -146,6 +149,7 @@ impl Handle {
         let (stop, stopped) = watch::channel(false);
         let (input, inputs) = watch::channel(initial);
         let (monitor, levels) = watch::channel(config.monitor);
+        let (master, master_levels) = watch::channel(config.master);
         let (edits, requests) = mpsc::channel(1);
         let (view, receiver) = watch::channel(Snapshot {
             radios: config.radios.clone(),
@@ -163,7 +167,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, levels, &view) => result,
+                            result = reconnecting(config, inputs, requests, levels, master_levels, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -181,6 +185,7 @@ impl Handle {
             input,
             edits,
             monitor,
+            master,
             view: receiver,
             thread: Some(thread),
         })
@@ -241,11 +246,12 @@ async fn reconnecting(
     inputs: watch::Receiver<Intent>,
     mut edits: mpsc::Receiver<Edit>,
     mut monitor: watch::Receiver<Monitor>,
+    master: watch::Receiver<srs_toc::MasterLevels>,
     view: &watch::Sender<Snapshot>,
 ) -> Result<(), Problem> {
     if !config.retry {
         // Do not retain a second password copy for a non-retrying session.
-        return connected(config, inputs, &mut edits, monitor, view).await;
+        return connected(config, inputs, &mut edits, monitor, master, view).await;
     }
     let mut delays = RETRY_DELAYS.into_iter().enumerate();
     loop {
@@ -259,6 +265,7 @@ async fn reconnecting(
             inputs.clone(),
             &mut edits,
             monitor.clone(),
+            master.clone(),
             view,
         )
         .await;
@@ -286,6 +293,7 @@ async fn connected(
     mut inputs: watch::Receiver<Intent>,
     edits: &mut mpsc::Receiver<Edit>,
     mut monitor: watch::Receiver<Monitor>,
+    mut master: watch::Receiver<srs_toc::MasterLevels>,
     view: &watch::Sender<Snapshot>,
 ) -> Result<(), Problem> {
     view.send_modify(|s| {
@@ -334,6 +342,7 @@ async fn connected(
     playback.start().map_err(|_| Problem::Device)?;
     let (mut controller, events) = srs_toc::controls();
     controller.set_monitor(config.monitor);
+    controller.set_master_levels(*master.borrow_and_update());
     let mut current_monitor = config.monitor;
     let (status_tx, status) = srs_toc::status_channel();
     let (radios_tx, radios) = watch::channel(session.radios().clone());
@@ -358,6 +367,9 @@ async fn connected(
             if monitor.has_changed().unwrap_or(false) {
                 current_monitor = *monitor.borrow_and_update();
                 controller.set_monitor(current_monitor);
+            }
+            if master.has_changed().unwrap_or(false) {
+                controller.set_master_levels(*master.borrow_and_update());
             }
             let current = *status.borrow();
             let ready = matches!(current.phase, Phase::Receiving | Phase::Transmitting);
@@ -394,6 +406,7 @@ async fn connected(
                 biased;
                 changed = inputs.changed() => { if changed.is_err() { return Ok(()); } },
                 _ = monitor.changed() => { current_monitor = *monitor.borrow_and_update(); controller.set_monitor(current_monitor); },
+                _ = master.changed() => { controller.set_master_levels(*master.borrow_and_update()); },
                 edit = edits.recv() => {
                     let Some(edit) = edit else { return Ok(()); };
                     let _ = controller.release();
@@ -483,10 +496,11 @@ mod tests {
         let (_input, inputs) = watch::channel(test_intent());
         let (_edit, edits) = mpsc::channel(1);
         let (_monitor, monitor) = watch::channel(DEFAULT_MONITOR);
+        let (_master, master) = watch::channel(srs_toc::MasterLevels::default());
         let (view, _) = watch::channel(Snapshot::default());
         let began = Instant::now();
         assert_eq!(
-            reconnecting(config, inputs, edits, monitor, &view).await,
+            reconnecting(config, inputs, edits, monitor, master, &view).await,
             Err(Problem::Network)
         );
         assert_eq!(server.await.unwrap(), 4);
@@ -516,9 +530,10 @@ mod tests {
         let (_input, inputs) = watch::channel(test_intent());
         let (_edit, edits) = mpsc::channel(1);
         let (_monitor, monitor) = watch::channel(DEFAULT_MONITOR);
+        let (_master, master) = watch::channel(srs_toc::MasterLevels::default());
         let (view, _) = watch::channel(Snapshot::default());
         assert_eq!(
-            reconnecting(config, inputs, edits, monitor, &view).await,
+            reconnecting(config, inputs, edits, monitor, master, &view).await,
             Err(Problem::Authenticate)
         );
         assert_eq!(view.borrow().retry_attempt, 0);

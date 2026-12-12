@@ -86,6 +86,12 @@ pub struct Preferences {
     pub background_modifiers: u8,
     pub joystick_guid: String,
     pub joystick_button: u8,
+    /// Master microphone gain percent (100 = unity, max 200).
+    pub mic_gain: u16,
+    /// Master output gain percent (100 = unity, max 200).
+    pub output_gain: u16,
+    /// Master stereo balance (-100 = full left .. 100 = full right).
+    pub balance: i16,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -96,6 +102,9 @@ impl Default for Preferences {
             background_modifiers: 0,
             joystick_guid: String::new(),
             joystick_button: 0,
+            mic_gain: 100,
+            output_gain: 100,
+            balance: 0,
         }
     }
 }
@@ -110,7 +119,7 @@ pub struct Data {
 impl Default for Data {
     fn default() -> Self {
         Self {
-            version: 5,
+            version: 6,
             servers: vec![],
             presets: vec![],
             preferences: Preferences::default(),
@@ -250,8 +259,11 @@ impl Data {
             let mut seen = std::collections::HashSet::new();
             names.into_iter().all(|name| seen.insert(name))
         }
-        self.version == 5
+        self.version == 6
             && self.preferences.ptt_key <= 12
+            && self.preferences.mic_gain <= 200
+            && self.preferences.output_gain <= 200
+            && (-100..=100).contains(&self.preferences.balance)
             && self.preferences.background_mode <= 2
             && (1..=12).contains(&self.preferences.background_key)
             && self.preferences.background_modifiers < 16
@@ -423,6 +435,37 @@ struct LegacyV4 {
     presets: Vec<Preset>,
     preferences: LegacyPreferences,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV5 {
+    version: u32,
+    servers: Vec<Server>,
+    presets: Vec<Preset>,
+    preferences: LegacyV5Preferences,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV5Preferences {
+    ptt_key: u8,
+    background_mode: u8,
+    background_key: u8,
+    background_modifiers: u8,
+    joystick_guid: String,
+    joystick_button: u8,
+}
+impl From<LegacyV5Preferences> for Preferences {
+    fn from(old: LegacyV5Preferences) -> Self {
+        Self {
+            ptt_key: old.ptt_key,
+            background_mode: old.background_mode,
+            background_key: old.background_key,
+            background_modifiers: old.background_modifiers,
+            joystick_guid: old.joystick_guid,
+            joystick_button: old.joystick_button,
+            ..Self::default()
+        }
+    }
+}
 fn file_version(bytes: &[u8]) -> Option<u32> {
     #[derive(Deserialize)]
     struct Header {
@@ -445,7 +488,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 5,
+                version: 6,
                 preferences: Preferences::default(),
                 servers: old.servers,
                 presets: old
@@ -474,7 +517,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 5,
+                version: 6,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: Preferences::default(),
@@ -486,7 +529,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 5,
+                version: 6,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -498,13 +541,25 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 5,
+                version: 6,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
             }
         }
-        5 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
+        5 => {
+            let old: LegacyV5 = serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?;
+            if old.version != 5 {
+                return Err(StoreError::Invalid);
+            }
+            Data {
+                version: 6,
+                servers: old.servers,
+                presets: old.presets,
+                preferences: old.preferences.into(),
+            }
+        }
+        6 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
         _ => return Err(StoreError::Invalid),
     };
     if !data.valid() {
@@ -563,12 +618,12 @@ impl Store {
         if read(&self.path)? != self.expected {
             return Err(StoreError::Conflict);
         }
-        // One-time backup of a legacy file before its first v5 rewrite, so a
+        // One-time backup of a legacy file before its first v6 rewrite, so a
         // future migration mis-decode can be recovered from the original
         // bytes. Written create-new: never overwrites an earlier backup.
         if let Some(old) = &self.expected
             && let Some(version) = file_version(old)
-            && version < 5
+            && version < 6
         {
             let backup = self.path.with_extension(format!("json.v{version}.bak"));
             let mut options = OpenOptions::new();
@@ -1140,7 +1195,21 @@ mod tests {
             .unwrap();
         s.save(data).unwrap();
         let data = store(path.clone()).load().unwrap();
-        assert_eq!(data.version, 5);
+        assert_eq!(data.version, 6);
+        assert_eq!(
+            (
+                data.preferences.mic_gain,
+                data.preferences.output_gain,
+                data.preferences.balance
+            ),
+            (100, 100, 0),
+            "legacy files gain unity master levels"
+        );
+        assert_eq!(
+            std::fs::read(path.with_extension("json.v1.bak")).unwrap(),
+            bytes,
+            "first v6 rewrite must keep a one-time backup of the legacy file"
+        );
         assert_eq!(data.presets[0].monitor().unwrap(), levels);
         let mut invalid = serde_json::to_value(data).unwrap();
         invalid["presets"][0]["radios"][1]["volume"] = 101.into();
@@ -1154,6 +1223,27 @@ mod tests {
             Err(StoreError::Invalid),
             "invalid v1 field was silently migrated"
         );
+    }
+    #[test]
+    fn v5_migrates_to_v6_with_default_master_gains() {
+        let mut old = serde_json::to_value(example()).unwrap();
+        old["version"] = 5.into();
+        let prefs = old["preferences"].as_object_mut().unwrap();
+        prefs.remove("mic_gain");
+        prefs.remove("output_gain");
+        prefs.remove("balance");
+        let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(data.version, 6);
+        assert_eq!(
+            (
+                data.preferences.mic_gain,
+                data.preferences.output_gain,
+                data.preferences.balance
+            ),
+            (100, 100, 0)
+        );
+        // Roundtrip equality: current files decode/encode stably at v6.
+        assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
     }
     #[test]
     fn worker_joins_with_unread_result() {
