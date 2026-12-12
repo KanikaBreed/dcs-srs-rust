@@ -52,9 +52,17 @@ async fn registered() -> (
     });
     let (auth, rx) = watch::channel(authorization());
     let (live, live_rx) = watch::channel(true);
-    let connection = VoiceConnection::register(address, id(), rx, live_rx, Duration::from_secs(2))
-        .await
-        .unwrap();
+    let connection = VoiceConnection::register(
+        address,
+        id(),
+        rx,
+        live_rx,
+        Arc::new(AtomicU64::new(1)),
+        1,
+        Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
     let (server, peer) = echo.await.unwrap();
     (connection, server, peer, auth, live)
 }
@@ -218,7 +226,16 @@ async fn registration_requires_matching_echo_and_cannot_be_kept_alive_by_junk() 
     let (_auth, rx) = watch::channel(authorization());
     let (_live, live_rx) = watch::channel(true);
     assert!(matches!(
-        VoiceConnection::register(address, id(), rx, live_rx, Duration::from_millis(100)).await,
+        VoiceConnection::register(
+            address,
+            id(),
+            rx,
+            live_rx,
+            Arc::new(AtomicU64::new(1)),
+            1,
+            Duration::from_millis(100)
+        )
+        .await,
         Err(VoiceError::Timeout)
     ));
     echo.await.unwrap();
@@ -257,9 +274,17 @@ async fn registration_retries_after_a_lost_initial_keepalive() {
     });
     let (_auth, rx) = watch::channel(authorization());
     let (_live, live_rx) = watch::channel(true);
-    let voice = VoiceConnection::register(address, id(), rx, live_rx, Duration::from_secs(3))
-        .await
-        .unwrap();
+    let voice = VoiceConnection::register(
+        address,
+        id(),
+        rx,
+        live_rx,
+        Arc::new(AtomicU64::new(1)),
+        1,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
     assert!(voice.is_ready());
     assert!(!voice.is_transmitting());
     echo.await.unwrap();

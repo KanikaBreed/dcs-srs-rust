@@ -6,7 +6,7 @@ use srs_protocol::voice::{ClientId, Modulation};
 
 use crate::Error;
 
-pub const RADIO_COUNT: usize = 11;
+pub const RADIO_COUNT: usize = srs_core::MAX_RECEIVE_RADIOS;
 pub const EAM_UNIT_ID: u32 = 100_000_001;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

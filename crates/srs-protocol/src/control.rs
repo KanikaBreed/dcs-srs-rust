@@ -199,19 +199,36 @@ impl ControlDecoder {
             return Err(ControlError::DecoderFailed);
         }
         let limit = self.limit.unwrap_or(MAX_FRAME_BYTES);
-        let remaining = limit - self.pending.len();
-        // Inspect at most the available frame budget plus one terminator byte.
-        let inspected = &input[..input.len().min(remaining + 1)];
+        // `pending` can exceed `limit` by one split-terminator CR (below).
+        let remaining = limit.saturating_sub(self.pending.len());
+        // Inspect at most the available frame budget plus a CRLF terminator.
+        // The CR of a CRLF terminator does not count toward the budget: the
+        // limit bounds the JSON document, not its line ending.
+        let inspected = &input[..input.len().min(remaining + 2)];
         let newline = inspected.iter().position(|b| *b == b'\n');
         let take = newline.unwrap_or(inspected.len());
-        if take > remaining {
+        let crlf = newline.is_some() && take > 0 && input[take - 1] == b'\r';
+        if newline.is_none() {
+            // One trailing CR may still turn out to be a CRLF terminator
+            // split across reads; anything beyond budget plus that CR fails.
+            let trailing_cr = take > 0 && input[take - 1] == b'\r';
+            if take > remaining + usize::from(trailing_cr) {
+                self.fail();
+                return Err(ControlError::FrameTooLarge);
+            }
+        } else if take - usize::from(crlf) > remaining {
             self.fail();
             return Err(ControlError::FrameTooLarge);
         }
-        self.pending.extend_from_slice(&input[..take]);
+        let append = take - usize::from(crlf);
+        self.pending.extend_from_slice(&input[..append]);
         *input = &input[take + usize::from(newline.is_some())..];
         if newline.is_none() {
             return Ok(None);
+        }
+        if self.pending.len() > limit && self.pending.last() == Some(&b'\r') {
+            // The CR arrived in an earlier chunk at the exact budget limit.
+            self.pending.pop();
         }
         let message = ControlMessage::decode_json(&self.pending);
         self.pending.clear();

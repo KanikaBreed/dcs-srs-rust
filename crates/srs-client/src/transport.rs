@@ -26,6 +26,11 @@ impl Transport {
             .await
             .map_err(|_| Error::Timeout)??;
         socket.set_nodelay(true)?;
+        // TCP keepalive is deliberately not enabled: Tokio's `TcpStream`
+        // exposes no keepalive setter, and half-open detection relies on the
+        // session's periodic writes (60 s refresh, bounded by write timeout)
+        // failing plus the UDP voice heartbeat deadline (42 s). Enabling
+        // keepalive would need a socket2 dependency for this alone.
         Ok(Self {
             socket,
             decoder: ControlDecoder::default(),
