@@ -143,6 +143,81 @@ pub struct Preferences {
     /// Apply the server's EAM radio preset at login when offered
     /// (upstream profile default is true).
     pub allow_server_eam_preset: bool,
+    /// Foreground keyboard bindings for selection/adjustment actions
+    /// (index order in `default_bindings`); `None` = unbound.
+    pub bindings: [Option<KeyBinding>; BINDING_COUNT],
+}
+
+impl Preferences {
+    fn bindings_valid(&self) -> bool {
+        let bound: Vec<KeyBinding> = self.bindings.iter().flatten().copied().collect();
+        bound.iter().all(|b| b.valid())
+            && (0..bound.len()).all(|i| (i + 1..bound.len()).all(|j| bound[i] != bound[j]))
+    }
+}
+
+/// Number of capturable foreground actions (next/prev, five frequency
+/// magnitudes up/down, guard, encryption toggle, key up/down).
+pub const BINDING_COUNT: usize = 16;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BindingKey {
+    PageUp,
+    PageDown,
+    ArrowUp,
+    ArrowDown,
+    ArrowLeft,
+    ArrowRight,
+    Function(u8),
+    Char(u8),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyBinding {
+    pub key: BindingKey,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+impl KeyBinding {
+    /// Stored bindings must require Ctrl or Alt so plain typing and Tab
+    /// traversal can never be captured away from text fields.
+    pub fn valid(&self) -> bool {
+        (self.ctrl || self.alt)
+            && match self.key {
+                BindingKey::Function(n) => (1..=12).contains(&n),
+                BindingKey::Char(b) => b.is_ascii_graphic() && !b.is_ascii_whitespace(),
+                _ => true,
+            }
+    }
+}
+fn binding(key: BindingKey, ctrl: bool, shift: bool, alt: bool) -> Option<KeyBinding> {
+    Some(KeyBinding {
+        key,
+        ctrl,
+        shift,
+        alt,
+    })
+}
+/// Defaults preserve the pre-capture fixed chords exactly.
+pub fn default_bindings() -> [Option<KeyBinding>; BINDING_COUNT] {
+    use BindingKey as K;
+    [
+        binding(K::PageDown, true, false, false),
+        binding(K::PageUp, true, false, false),
+        binding(K::PageUp, true, true, true),
+        binding(K::PageUp, true, false, true),
+        binding(K::PageUp, false, false, true),
+        binding(K::PageUp, false, true, true),
+        binding(K::PageUp, true, true, false),
+        binding(K::PageDown, true, true, true),
+        binding(K::PageDown, true, false, true),
+        binding(K::PageDown, false, false, true),
+        binding(K::PageDown, false, true, true),
+        binding(K::PageDown, true, true, false),
+        binding(K::Char(b'g'), true, false, false),
+        binding(K::Char(b'e'), true, false, false),
+        binding(K::Char(b'e'), true, true, false),
+        binding(K::Char(b'e'), true, false, true),
+    ]
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -164,6 +239,7 @@ impl Default for Preferences {
             denoise_enabled: false,
             denoise_attenuation_db: -30,
             allow_server_eam_preset: true,
+            bindings: default_bindings(),
         }
     }
 }
@@ -178,7 +254,7 @@ pub struct Data {
 impl Default for Data {
     fn default() -> Self {
         Self {
-            version: 10,
+            version: 11,
             servers: vec![],
             presets: vec![],
             preferences: Preferences::default(),
@@ -319,8 +395,9 @@ impl Data {
             let mut seen = std::collections::HashSet::new();
             names.into_iter().all(|name| seen.insert(name))
         }
-        self.version == 10
+        self.version == 11
             && self.preferences.ptt_key <= 12
+            && self.preferences.bindings_valid()
             && (-24..=-3).contains(&self.preferences.agc_target_db)
             && (-60..=0).contains(&self.preferences.denoise_attenuation_db)
             && (-60..=-10).contains(&self.preferences.vox_threshold_db)
@@ -712,6 +789,59 @@ impl From<LegacyV9Preferences> for Preferences {
         }
     }
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV10 {
+    version: u32,
+    servers: Vec<Server>,
+    presets: Vec<Preset>,
+    preferences: LegacyV10Preferences,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV10Preferences {
+    ptt_key: u8,
+    background_mode: u8,
+    background_key: u8,
+    background_modifiers: u8,
+    joystick_guid: String,
+    joystick_button: u8,
+    mic_gain: u16,
+    output_gain: u16,
+    balance: i16,
+    vox_enabled: bool,
+    vox_threshold_db: i8,
+    vox_hold_ms: u16,
+    rx_agc_enabled: bool,
+    agc_target_db: i8,
+    denoise_enabled: bool,
+    denoise_attenuation_db: i8,
+    allow_server_eam_preset: bool,
+}
+impl From<LegacyV10Preferences> for Preferences {
+    fn from(old: LegacyV10Preferences) -> Self {
+        Self {
+            ptt_key: old.ptt_key,
+            background_mode: old.background_mode,
+            background_key: old.background_key,
+            background_modifiers: old.background_modifiers,
+            joystick_guid: old.joystick_guid,
+            joystick_button: old.joystick_button,
+            mic_gain: old.mic_gain,
+            output_gain: old.output_gain,
+            balance: old.balance,
+            vox_enabled: old.vox_enabled,
+            vox_threshold_db: old.vox_threshold_db,
+            vox_hold_ms: old.vox_hold_ms,
+            rx_agc_enabled: old.rx_agc_enabled,
+            agc_target_db: old.agc_target_db,
+            denoise_enabled: old.denoise_enabled,
+            denoise_attenuation_db: old.denoise_attenuation_db,
+            allow_server_eam_preset: old.allow_server_eam_preset,
+            ..Self::default()
+        }
+    }
+}
 fn file_version(bytes: &[u8]) -> Option<u32> {
     #[derive(Deserialize)]
     struct Header {
@@ -734,7 +864,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 10,
+                version: 11,
                 preferences: Preferences::default(),
                 servers: old.servers,
                 presets: old
@@ -763,7 +893,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 10,
+                version: 11,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: Preferences::default(),
@@ -775,7 +905,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 10,
+                version: 11,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -787,7 +917,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 10,
+                version: 11,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -799,7 +929,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 10,
+                version: 11,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -811,7 +941,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 10,
+                version: 11,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -823,7 +953,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 10,
+                version: 11,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -835,7 +965,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 10,
+                version: 11,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -847,13 +977,25 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 10,
+                version: 11,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
             }
         }
-        10 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
+        10 => {
+            let old: LegacyV10 = serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?;
+            if old.version != 10 {
+                return Err(StoreError::Invalid);
+            }
+            Data {
+                version: 11,
+                servers: old.servers,
+                presets: old.presets,
+                preferences: old.preferences.into(),
+            }
+        }
+        11 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
         _ => return Err(StoreError::Invalid),
     };
     if !data.valid() {
@@ -912,12 +1054,12 @@ impl Store {
         if read(&self.path)? != self.expected {
             return Err(StoreError::Conflict);
         }
-        // One-time backup of a legacy file before its first v10 rewrite, so a
+        // One-time backup of a legacy file before its first v11 rewrite, so a
         // future migration mis-decode can be recovered from the original
         // bytes. Written create-new: never overwrites an earlier backup.
         if let Some(old) = &self.expected
             && let Some(version) = file_version(old)
-            && version < 10
+            && version < 11
         {
             let backup = self.path.with_extension(format!("json.v{version}.bak"));
             let mut options = OpenOptions::new();
@@ -1516,7 +1658,7 @@ mod tests {
             .unwrap();
         s.save(data).unwrap();
         let data = store(path.clone()).load().unwrap();
-        assert_eq!(data.version, 10);
+        assert_eq!(data.version, 11);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -1571,8 +1713,9 @@ mod tests {
         prefs.remove("denoise_enabled");
         prefs.remove("denoise_attenuation_db");
         prefs.remove("allow_server_eam_preset");
+        prefs.remove("bindings");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 10);
+        assert_eq!(data.version, 11);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -1598,10 +1741,11 @@ mod tests {
         prefs.remove("denoise_enabled");
         prefs.remove("denoise_attenuation_db");
         prefs.remove("allow_server_eam_preset");
+        prefs.remove("bindings");
         prefs.insert("mic_gain".into(), 150.into());
         prefs.insert("balance".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 10);
+        assert_eq!(data.version, 11);
         assert_eq!(
             (
                 data.preferences.vox_enabled,
@@ -1627,10 +1771,11 @@ mod tests {
         prefs.remove("denoise_enabled");
         prefs.remove("denoise_attenuation_db");
         prefs.remove("allow_server_eam_preset");
+        prefs.remove("bindings");
         prefs.insert("vox_enabled".into(), true.into());
         prefs.insert("vox_threshold_db".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 10);
+        assert_eq!(data.version, 11);
         assert_eq!(
             (
                 data.preferences.rx_agc_enabled,
@@ -1657,10 +1802,11 @@ mod tests {
         legacy_routing_radios(&mut old);
         let prefs = old["preferences"].as_object_mut().unwrap();
         prefs.remove("allow_server_eam_preset");
+        prefs.remove("bindings");
         prefs.insert("denoise_enabled".into(), true.into());
         prefs.insert("agc_target_db".into(), (-12).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 10);
+        assert_eq!(data.version, 11);
         assert!(
             data.preferences.allow_server_eam_preset,
             "upstream default true"
@@ -1689,15 +1835,40 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("allow_server_eam_preset");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("bindings");
         old["presets"][0]["radios"][0]["routing"] = "left".into();
         old["presets"][0]["radios"][1]["routing"] = "right".into();
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 10);
+        assert_eq!(data.version, 11);
         let monitor = data.presets[0].monitor().unwrap();
         assert_eq!(monitor[1].pan(), -100);
         assert_eq!(monitor[2].pan(), 100);
         assert_eq!(monitor[3].pan(), 0);
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
+    }
+    #[test]
+    fn v10_migrates_to_v11_with_default_bindings_and_preserved_prefs() {
+        let mut old = serde_json::to_value(example()).unwrap();
+        old["version"] = 10.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("bindings");
+        let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(data.version, 11);
+        assert_eq!(data.preferences.bindings, default_bindings());
+        assert!(data.preferences.allow_server_eam_preset);
+        assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
+        // Duplicate chords are invalid at decode.
+        let mut invalid = serde_json::to_value(&data).unwrap();
+        invalid["preferences"]["bindings"][1] = invalid["preferences"]["bindings"][0].clone();
+        assert_eq!(
+            decode(&serde_json::to_vec(&invalid).unwrap()),
+            Err(StoreError::Invalid)
+        );
     }
     #[test]
     fn background_bindings_roundtrip_and_v4_migrates_without_enabling_input() {

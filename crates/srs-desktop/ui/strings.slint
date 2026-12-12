@@ -250,13 +250,37 @@ export global Strings {
     public pure function selected-label(slot: int) -> string { @tr("radio.selected" => "TRANSMIT RADIO {0}", slot) }
     out property<string> prev-radio: @tr("radio.prev" => "Previous radio");
     out property<string> next-radio: @tr("radio.next" => "Next radio");
-    out property<string> radio-shortcuts-help: @tr("radio.shortcuts-help" => "Radio selection while this window is focused: Ctrl+PageUp / Ctrl+PageDown previous/next radio, Ctrl+1–0 direct radio. Changing the selected radio releases PTT.");
+    out property<string> radio-shortcuts-help: @tr("radio.shortcuts-help" => "Radio selection while this window is focused: Ctrl+1–0 jumps directly to a radio. Previous/next radio use the configurable bindings below. Changing the selected radio releases PTT.");
     out property<string> freq-down: @tr("radio.freq-down" => "Freq −1 MHz");
     out property<string> freq-up: @tr("radio.freq-up" => "Freq +1 MHz");
     out property<string> guard-toggle: @tr("radio.guard" => "Guard");
     out property<string> enc-toggle: @tr("radio.enc" => "Encryption");
     out property<string> enc-dec: @tr("radio.enc-dec" => "Key −");
     out property<string> enc-inc: @tr("radio.enc-inc" => "Key +");
-    out property<string> radio-actions-help: @tr("radio.actions-help" => "Selected-radio actions while this window is focused: Alt+PageUp/PageDown step frequency by 1 MHz (Alt+Shift 100 kHz, Ctrl+Alt 10 MHz, Ctrl+Alt+Shift 100 MHz, Ctrl+Shift 10 kHz); Ctrl+G toggles guard, Ctrl+E toggles encryption, Ctrl+Shift+E / Ctrl+Alt+E key up/down. Disabled and intercom radios ignore these; encryption actions also ignore MIDS.");
+    out property<string> radio-actions-help: @tr("radio.actions-help" => "Selected-radio actions use the configurable bindings below (defaults: Alt+PageUp/PageDown ±1 MHz, Alt+Shift ±100 kHz, Ctrl+Alt ±10 MHz, Ctrl+Alt+Shift ±100 MHz, Ctrl+Shift ±10 kHz frequency steps; Ctrl+G guard, Ctrl+E encryption, Ctrl+Shift+E / Ctrl+Alt+E key up/down). Disabled and intercom radios ignore these; encryption actions also ignore MIDS.");
+    out property<string> key-bindings: @tr("input.bindings" => "Keyboard bindings (window focused)");
+    out property<string> bindings-help: @tr("input.bindings-help" => "Choose Capture, then press a chord with Ctrl or Alt (for example Ctrl+PageDown or Alt+F5). Escape cancels. Assigning a chord already used elsewhere moves it. Plain or Shift-only keys cannot be captured, so typing and Tab traversal are never taken over. Push-to-talk F-keys and Ctrl+1–0 direct radio stay fixed. Changes apply immediately and are kept for the next launch with Save controls.");
+    out property<string> binding-unbound: @tr("input.unbound" => "Unbound");
+    out property<string> binding-capturing: @tr("input.capturing" => "Press a Ctrl/Alt chord… (Esc cancels)");
+    out property<string> capture-binding: @tr("input.capture" => "Capture");
+    out property<string> clear-binding: @tr("input.clear-binding" => "Clear");
+    public pure function binding-label(slot: int) -> string {
+        slot == 0 ? @tr("binding.next" => "Next radio") :
+        slot == 1 ? @tr("binding.previous" => "Previous radio") :
+        slot == 2 ? @tr("binding.freq-up-100m" => "Frequency +100 MHz") :
+        slot == 3 ? @tr("binding.freq-up-10m" => "Frequency +10 MHz") :
+        slot == 4 ? @tr("binding.freq-up-1m" => "Frequency +1 MHz") :
+        slot == 5 ? @tr("binding.freq-up-100k" => "Frequency +100 kHz") :
+        slot == 6 ? @tr("binding.freq-up-10k" => "Frequency +10 kHz") :
+        slot == 7 ? @tr("binding.freq-down-100m" => "Frequency −100 MHz") :
+        slot == 8 ? @tr("binding.freq-down-10m" => "Frequency −10 MHz") :
+        slot == 9 ? @tr("binding.freq-down-1m" => "Frequency −1 MHz") :
+        slot == 10 ? @tr("binding.freq-down-100k" => "Frequency −100 kHz") :
+        slot == 11 ? @tr("binding.freq-down-10k" => "Frequency −10 kHz") :
+        slot == 12 ? @tr("binding.guard" => "Toggle guard") :
+        slot == 13 ? @tr("binding.enc-toggle" => "Toggle encryption") :
+        slot == 14 ? @tr("binding.enc-up" => "Encryption key up") :
+        @tr("binding.enc-down" => "Encryption key down")
+    }
     public pure function counters(sent: string, received: string) -> string { @tr("status.counters" => "Sent {0} frames • Played {1} mixed frames", sent, received) }
 }

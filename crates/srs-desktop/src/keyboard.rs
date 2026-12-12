@@ -15,6 +15,9 @@ const KEYS: [NamedKey; 12] = [
     NamedKey::F11,
     NamedKey::F12,
 ];
+pub fn is_escape(key: &Key) -> bool {
+    key == &Key::Named(NamedKey::Escape)
+}
 pub fn matches(key: &Key, binding: u8) -> bool {
     binding
         .checked_sub(1)
@@ -22,14 +25,12 @@ pub fn matches(key: &Key, binding: u8) -> bool {
         .is_some_and(|named| key == &Key::Named(*named))
 }
 
-/// Foreground radio-selection chords (window focused only). Ctrl is
-/// required for every chord so plain typing (digits in frequency/name
-/// fields) and Tab focus traversal are never intercepted; Shift+digit
-/// (usually a symbol) is not a direct-select either.
+/// Fixed direct-select chords (window focused only): Ctrl+1..0. Ctrl is
+/// required so plain typing (digits in frequency/name fields) is never
+/// intercepted; Shift+digit (usually a symbol) is not a direct-select
+/// either. Next/previous selection moved to configurable bindings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RadioShortcut {
-    Next,
-    Previous,
     /// Directly select this 1-based radio slot (1..=10).
     Direct(u8),
 }
@@ -48,32 +49,106 @@ pub enum RadioAction {
     EncKeyUp,
     EncKeyDown,
 }
-pub fn radio_action(key: &Key, ctrl: bool, shift: bool, alt: bool) -> Option<RadioAction> {
-    match key {
-        Key::Named(NamedKey::PageUp | NamedKey::PageDown) => {
-            let magnitude = match (ctrl, shift, alt) {
-                (true, true, true) => 100e6,
-                (true, false, true) => 10e6,
-                (false, false, true) => 1e6,
-                (false, true, true) => 100e3,
-                (true, true, false) => 10e3,
-                _ => return None,
-            };
-            Some(if matches!(key, Key::Named(NamedKey::PageUp)) {
-                RadioAction::FreqUp(magnitude)
-            } else {
-                RadioAction::FreqDown(magnitude)
-            })
-        }
-        Key::Character(character) => match (character.as_str(), ctrl, shift, alt) {
-            ("g", true, false, false) => Some(RadioAction::ToggleGuard),
-            ("e", true, false, false) => Some(RadioAction::ToggleEncryption),
-            ("e", true, true, false) => Some(RadioAction::EncKeyUp),
-            ("e", true, false, true) => Some(RadioAction::EncKeyDown),
-            _ => None,
+/// Action resolved from a stored binding table (index order:
+/// next, previous, freq-up x5 magnitudes, freq-down x5, guard,
+/// encryption toggle, key up, key down).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BoundAction {
+    Next,
+    Previous,
+    Adjust(RadioAction),
+}
+const FREQ_MAGNITUDES: [f64; 5] = [100e6, 10e6, 1e6, 100e3, 10e3];
+pub fn bound_action(
+    key: &Key,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+    bindings: &[Option<crate::profiles::KeyBinding>],
+) -> Option<BoundAction> {
+    let index = bindings
+        .iter()
+        .position(|b| b.is_some_and(|b| binding_matches(key, ctrl, shift, alt, &b)))?;
+    Some(match index {
+        0 => BoundAction::Next,
+        1 => BoundAction::Previous,
+        2..=6 => BoundAction::Adjust(RadioAction::FreqUp(FREQ_MAGNITUDES[index - 2])),
+        7..=11 => BoundAction::Adjust(RadioAction::FreqDown(FREQ_MAGNITUDES[index - 7])),
+        12 => BoundAction::Adjust(RadioAction::ToggleGuard),
+        13 => BoundAction::Adjust(RadioAction::ToggleEncryption),
+        14 => BoundAction::Adjust(RadioAction::EncKeyUp),
+        15 => BoundAction::Adjust(RadioAction::EncKeyDown),
+        _ => return None,
+    })
+}
+fn binding_matches(
+    key: &Key,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+    binding: &crate::profiles::KeyBinding,
+) -> bool {
+    binding.ctrl == ctrl
+        && binding.shift == shift
+        && binding.alt == alt
+        && key_matches(&binding.key, key)
+}
+fn key_matches(stored: &crate::profiles::BindingKey, key: &Key) -> bool {
+    use crate::profiles::BindingKey;
+    match stored {
+        BindingKey::PageUp => key == &Key::Named(NamedKey::PageUp),
+        BindingKey::PageDown => key == &Key::Named(NamedKey::PageDown),
+        BindingKey::ArrowUp => key == &Key::Named(NamedKey::ArrowUp),
+        BindingKey::ArrowDown => key == &Key::Named(NamedKey::ArrowDown),
+        BindingKey::ArrowLeft => key == &Key::Named(NamedKey::ArrowLeft),
+        BindingKey::ArrowRight => key == &Key::Named(NamedKey::ArrowRight),
+        BindingKey::Function(n) => matches(key, *n),
+        BindingKey::Char(b) => match key {
+            Key::Character(s) => s.len() == 1 && s.as_bytes()[0].eq_ignore_ascii_case(b),
+            _ => false,
         },
-        _ => None,
     }
+}
+/// Validate a freshly pressed key as a binding candidate: Ctrl or Alt is
+/// required so plain typing/Tab traversal can never be captured, and the
+/// key must be a named navigation/function key or a single graphic ASCII
+/// character (stored lowercase).
+pub fn capture_binding(
+    key: &Key,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+) -> Option<crate::profiles::KeyBinding> {
+    use crate::profiles::BindingKey;
+    if !ctrl && !alt {
+        return None;
+    }
+    let key = match key {
+        Key::Named(NamedKey::PageUp) => BindingKey::PageUp,
+        Key::Named(NamedKey::PageDown) => BindingKey::PageDown,
+        Key::Named(NamedKey::ArrowUp) => BindingKey::ArrowUp,
+        Key::Named(NamedKey::ArrowDown) => BindingKey::ArrowDown,
+        Key::Named(NamedKey::ArrowLeft) => BindingKey::ArrowLeft,
+        Key::Named(NamedKey::ArrowRight) => BindingKey::ArrowRight,
+        Key::Named(named) => {
+            let index = KEYS.iter().position(|k| k == named)?;
+            BindingKey::Function(index as u8 + 1)
+        }
+        Key::Character(s) if s.len() == 1 => {
+            let byte = s.as_bytes()[0];
+            if !byte.is_ascii_graphic() || byte.is_ascii_whitespace() {
+                return None;
+            }
+            BindingKey::Char(byte.to_ascii_lowercase())
+        }
+        _ => return None,
+    };
+    Some(crate::profiles::KeyBinding {
+        key,
+        ctrl,
+        shift,
+        alt,
+    })
 }
 
 pub fn radio_shortcut(key: &Key, ctrl: bool, shift: bool) -> Option<RadioShortcut> {
@@ -81,8 +156,6 @@ pub fn radio_shortcut(key: &Key, ctrl: bool, shift: bool) -> Option<RadioShortcu
         return None;
     }
     match key {
-        Key::Named(NamedKey::PageDown) => Some(RadioShortcut::Next),
-        Key::Named(NamedKey::PageUp) => Some(RadioShortcut::Previous),
         Key::Character(character) if !shift => match character.as_str() {
             "1" => Some(RadioShortcut::Direct(1)),
             "2" => Some(RadioShortcut::Direct(2)),
@@ -104,17 +177,16 @@ mod tests {
     use super::*;
     #[test]
     fn radio_shortcuts_require_ctrl_and_never_capture_plain_typing() {
-        let page_down = Key::Named(NamedKey::PageDown);
-        let page_up = Key::Named(NamedKey::PageUp);
+        // Next/previous moved to configurable bindings; fixed matcher is
+        // direct-select only and never consumes PageUp/PageDown.
         assert_eq!(
-            radio_shortcut(&page_down, true, false),
-            Some(RadioShortcut::Next)
+            radio_shortcut(&Key::Named(NamedKey::PageDown), true, false),
+            None
         );
         assert_eq!(
-            radio_shortcut(&page_up, true, false),
-            Some(RadioShortcut::Previous)
+            radio_shortcut(&Key::Named(NamedKey::PageUp), true, false),
+            None
         );
-        assert_eq!(radio_shortcut(&page_down, false, false), None);
         for (digit, slot) in [("1", 1), ("5", 5), ("9", 9), ("0", 10)] {
             let key = Key::Character(digit.into());
             assert_eq!(
@@ -140,58 +212,102 @@ mod tests {
         );
     }
     #[test]
-    fn radio_actions_map_modifier_chords_to_magnitudes() {
+    fn bound_actions_resolve_default_bindings() {
+        let bindings = crate::profiles::default_bindings();
         let up = Key::Named(NamedKey::PageUp);
         let down = Key::Named(NamedKey::PageDown);
         assert_eq!(
-            radio_action(&up, false, false, true),
-            Some(RadioAction::FreqUp(1e6))
+            bound_action(&down, true, false, false, &bindings),
+            Some(BoundAction::Next)
         );
         assert_eq!(
-            radio_action(&down, false, false, true),
-            Some(RadioAction::FreqDown(1e6))
+            bound_action(&up, true, false, false, &bindings),
+            Some(BoundAction::Previous)
         );
         assert_eq!(
-            radio_action(&up, false, true, true),
-            Some(RadioAction::FreqUp(100e3))
+            bound_action(&up, false, false, true, &bindings),
+            Some(BoundAction::Adjust(RadioAction::FreqUp(1e6)))
         );
         assert_eq!(
-            radio_action(&up, true, false, true),
-            Some(RadioAction::FreqUp(10e6))
+            bound_action(&down, false, false, true, &bindings),
+            Some(BoundAction::Adjust(RadioAction::FreqDown(1e6)))
         );
         assert_eq!(
-            radio_action(&up, true, true, true),
-            Some(RadioAction::FreqUp(100e6))
+            bound_action(&up, false, true, true, &bindings),
+            Some(BoundAction::Adjust(RadioAction::FreqUp(100e3)))
         );
         assert_eq!(
-            radio_action(&up, true, true, false),
-            Some(RadioAction::FreqUp(10e3))
-        );
-        // No Alt: selection shortcuts (or plain navigation) own these keys.
-        assert_eq!(radio_action(&up, true, false, false), None);
-        assert_eq!(radio_action(&up, false, false, false), None);
-        assert_eq!(
-            radio_action(&Key::Character("g".into()), true, false, false),
-            Some(RadioAction::ToggleGuard)
+            bound_action(&up, true, false, true, &bindings),
+            Some(BoundAction::Adjust(RadioAction::FreqUp(10e6)))
         );
         assert_eq!(
-            radio_action(&Key::Character("g".into()), false, false, false),
+            bound_action(&up, true, true, true, &bindings),
+            Some(BoundAction::Adjust(RadioAction::FreqUp(100e6)))
+        );
+        assert_eq!(
+            bound_action(&up, true, true, false, &bindings),
+            Some(BoundAction::Adjust(RadioAction::FreqUp(10e3)))
+        );
+        assert_eq!(bound_action(&up, false, false, false, &bindings), None);
+        assert_eq!(
+            bound_action(&Key::Character("g".into()), true, false, false, &bindings),
+            Some(BoundAction::Adjust(RadioAction::ToggleGuard))
+        );
+        assert_eq!(
+            bound_action(&Key::Character("G".into()), true, false, false, &bindings),
+            Some(BoundAction::Adjust(RadioAction::ToggleGuard)),
+            "letters match case-insensitively"
+        );
+        assert_eq!(
+            bound_action(&Key::Character("g".into()), false, false, false, &bindings),
             None
         );
         assert_eq!(
-            radio_action(&Key::Character("e".into()), true, false, false),
-            Some(RadioAction::ToggleEncryption)
+            bound_action(&Key::Character("e".into()), true, false, false, &bindings),
+            Some(BoundAction::Adjust(RadioAction::ToggleEncryption))
         );
         assert_eq!(
-            radio_action(&Key::Character("e".into()), true, true, false),
-            Some(RadioAction::EncKeyUp)
+            bound_action(&Key::Character("e".into()), true, true, false, &bindings),
+            Some(BoundAction::Adjust(RadioAction::EncKeyUp))
         );
         assert_eq!(
-            radio_action(&Key::Character("e".into()), true, false, true),
-            Some(RadioAction::EncKeyDown)
+            bound_action(&Key::Character("e".into()), true, false, true, &bindings),
+            Some(BoundAction::Adjust(RadioAction::EncKeyDown))
+        );
+        // Unbound actions never fire.
+        let mut unbound = crate::profiles::default_bindings();
+        unbound[12] = None;
+        assert_eq!(
+            bound_action(&Key::Character("g".into()), true, false, false, &unbound),
+            None
+        );
+    }
+    #[test]
+    fn capture_requires_ctrl_or_alt_and_normalizes_keys() {
+        use crate::profiles::BindingKey;
+        let captured = capture_binding(&Key::Named(NamedKey::PageUp), true, false, false).unwrap();
+        assert_eq!(captured.key, BindingKey::PageUp);
+        assert!(captured.ctrl && !captured.shift && !captured.alt);
+        assert_eq!(
+            capture_binding(&Key::Named(NamedKey::PageUp), false, false, false),
+            None,
+            "plain keys cannot be captured"
         );
         assert_eq!(
-            radio_action(&Key::Character("e".into()), false, false, false),
+            capture_binding(&Key::Named(NamedKey::PageUp), false, true, false),
+            None,
+            "shift-only cannot be captured"
+        );
+        let letter = capture_binding(&Key::Character("G".into()), true, false, false).unwrap();
+        assert_eq!(letter.key, BindingKey::Char(b'g'), "stored lowercase");
+        let fkey = capture_binding(&Key::Named(NamedKey::F8), false, false, true).unwrap();
+        assert_eq!(fkey.key, BindingKey::Function(8));
+        assert_eq!(
+            capture_binding(&Key::Named(NamedKey::Escape), true, false, false),
+            None
+        );
+        assert_eq!(
+            capture_binding(&Key::Character(" ".into()), true, false, false),
             None
         );
     }
