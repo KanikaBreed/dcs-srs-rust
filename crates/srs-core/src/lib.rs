@@ -32,6 +32,10 @@ pub struct Reception {
     pub secondary: bool,
     /// Simulated SRS encryption only; no cryptographic secrecy is provided.
     pub decryptable: bool,
+    /// The incoming segment carried a nonzero simulated-encryption key.
+    /// Carried through playout so local cue tones can distinguish
+    /// encrypted transmissions (upstream KY58 tone condition).
+    pub encrypted: bool,
 }
 
 /// Standalone SRS exposes 11 radio slots. `match_radio` scans at most this
@@ -69,6 +73,7 @@ pub fn match_radio(
             radio: slot,
             secondary,
             decryptable,
+            encrypted: incoming.encryption != 0,
         };
         if radio.modulation == Modulation::INTERCOM && incoming.modulation == Modulation::INTERCOM {
             if sender_unit > 0

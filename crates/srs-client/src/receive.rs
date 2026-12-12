@@ -216,6 +216,9 @@ pub struct Mix {
     pub audible_speakers: usize,
     /// Radios with decoded network audio this tick, including muted radios; no PLC.
     pub received_radios: u16,
+    /// Subset of `received_radios` whose decoded frame carried a nonzero
+    /// simulated-encryption key (upstream KY58 tone condition).
+    pub received_encrypted: u16,
     /// Last decoded speaker this tick, if any (concealed PLC frames excluded).
     pub last_speaker: Option<SpeakerTransmission>,
 }
@@ -272,6 +275,32 @@ impl VoiceConnection {
     /// frames (50 units/frame) instead of stepping instantly.
     pub fn set_monitor(&mut self, monitor: Monitor) {
         self.receive.monitor = monitor;
+    }
+
+    /// Slot currently transmitting under an authorized hold, if any.
+    /// Used by the TOC worker to edge-detect transmission start/end for
+    /// local cue tones without treating selection changes as presses.
+    pub fn transmitting_radio(&self) -> Option<usize> {
+        let auth = self.authorization.borrow();
+        self.ptt.and_then(|(slot, revision)| {
+            (revision == auth.revision && auth.channels[slot].is_some()).then_some(slot)
+        })
+    }
+
+    /// `(modulation, encrypted)` for local cue-tone variant selection:
+    /// modulation from the receive policy radios, encrypted when the
+    /// authorized TX channel for the slot carries a simulated key.
+    /// `None` when no receive policy is authorized for this connection.
+    pub fn radio_info(&self, slot: usize) -> Option<(Modulation, bool)> {
+        let auth = self.authorization.borrow();
+        let policy = auth.receive.as_ref()?;
+        let modulation = policy.radios.get(slot)?.modulation;
+        let encrypted = auth
+            .channels
+            .get(slot)
+            .and_then(|channel| channel.as_ref())
+            .is_some_and(|channel| channel.frequency.encryption != 0);
+        Some((modulation, encrypted))
     }
 
     /// Record the UI-selected slot for upstream receive-priority scoring
@@ -340,6 +369,9 @@ impl VoiceConnection {
                 mix.audible_speakers += usize::from(gain > 0);
                 if frame.kind == FrameKind::Decoded {
                     mix.received_radios |= 1 << frame.metadata.radio;
+                    if frame.metadata.encrypted {
+                        mix.received_encrypted |= 1 << frame.metadata.radio;
+                    }
                     if let Some(policy) = &policy {
                         let radio = &policy.radios[frame.metadata.radio];
                         let frequency_hz = if frame.metadata.secondary && radio.guard_hz > 10_000.0

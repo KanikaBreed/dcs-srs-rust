@@ -976,3 +976,72 @@ async fn rx_agc_boosts_quiet_speaker_toward_target() {
     );
     h.stop().await;
 }
+
+#[tokio::test]
+async fn tx_tones_are_audible_locally_without_rx_audio() {
+    fn goertzel(samples: &[f32], frequency: f64) -> f64 {
+        let omega = 2.0 * std::f64::consts::PI * frequency / 48_000.0;
+        let (mut re, mut im) = (0.0f64, 0.0f64);
+        for (index, sample) in samples.iter().enumerate() {
+            re += f64::from(*sample) * (omega * index as f64).cos();
+            im -= f64::from(*sample) * (omega * index as f64).sin();
+        }
+        (re * re + im * im) / (samples.len() as f64).powi(2)
+    }
+    async fn collect(h: &mut Harness, millis: u64) -> Vec<f32> {
+        let mut samples = Vec::new();
+        let mut pcm = [0f32; 480];
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(millis) {
+            // Keep the capture callback healthy while a permit is held.
+            h.input.process(&[0f32; 480], Instant::now().into_std());
+            h.output.process(&mut pcm, Instant::now().into_std());
+            samples.extend_from_slice(&pcm);
+            sleep(Duration::from_millis(10)).await;
+        }
+        samples
+    }
+    /// Strongest windowed Goertzel power at `frequency` (50 ms windows),
+    /// plus the 700 Hz power of that same window for contrast.
+    fn best_window(samples: &[f32], frequency: f64) -> (f64, f64) {
+        let window = 2400;
+        let mut best = (0.0f64, 0.0f64);
+        let mut start = 0;
+        while start + window <= samples.len() {
+            let slice = &samples[start..start + window];
+            let power = goertzel(slice, frequency);
+            if power > best.0 {
+                best = (power, goertzel(slice, 700.0));
+            }
+            start += window / 2;
+        }
+        best
+    }
+    let mut h = Harness::new(false).await;
+    h.owner.as_mut().unwrap().set_tones(srs_toc::ToneSettings {
+        tx_start: true,
+        tx_end: true,
+        ..srs_toc::ToneSettings::default()
+    });
+    h.press().await;
+    let start_tone = collect(&mut h, 600).await;
+    let (power, contrast) = best_window(&start_tone, 1568.0);
+    assert!(
+        power > contrast * 4.0 && power > 0.002,
+        "TX start tone should dominate its window: power {power} contrast {contrast}"
+    );
+    // Press again and release promptly: the first press's intent lease
+    // may already have ended (firing its end tone inside the window
+    // above), so give this transmission its own observed start edge.
+    h.press().await;
+    sleep(Duration::from_millis(150)).await;
+    h.owner.as_mut().unwrap().release().unwrap();
+    h.phase(Phase::Receiving).await;
+    let end_tone = collect(&mut h, 600).await;
+    let (power, contrast) = best_window(&end_tone, 1174.7);
+    assert!(
+        power > contrast * 4.0 && power > 0.002,
+        "TX end tone should dominate its window: power {power} contrast {contrast}"
+    );
+    h.stop().await;
+}
