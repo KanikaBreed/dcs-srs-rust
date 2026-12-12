@@ -21,6 +21,9 @@ pub const POLICY_KEYS: [&str; 15] = [
 ];
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PeerSummary {
+    /// Wire identity (ClientGuid text) joining roster entries to received
+    /// voice speakers. Validated as a `ClientId` when stored.
+    pub id: String,
     pub name: String,
     pub coalition: Option<u8>,
 }
@@ -64,9 +67,10 @@ impl SessionDetails {
             total_clients: session.clients().len(),
             clients: session
                 .clients()
-                .values()
+                .iter()
                 .take(DISPLAY_CLIENT_LIMIT)
-                .map(|peer| PeerSummary {
+                .map(|(id, peer)| PeerSummary {
+                    id: id.clone(),
                     name: display_name(
                         peer.get("Name")
                             .and_then(|v| v.as_str())

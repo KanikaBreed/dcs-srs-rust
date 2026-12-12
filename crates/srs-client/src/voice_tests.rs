@@ -537,6 +537,33 @@ async fn mono_mix_sums_due_speakers_once_saturates_and_revokes_backlog() {
 }
 
 #[tokio::test]
+async fn mix_reports_last_speaker_radio_and_frequency() {
+    use crate::receive::SpeakerTransmission;
+    let (mut voice, _server, _, _auth, _live) = registered().await;
+    tokio::time::pause();
+    let mut packet = audio_packet(&voice, 1);
+    packet.original_client_id = ClientId::from_bytes(b"GGGGGGGGGGGGGGGGGGGGGG").unwrap();
+    voice.buffer_voice(&packet).unwrap();
+    let mut output = [0; srs_audio::OUTPUT_SAMPLES];
+    assert_eq!(voice.poll_mix(&mut output).unwrap().last_speaker, None);
+    tokio::time::advance(Duration::from_millis(80)).await;
+    let mix = voice.poll_mix(&mut output).unwrap();
+    assert_eq!(
+        mix.last_speaker,
+        Some(SpeakerTransmission {
+            speaker: packet.original_client_id,
+            radio: 1,
+            frequency_hz: 251e6,
+        })
+    );
+    // A concealed (PLC) tail frame does not replace the decoded speaker.
+    tokio::time::advance(Duration::from_millis(40)).await;
+    let mix = voice.poll_mix(&mut output).unwrap();
+    assert_eq!(mix.speakers, 1);
+    assert_eq!(mix.last_speaker, None);
+}
+
+#[tokio::test]
 async fn receive_levels_scale_each_radio_and_mute_keeps_decoders_and_rx_current() {
     use crate::receive::{DEFAULT_MONITOR, RadioLevel};
     let (mut voice, _server, _, auth, _live) = registered().await;

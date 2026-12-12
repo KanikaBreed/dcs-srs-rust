@@ -73,11 +73,22 @@ pub enum Phase {
     Transmitting,
     Stopped,
 }
+/// Most recent decoded speaker heard on receive (sticky across ticks until
+/// another speaker plays or the authorization revision changes). The
+/// 22-byte wire identity joins against the roster in the desktop layer;
+/// display is policy-gated there (`SHOW_TRANSMITTER_NAME`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpeakerInfo {
+    pub id: [u8; 22],
+    pub radio: u8,
+    pub frequency_hz: u64,
+}
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Status {
     pub phase: Phase,
     pub sent_frames: u64,
     pub mixed_frames: u64,
+    pub last_speaker: Option<SpeakerInfo>,
     /// Mix ticks containing decoded voice per radio, including muted input.
     /// Several speakers on one radio in the same tick increment it only once.
     pub received_frames: [u64; srs_client::RADIO_COUNT],
@@ -323,6 +334,7 @@ impl Worker<'_> {
             if revision != authorization {
                 authorization = revision;
                 agc_gain_db = 0.0;
+                self.stats.last_speaker = None;
                 self.release()?;
                 // Renewing a held input cannot restart a policy-revoked transmit.
                 let intent = *inputs.borrow_and_update();
@@ -513,6 +525,13 @@ impl Worker<'_> {
                         if mix.received_radios & (1 << slot) != 0 {
                             *count = count.saturating_add(1);
                         }
+                    }
+                    if let Some(sp) = mix.last_speaker {
+                        self.stats.last_speaker = Some(SpeakerInfo {
+                            id: *sp.speaker.as_bytes(),
+                            radio: sp.radio as u8,
+                            frequency_hz: sp.frequency_hz.round().max(0.0) as u64,
+                        });
                     }
                 }
                 if voice.authorization_revision()? == authorization && mix.audible_speakers > 0 {
