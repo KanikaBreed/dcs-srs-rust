@@ -9,7 +9,10 @@ description = "Bounded SRS control framing and voice packet codecs"
 
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
+# arbitrary_precision preserves number text exactly through decode/encode
+# (serde_json's default float parser is only approximately rounded and can
+# oscillate by 1 ulp across a roundtrip; see control::canonicalize_numbers).
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
 
 [lints]
 workspace = true

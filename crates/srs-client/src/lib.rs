@@ -35,6 +35,7 @@ use std::{
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 use transport::Transport;
+use zeroize::Zeroize as _;
 
 pub const COMPATIBILITY_VERSION: &str = "2.4.1.0";
 pub const MINIMUM_SERVER_VERSION: &str = "1.9.0.0";
@@ -329,6 +330,11 @@ impl Session {
         let mut message = self.message(MessageType::EXTERNAL_AWACS_MODE_PASSWORD);
         message.external_awacs_mode_password = Some(password.into());
         transport.send(&message).await?;
+        // Wipe the plaintext password copy before the message drops (the
+        // encoded wire buffer is zeroized in `Transport::send`).
+        if let Some(secret) = message.external_awacs_mode_password.as_mut() {
+            secret.zeroize();
+        }
         drop(message);
         let deadline = Instant::now() + self.options.operation_timeout;
         loop {

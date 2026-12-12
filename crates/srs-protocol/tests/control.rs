@@ -158,6 +158,35 @@ fn frame_limit_excludes_crlf_terminator_including_split_cr() {
 }
 
 #[test]
+fn float_numbers_roundtrip_exactly_after_decode_canonicalization() {
+    // Fuzz-found (control target, 2026-12-12): serde_json parses this
+    // literal 1 ulp off, so a plain decode→encode→decode drifted
+    // (8.88888888888889e54 became 8.888888888888891e54). Decoding now
+    // canonicalizes numbers to their print→reparse fixed point.
+    for bytes in [
+        &br#"{"MsgType":3,"Client":{"x":8.88888888888889e54}}"#[..],
+        &br#"{"MsgType":3,"x":8.88888888888889e54}"#[..],
+        &br#"{"MsgType":3,"Clients":[{"x":[1.0,-0.0,8.88888888888889e54]}]}"#[..],
+        // Second fuzz crash: serde's approximate parser oscillates between
+        // two neighbors for this literal, so stabilization must go through
+        // a correctly-rounded parse (std) rather than serde's.
+        &br#"{"MsgType":2,"x":2.8088e+97}"#[..],
+    ] {
+        let message = ControlMessage::decode_json(bytes).unwrap();
+        let encoded = message.encode().unwrap();
+        assert_eq!(ControlMessage::decode_json(&encoded).unwrap(), message);
+        assert_eq!(
+            ControlMessage::decode_json(&encoded)
+                .unwrap()
+                .encode()
+                .unwrap(),
+            encoded,
+            "second encode must be byte-identical"
+        );
+    }
+}
+
+#[test]
 fn large_unterminated_frames_and_large_encoded_messages_are_bounded() {
     let bytes = vec![b' '; MAX_FRAME_BYTES + 1];
     let mut decoder = ControlDecoder::default();

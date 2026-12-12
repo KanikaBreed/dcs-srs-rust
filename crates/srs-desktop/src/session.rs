@@ -41,7 +41,9 @@ pub enum Problem {
 pub struct Config {
     pub address: Endpoint,
     pub callsign: String,
-    pub password: String,
+    /// Zeroized on drop and on `clear()` after a non-retrying login; retry
+    /// sessions retain it in memory only until the session worker ends.
+    pub password: zeroize::Zeroizing<String>,
     pub input: String,
     pub output: String,
     pub radios: [Radio; RADIO_COUNT],
@@ -67,7 +69,7 @@ impl Config {
         Ok(Self {
             address,
             callsign: callsign.to_owned(),
-            password,
+            password: zeroize::Zeroizing::new(password),
             input,
             output,
             radios: disabled_radios(),
@@ -309,7 +311,7 @@ async fn connected(
         }
     }
     let mut session = connected.ok_or(Problem::Network)?;
-    let auth = session.authenticate(&config.password).await;
+    let auth = session.authenticate(config.password.as_str()).await;
     config.password.clear();
     auth.map_err(|e| {
         if network(e) {

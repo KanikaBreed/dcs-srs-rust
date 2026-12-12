@@ -12,6 +12,8 @@ srs-core = { path = "../srs-core" }
 srs-audio = { path = "../srs-audio" }
 srs-protocol = { path = "../srs-protocol" }
 serde_json.workspace = true
+socket2.workspace = true
+zeroize.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "time", "rt", "macros", "sync"] }
 
 [dev-dependencies]

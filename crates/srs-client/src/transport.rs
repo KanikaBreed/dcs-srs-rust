@@ -3,7 +3,7 @@ use std::{net::SocketAddr, time::Duration};
 use srs_protocol::control::{ControlDecoder, ControlMessage};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
+    net::{TcpSocket, TcpStream},
     sync::watch,
     time::timeout,
 };
@@ -22,15 +22,32 @@ pub(crate) struct Transport {
 
 impl Transport {
     pub async fn connect(address: SocketAddr, deadline: Duration) -> Result<Self, Error> {
-        let socket = timeout(deadline, TcpStream::connect(address))
+        let tcp_socket = if address.is_ipv4() {
+            TcpSocket::new_v4()?
+        } else {
+            TcpSocket::new_v6()?
+        };
+        tcp_socket.set_nodelay(true)?;
+        let stream = timeout(deadline, tcp_socket.connect(address))
             .await
             .map_err(|_| Error::Timeout)??;
-        socket.set_nodelay(true)?;
-        // TCP keepalive is deliberately not enabled: Tokio's `TcpStream`
-        // exposes no keepalive setter, and half-open detection relies on the
-        // session's periodic writes (60 s refresh, bounded by write timeout)
-        // failing plus the UDP voice heartbeat deadline (42 s). Enabling
-        // keepalive would need a socket2 dependency for this alone.
+        // TCP keepalive via socket2 (Tokio's TcpSocket only exposes the
+        // boolean, whose OS-default idle is far too long to detect a
+        // half-open peer): first probe after 30 s idle, then every 5 s,
+        // declared dead after 3 unanswered probes. Any traffic (including
+        // the session's 60 s refresh writes and inbound updates) resets
+        // the idle timer, so healthy idle sessions stay silent. Setting
+        // parameters is best-effort: platforms without full support keep
+        // the boolean enabled and fall back to write/UDP deadlines.
+        let std_stream = stream.into_std()?;
+        let sock_ref = socket2::SockRef::from(&std_stream);
+        let _ = sock_ref.set_tcp_keepalive(
+            &socket2::TcpKeepalive::new()
+                .with_time(Duration::from_secs(30))
+                .with_interval(Duration::from_secs(5))
+                .with_retries(3),
+        );
+        let socket = TcpStream::from_std(std_stream)?;
         Ok(Self {
             socket,
             decoder: ControlDecoder::default(),
@@ -47,7 +64,9 @@ impl Transport {
     }
 
     pub async fn send(&mut self, message: &ControlMessage) -> Result<(), Error> {
-        let bytes = message.encode()?;
+        // Zeroizing so an encoded coalition password does not linger in a
+        // freed heap buffer after the write completes.
+        let bytes = zeroize::Zeroizing::new(message.encode()?);
         timeout(self.write_timeout, self.socket.write_all(&bytes))
             .await
             .map_err(|_| Error::Timeout)??;
