@@ -13,8 +13,8 @@ publish = false
 # Shared dependency versions live here so crates cannot drift apart on a
 # lockfile update; members add only the features they need.
 [workspace.dependencies]
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 tokio = "1.54.1"
 
 [workspace.lints.rust]

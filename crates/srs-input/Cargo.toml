@@ -9,10 +9,10 @@ description = "Owned desktop PTT input adapters with bounded freshness"
 
 [dependencies]
 tokio = { workspace = true, features = ["rt", "macros", "sync", "time", "net"] }
-sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
 # Configure the bundled C library too: Slint owns windows, CPAL owns audio.
 # Positive subsystem features override no-default-subsystems in sdl3-sys.
-sdl3-sys = { version = "=0.7.3", features = ["no-default-subsystems", "sdl-joystick", "sdl-hidapi", "sdl-unix-console-build"] }
+sdl3-sys = { version = "=0.7.4", features = ["no-default-subsystems", "sdl-joystick", "sdl-hidapi", "sdl-unix-console-build"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "=0.13.13", default-features = false, features = ["tokio", "global_shortcuts"] }
@@ -22,7 +22,7 @@ zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
 serde_json.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_System_StationsAndDesktops", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_System_StationsAndDesktops", "Win32_System_Threading"] }
 
 [lints.rust]
 # Only the small Windows scalar key-state adapter permits audited FFI.
