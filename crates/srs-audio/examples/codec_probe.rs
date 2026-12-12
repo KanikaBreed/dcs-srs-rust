@@ -1,6 +1,6 @@
 //! Offline generated-tone exchange with the unchanged upstream C# wrappers.
 use srs_audio::*;
-use std::{error::Error, fs, path::Path};
+use std::{error::Error, fs, io::Read, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().collect();
@@ -28,7 +28,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut output = [0; OUTPUT_SAMPLES];
         let mut minimum_fraction = 1.0_f64;
         for frame in 0..20 {
-            let packet = fs::read(root.join(format!("csharp-{frame:02}.opus")))?;
+            // Bounded read: never load an oversized fixture whole just to
+            // reject it in `decode`.
+            let mut packet = Vec::new();
+            fs::File::open(root.join(format!("csharp-{frame:02}.opus")))?
+                .take(MAX_OPUS_BYTES as u64 + 1)
+                .read_to_end(&mut packet)?;
+            if packet.len() > MAX_OPUS_BYTES {
+                return Err("fixture packet exceeds the Opus size bound".into());
+            }
             decoder.decode(&packet, &mut output)?;
             if frame > 0 {
                 let energy: f64 = output.iter().map(|x| (*x as f64).powi(2)).sum();

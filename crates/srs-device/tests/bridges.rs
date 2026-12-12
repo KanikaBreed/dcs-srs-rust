@@ -57,6 +57,35 @@ fn callback_fragmentation_keeps_exact_frame_boundaries_and_antialias_filtering()
     assert!((0.33..0.37).contains(&rms(&passband[64..])));
 }
 #[test]
+fn oversized_well_formed_callbacks_are_chunked_not_stopped() {
+    // Capture: a 200 ms mono callback (twice the chunk bound) must not latch
+    // the bridge stopped. Most of its audio is legitimately stale by the
+    // 80 ms age rule, so drain it, then prove a fresh callback still works.
+    let start = Instant::now();
+    let (mut callback, mut reader, signal) = capture_bridge(1, start).unwrap();
+    let permit = reader.begin(start).unwrap();
+    callback.process(&[0.5f32; 9600], time(start, 200));
+    assert!(!signal.is_stopped(), "oversized callback latched stopped");
+    for _ in 0..4 {
+        let _ = reader.next_frame(&permit, time(start, 200)).unwrap();
+    }
+    callback.process(&[0.5f32; 1920], time(start, 210));
+    let frame = reader
+        .next_frame(&permit, time(start, 210))
+        .unwrap()
+        .expect("fresh callback after oversized one must produce a frame");
+    assert!(frame.samples[100..].iter().all(|&s| s > 16_000));
+    // Playback: a 200 ms mono output buffer plays the queued frame first,
+    // then silence, without stopping.
+    let (mut writer, mut playback, psignal) = playback_bridge(1).unwrap();
+    writer.enqueue(&[1000; OUTPUT_SAMPLES], start).unwrap();
+    let mut output = [7i16; 9600];
+    playback.process(&mut output, start);
+    assert!(!psignal.is_stopped());
+    assert!(output[..OUTPUT_SAMPLES].iter().all(|&s| s == 1000));
+    assert!(output[OUTPUT_SAMPLES..].iter().all(|&s| s == 0));
+}
+#[test]
 fn capture_requires_a_fresh_permit_after_release_or_expiry() {
     let start = Instant::now();
     let (mut callback, mut reader, _) = capture_bridge(1, start).unwrap();
@@ -253,10 +282,17 @@ fn malformed_callback_shapes_fail_closed() {
     callback.process(&[1.0f32; 3], start);
     assert!(signal.is_stopped());
     let (_writer, mut output, signal) = playback_bridge(1).unwrap();
+    // Oversized but well-formed: chunked, silence (empty queue), not stopped.
     let mut too_large = [99.0f32; MAX_CALLBACK_FRAMES + 1];
     output.process(&mut too_large, start);
-    assert!(signal.is_stopped());
+    assert!(!signal.is_stopped());
     assert!(too_large.iter().all(|&s| s == 0.0));
+    // Non-channel-aligned playback buffers still fail closed (and silence).
+    let (_writer, mut stereo, signal) = playback_bridge(2).unwrap();
+    let mut odd = [99.0f32; 3];
+    stereo.process(&mut odd, start);
+    assert!(signal.is_stopped());
+    assert!(odd.iter().all(|&s| s == 0.0));
 }
 #[test]
 fn callback_normal_overflow_flush_and_stop_paths_do_not_allocate_or_free() {

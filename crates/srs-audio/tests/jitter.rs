@@ -64,6 +64,20 @@ fn reordering_and_duplicates_decode_in_sender_order() {
     assert_eq!(jitter.statistics().duplicates, 1);
 }
 #[test]
+fn forget_session_clears_the_sequence_high_water_mark() {
+    let packets = packets(2);
+    let mut jitter = JitterBuffer::new().unwrap();
+    // A far-future sequence poisons the retained high-water mark...
+    jitter.push(u64::MAX, &packets[0], 0, ms(0)).unwrap();
+    assert_eq!(jitter.push(1, &packets[0], 0, ms(10)).unwrap(), Push::Late);
+    // ...until the owner declares a new session epoch.
+    jitter.forget_session().unwrap();
+    assert_eq!(
+        jitter.push(1, &packets[0], 0, ms(20)).unwrap(),
+        Push::Queued
+    );
+}
+#[test]
 fn loss_is_concealed_at_most_twice_then_resynchronizes() {
     let packets = packets(5);
     let mut jitter = JitterBuffer::new().unwrap();

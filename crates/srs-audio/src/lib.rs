@@ -87,9 +87,17 @@ impl Decoder {
     /// Explicit packet-loss concealment; missing network input never implicitly
     /// becomes silence or PLC. The jitter buffer chooses this operation.
     pub fn conceal(&mut self, output: &mut [i16; OUTPUT_SAMPLES]) -> Result<(), CodecError> {
-        self.0
+        // Zero first so a short PLC return can never expose stale samples
+        // from a reused buffer; then enforce the same fixed-frame contract
+        // as `decode`.
+        output.fill(0);
+        let samples = self
+            .0
             .decode(&[], output, false)
             .map_err(|_| CodecError::CodecFailure)?;
+        if samples != OUTPUT_SAMPLES {
+            return Err(CodecError::WrongDuration);
+        }
         Ok(())
     }
     pub fn reset(&mut self) -> Result<(), CodecError> {

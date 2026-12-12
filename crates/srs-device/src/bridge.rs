@@ -16,7 +16,14 @@ use std::{
 pub const BLOCK_SAMPLES: usize = 480;
 pub const CAPTURE_BLOCKS: usize = 8;
 pub const PLAYBACK_FRAMES: usize = 3;
+/// Chunk bound for one callback processing pass, not a rejection limit:
+/// well-formed backend buffers larger than this are processed in consecutive
+/// chunks of at most this many frames, preserving partial-block and
+/// current-frame state across chunks.
 pub const MAX_CALLBACK_FRAMES: usize = 4800;
+/// How far a frame timestamp may lie in the future (writer enqueued after
+/// the callback sampled its clock) before it counts as stale instead of fresh.
+pub const AUDIO_FUTURE_TOLERANCE: Duration = Duration::from_millis(10);
 pub const CALLBACK_STALL: Duration = Duration::from_millis(250);
 pub const CAPTURE_STALL: Duration = Duration::from_millis(250);
 pub const CAPTURE_LEASE: Duration = Duration::from_millis(250);
@@ -179,13 +186,34 @@ fn millis(origin: Instant, now: Instant) -> Result<u64, Error> {
         .ok_or(Error::ClockReversed)?;
     u64::try_from(elapsed.as_millis()).map_err(|_| Error::GenerationExhausted)
 }
+/// True when `at` is at least `max_age` before `now`, or implausibly far in
+/// the future (beyond `AUDIO_FUTURE_TOLERANCE`) relative to it.
+fn aged_out(at: Instant, now: Instant, max_age: Duration) -> bool {
+    match now.checked_duration_since(at) {
+        Some(age) => age >= max_age,
+        None => at.duration_since(now) > AUDIO_FUTURE_TOLERANCE,
+    }
+}
 fn bump(shared: &Shared) -> Result<u64, Error> {
-    let Some(next) = shared.generation.load(Ordering::Acquire).checked_add(1) else {
-        shared.stopped.store(true, Ordering::Release);
-        return Err(Error::GenerationExhausted);
-    };
-    shared.generation.store(next, Ordering::Release);
-    Ok(next)
+    // CAS loop, not load+store: `Shared` sits behind an `Arc`, so a future
+    // `&self` caller must not be able to lose an increment or reuse a
+    // generation. Current callers hold `&mut`, but do not rely on that.
+    let mut generation = shared.generation.load(Ordering::Acquire);
+    loop {
+        let Some(next) = generation.checked_add(1) else {
+            shared.stopped.store(true, Ordering::Release);
+            return Err(Error::GenerationExhausted);
+        };
+        match shared.generation.compare_exchange_weak(
+            generation,
+            next,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Ok(next),
+            Err(actual) => generation = actual,
+        }
+    }
 }
 fn clean(sample: f32) -> f32 {
     if sample.is_finite() {
@@ -241,15 +269,47 @@ impl CaptureCallback {
             self.used = 0;
             return;
         }
-        if !input.len().is_multiple_of(self.channels)
-            || input.len() / self.channels > MAX_CALLBACK_FRAMES
-        {
+        // Malformed (non-channel-aligned) buffers fail closed. A well-formed
+        // buffer larger than the chunk bound is processed in consecutive
+        // bounded chunks instead of latching the bridge stopped: backends
+        // whose minimum/default callback exceeds the bound are legitimate,
+        // and partial-block state carries across chunks.
+        if !input.len().is_multiple_of(self.channels) {
             self.shared.stopped.store(true, Ordering::Release);
             self.used = 0;
             return;
         }
         // Empty notifications do not prove that a stalled device is producing data.
         if input.is_empty() {
+            return;
+        }
+        // The first sample of each chunk was captured one remaining-buffer
+        // duration before the callback ran; stamp conservatively early so
+        // age/lease checks never understate acoustic age. (The native
+        // adapter supplies callback invocation time; see native.rs.)
+        let total_frames = (input.len() / self.channels) as u64;
+        for (index, chunk) in input
+            .chunks(self.channels * MAX_CALLBACK_FRAMES)
+            .enumerate()
+        {
+            let remaining = total_frames - index as u64 * MAX_CALLBACK_FRAMES as u64;
+            let stamp = now
+                .checked_sub(Duration::from_micros(remaining * 1_000_000 / 48_000))
+                .unwrap_or(now);
+            self.process_chunk(chunk, stamp, now);
+            if self.shared.stopped.load(Ordering::Acquire) {
+                self.used = 0;
+                return;
+            }
+        }
+    }
+
+    fn process_chunk<T: Sample>(&mut self, input: &[T], stamp: Instant, now: Instant)
+    where
+        f32: FromSample<T>,
+    {
+        if self.shared.stopped.load(Ordering::Acquire) {
+            self.used = 0;
             return;
         }
         if self.shared.callback(now).is_err() {
@@ -271,7 +331,14 @@ impl CaptureCallback {
         }
         for frame in input.chunks_exact(self.channels) {
             if self.used == 0 {
-                self.first_at = now;
+                self.first_at = stamp;
+            }
+            if self.used >= BLOCK_SAMPLES {
+                // Invariant guard: `used` resets at BLOCK_SAMPLES below.
+                // Fail closed rather than panicking on the realtime thread.
+                self.shared.stopped.store(true, Ordering::Release);
+                self.used = 0;
+                return;
             }
             self.partial[self.used] = frame
                 .iter()
@@ -404,9 +471,10 @@ impl CaptureReader {
             };
             if block.generation != self.generation
                 // A concurrent producer may timestamp a block after this
-                // call sampled its clock. Treat that age as zero for assembly;
-                // the public pre-send check uses the caller's fresh clock.
-                || now.saturating_duration_since(block.at) >= CAPTURE_MAX_AGE
+                // call sampled its clock. `aged_out` tolerates that small
+                // future skew for assembly; the public pre-send check uses
+                // the caller's fresh clock and the strict captured-age rule.
+                || aged_out(block.at, now, CAPTURE_MAX_AGE)
             {
                 self.reset_partial();
                 self.shared.dropped.fetch_add(1, Ordering::Relaxed);
@@ -421,7 +489,14 @@ impl CaptureReader {
             }
             for sample in block.samples {
                 if let Some(sample) = self.decimator.sample(sample) {
-                    self.samples[self.used] = sample;
+                    // Invariant guard: `used` resets at INPUT_SAMPLES below
+                    // and each block yields a fixed decimator output count.
+                    // Resynchronize instead of ever panicking here.
+                    let Some(slot) = self.samples.get_mut(self.used) else {
+                        self.reset_partial();
+                        break;
+                    };
+                    *slot = sample;
                     self.used += 1;
                 }
             }
@@ -433,7 +508,7 @@ impl CaptureReader {
                     permit: permit.clone(),
                 };
                 self.check(permit, now)?;
-                if now.saturating_duration_since(frame.captured_at) >= CAPTURE_MAX_AGE {
+                if aged_out(frame.captured_at, now, CAPTURE_MAX_AGE) {
                     return Err(Error::StaleFrame);
                 }
                 return Ok(Some(frame));
@@ -533,14 +608,17 @@ impl Drop for PlaybackWriter {
 }
 impl PlaybackCallback {
     pub fn process<T: Sample + FromSample<f32>>(&mut self, output: &mut [T], now: Instant) {
+        // Silence first: every exit path below leaves valid silence behind,
+        // including the malformed-buffer path.
         output.fill(T::EQUILIBRIUM);
         if self.shared.stopped.load(Ordering::Acquire) {
             self.current = None;
             return;
         }
-        if !output.len().is_multiple_of(self.channels)
-            || output.len() / self.channels > MAX_CALLBACK_FRAMES
-        {
+        // Malformed buffers fail closed; well-formed oversized buffers are
+        // processed in bounded chunks (as in capture), preserving the
+        // current frame/position and one total pop bound across chunks.
+        if !output.len().is_multiple_of(self.channels) {
             self.shared.stopped.store(true, Ordering::Release);
             self.current = None;
             return;
@@ -548,13 +626,32 @@ impl PlaybackCallback {
         if output.is_empty() {
             return;
         }
+        let mut pops = 0;
+        let mut missing = false;
+        for chunk in output.chunks_mut(self.channels * MAX_CALLBACK_FRAMES) {
+            missing |= self.process_chunk(chunk, now, &mut pops);
+            if self.shared.stopped.load(Ordering::Acquire) {
+                self.current = None;
+                break;
+            }
+        }
+        if missing {
+            self.shared.underruns.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn process_chunk<T: Sample + FromSample<f32>>(
+        &mut self,
+        output: &mut [T],
+        now: Instant,
+        pops: &mut usize,
+    ) -> bool {
         if self.shared.monitoring_since.load(Ordering::Acquire) != 0
             && self.shared.callback(now).is_err()
         {
             self.current = None;
-            return;
+            return false;
         }
-        let mut pops = 0;
         let mut missing = false;
         for frame in output.chunks_exact_mut(self.channels) {
             loop {
@@ -562,14 +659,15 @@ impl PlaybackCallback {
                 // including a fresh frame enqueued while this callback runs.
                 if self.shared.stopped.load(Ordering::Acquire) {
                     self.current = None;
-                    return;
+                    return missing;
                 }
                 let generation = self.shared.generation.load(Ordering::Acquire);
                 if self.current.as_ref().is_some_and(|f| {
                     f.generation != generation
                         // The writer can enqueue after the callback samples
-                        // its clock; this is fresh audio, not a clock failure.
-                        || now.saturating_duration_since(f.at) >= PLAYBACK_MAX_AGE
+                        // its clock; `aged_out` tolerates that small future
+                        // skew but not unbounded future timestamps.
+                        || aged_out(f.at, now, PLAYBACK_MAX_AGE)
                 }) {
                     if self
                         .current
@@ -582,11 +680,11 @@ impl PlaybackCallback {
                     self.shared.dropped.fetch_add(1, Ordering::Relaxed);
                 }
                 if self.current.is_some()
-                    || pops == PLAYBACK_FRAMES + MAX_CALLBACK_FRAMES / OUTPUT_SAMPLES + 1
+                    || *pops == PLAYBACK_FRAMES + MAX_CALLBACK_FRAMES / OUTPUT_SAMPLES + 1
                 {
                     break;
                 }
-                pops += 1;
+                *pops += 1;
                 match self.consumer.pop() {
                     Ok(packet) => {
                         self.current = Some(packet);
@@ -595,9 +693,18 @@ impl PlaybackCallback {
                     Err(_) => break,
                 }
             }
-            if let Some(current) = &self.current {
-                let left = i32::from(current.samples[0][self.position]);
-                let right = i32::from(current.samples[1][self.position]);
+            // Invariant guard: `position` resets at OUTPUT_SAMPLES when a
+            // frame completes. Fail closed to prefilled silence instead of
+            // ever panicking on this thread if that ever breaks.
+            let sample = self.current.as_ref().map(|current| {
+                (
+                    current.samples[0].get(self.position).copied(),
+                    current.samples[1].get(self.position).copied(),
+                )
+            });
+            if let Some((Some(left), Some(right))) = sample {
+                let left = i32::from(left);
+                let right = i32::from(right);
                 if self.channels == 1 {
                     frame[0] = T::from_sample((left + right) as f32 / 65536.0);
                 } else {
@@ -609,12 +716,11 @@ impl PlaybackCallback {
                     self.current = None;
                 }
             } else {
+                self.current = None;
                 missing = true;
                 break; // Remaining output was prefilled with silence.
             }
         }
-        if missing {
-            self.shared.underruns.fetch_add(1, Ordering::Relaxed);
-        }
+        missing
     }
 }
