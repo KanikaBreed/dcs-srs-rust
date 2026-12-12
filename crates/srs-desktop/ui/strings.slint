@@ -158,6 +158,8 @@ export global Strings {
     out property<string> refresh-devices: @tr("devices.refresh" => "Refresh devices");
     out property<string> retry-choice: @tr("connection.retry" => "Retry network failures • up to 3 times");
     out property<string> retry-help: @tr("connection.retry-help" => "Opt in before connecting. Keeps the password in memory until disconnect; never saves it. Retries after 1, 2 and 4 seconds. Restart is receive-only. Disconnect cancels recovery.");
+    out property<string> allow-server-preset: @tr("connection.server-preset" => "Allow server EAM radio preset");
+    out property<string> allow-server-preset-help: @tr("connection.server-preset-help" => "When on, connecting applies the server's EAM radio preset instead of your prepared radios (your saved presets are unchanged). Saved with Save controls.");
     public pure function retrying(attempt: int) -> string { @tr("connection.retrying" => "RECONNECTING • Retry {0}/3 • PTT unavailable", attempt) }
     out property<string> scanning: @tr("devices.scanning" => "Finding devices…");
     out property<string> address-help: @tr("connection.address-help" => "Include the port. Hostnames, IPv4 and bracketed IPv6 are supported. Disconnect before changing devices.");

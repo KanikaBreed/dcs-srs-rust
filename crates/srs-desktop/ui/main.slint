@@ -59,6 +59,7 @@ export component MainWindow inherits Window {
     in-out property<int> page: 1;
     in property<bool> device-busy;
     in-out property<bool> retry;
+    in-out property<bool> allow-server-preset: true;
     in property<int> retry-attempt;
     in property<int> ptt-key: 8;
     in property<bool> controls-saved: true;
@@ -205,6 +206,8 @@ export component MainWindow inherits Window {
                 Text { text: Strings.nav-settings; color: Theme.text; font-size: 19px; font-weight: 700; }
                 CheckBox { text: Strings.retry-choice; checked <=> root.retry; enabled: !root.busy; }
                 Label { text: Strings.retry-help; wrap: word-wrap; }
+                CheckBox { text: Strings.allow-server-preset; checked <=> root.allow-server-preset; enabled: !root.busy; }
+                Label { text: Strings.allow-server-preset-help; wrap: word-wrap; }
                 Text { text: Strings.audio-test; color: Theme.accent; font-weight: 700; }
                 Label { text: Strings.audio-test-help; wrap: word-wrap; }
                 HorizontalLayout { spacing: 8px;

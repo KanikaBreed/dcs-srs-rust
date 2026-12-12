@@ -33,7 +33,7 @@ Feature work proceeds separately from appearance, using the inventory above:
 
 1. Audio controls: master output/microphone gain, global stereo balance, receive AGC (target slider) and a microphone noise gate (attenuation slider) implemented with deterministic signal tests (listening validation pending); continuous per-radio balance and spectral (Speex-style) denoise remain pending.
 2. Input parity: per-radio selection/PTT, next/previous radio and tuning actions, broader HOTAS bindings.
-3. Radio workflow: compact radio window/overlay and server presets remain pending; transmitter information implemented as a policy-gated last-speaker label (roster name + radio/frequency, only when the server enables SHOW_TRANSMITTER_NAME — a setting with no stock-client consumer upstream, so this is a documented product addition, not a port).
+3. Radio workflow: compact radio window/overlay remains pending; server EAM radio presets implemented (auto-apply at login when the profile opt-in allows, with policy-rejection fallback to prepared radios; cockpit channel presets remain DCS-adapter work); transmitter information implemented as a policy-gated last-speaker label (roster name + radio/frequency, only when the server enables SHOW_TRANSMITTER_NAME — a setting with no stock-client consumer upstream, so this is a documented product addition, not a port).
 4. Optional radio effects, recording and consent, each with explicit behavior and validation (VOX implemented RMS-only; see the microphone/VOX row above).
 5. DCS cockpit radio/Lua integration and its game status; standalone EAM does not establish this capability.
 

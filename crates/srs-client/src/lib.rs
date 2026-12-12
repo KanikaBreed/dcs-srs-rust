@@ -147,6 +147,88 @@ fn version(value: &str) -> Result<[i32; 4], Error> {
     Ok(result)
 }
 
+/// Mirror of upstream `DCSRadioCustom` (Common/Models/Player/DCSRadioCustom.cs,
+/// d01f540c) for the `SERVER_EAM_RADIO_PRESET` setting. Field defaults match
+/// the C# initializers; unknown fields are ignored as upstream does.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct DcsRadioCustom {
+    channel: i32,
+    enc: bool,
+    enc_key: u8,
+    enc_mode: i32,
+    expansion: bool,
+    freq: f64,
+    freq_max: f64,
+    freq_min: f64,
+    freq_mode: i32,
+    guard_freq_mode: i32,
+    modulation: u8,
+    name: String,
+    model: String,
+    rt_mode: i32,
+    rx_only: bool,
+    sec_freq: f64,
+    vol_mode: i32,
+    simul: bool,
+}
+impl Default for DcsRadioCustom {
+    fn default() -> Self {
+        Self {
+            channel: -1,
+            enc: false,
+            enc_key: 0,
+            enc_mode: 0,
+            expansion: false,
+            freq: 1.0,
+            freq_max: 1.0,
+            freq_min: 1.0,
+            freq_mode: 0,
+            guard_freq_mode: 0,
+            modulation: Modulation::DISABLED.0,
+            name: String::new(),
+            model: String::new(),
+            rt_mode: 2,
+            rx_only: false,
+            sec_freq: 1.0,
+            vol_mode: 0,
+            simul: false,
+        }
+    }
+}
+fn radio_from_custom(custom: DcsRadioCustom) -> Option<Radio> {
+    let modulation = Modulation(custom.modulation);
+    if modulation == Modulation::DISABLED {
+        let radio = Radio {
+            name: custom.name,
+            model: custom.model,
+            ..Radio::default()
+        };
+        return radio.validate().ok().map(|()| radio);
+    }
+    // Upstream forces MIDS to its channel-1 center frequency.
+    let frequency_hz = if modulation == Modulation::MIDS {
+        1_030_100_000.0
+    } else {
+        custom.freq
+    };
+    let radio = Radio {
+        frequency_hz,
+        guard_hz: if custom.sec_freq > 10_000.0 {
+            custom.sec_freq
+        } else {
+            1.0
+        },
+        modulation,
+        encryption_key: custom.enc.then_some(custom.enc_key),
+        retransmit: custom.expansion && custom.rt_mode != 2,
+        intercom_unit_id: 0,
+        name: custom.name,
+        model: custom.model,
+    };
+    radio.validate().ok().map(|()| radio)
+}
+
 /// Bounded JSON snapshots retain upstream optional and future radio fields.
 /// UPDATE merges metadata without discarding the last RADIO_UPDATE payload.
 pub struct Session {
@@ -225,6 +307,32 @@ impl Session {
     }
     pub fn settings(&self) -> &BTreeMap<String, String> {
         &self.settings
+    }
+    /// Server-provided EAM radio preset (`SERVER_EAM_RADIO_PRESET` setting:
+    /// a JSON string list of 11 `DCSRadioCustom` entries, upstream
+    /// `Common/Network/Singletons/SyncedServerSettings.cs` decode and
+    /// `DCSRadioSyncHandler.processServerCustomEAMRadio`, d01f540c).
+    /// Returns `None` unless exactly 11 entries are present, slot 0 is
+    /// DISABLED/INTERCOM, and every entry converts to a valid local radio.
+    /// Cockpit-only fields (channel, freq modes, rxOnly, simul, volMode)
+    /// have no standalone wire equivalent and are ignored; retransmit maps
+    /// `expansion && rtMode != DISABLED(2)`; MIDS slots take upstream's
+    /// forced 1030.1 MHz frequency. The server only populates the setting
+    /// when `SERVER_EAM_RADIO_PRESET_ENABLED` is on (else an empty list).
+    pub fn server_eam_preset(&self) -> Option<[Radio; RADIO_COUNT]> {
+        let text = self.settings.get("SERVER_EAM_RADIO_PRESET")?;
+        let custom: Vec<DcsRadioCustom> = serde_json::from_str(text).ok()?;
+        if custom.len() != RADIO_COUNT
+            || (custom[0].modulation != Modulation::DISABLED.0
+                && custom[0].modulation != Modulation::INTERCOM.0)
+        {
+            return None;
+        }
+        let mut radios = disabled_radios();
+        for (slot, entry) in radios.iter_mut().zip(custom) {
+            *slot = radio_from_custom(entry)?;
+        }
+        Some(radios)
     }
     pub fn clients(&self) -> &BTreeMap<String, Map<String, Value>> {
         &self.clients
