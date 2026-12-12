@@ -81,6 +81,11 @@ export global Strings {
     public pure function decibels(value: int) -> string { @tr("audio.db" => "{0} dB", value) }
     public pure function milliseconds(value: int) -> string { @tr("audio.ms" => "{0} ms", value) }
     out property<string> vox-help: @tr("audio.vox-help" => "When enabled, speaking above the threshold starts transmitting on the selected radio; transmission continues for the hold time after speech stops. Level-only detection (no voice classifier): sustained loud noise above threshold will also trigger. Manual PTT always overrides; disabling VOX while it transmits stops immediately.");
+    out property<string> rx-agc: @tr("audio.rx-agc" => "Incoming audio AGC");
+    out property<string> agc-target: @tr("audio.agc-target" => "AGC target level");
+    out property<string> denoise: @tr("audio.denoise" => "Microphone denoise (noise gate)");
+    out property<string> denoise-attenuation: @tr("audio.denoise-attenuation" => "Denoise attenuation");
+    out property<string> dsp-help: @tr("audio.dsp-help" => "Receive AGC normalizes the mixed output toward the target level (quiet speakers boosted, loud ones trimmed). The microphone gate attenuates frames near the tracked room-noise floor by up to the attenuation; speech well above the floor passes unchanged. Both are local session processing with no server-side effect.");
     out property<string> unavailable: @tr("desktop.unavailable" => "PTT UNAVAILABLE • Connect and tune a radio");
     out property<string> ptt-help: @tr("desktop.ptt-help" => "Foreground only • 5 second hold limit • Release and press again after interruption");
     out property<string> privacy: @tr("desktop.privacy" => "Connect opens the chosen microphone and output. Passwords are not saved. Use headphones.");
