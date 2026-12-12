@@ -1,0 +1,140 @@
+# DCS integration scoping
+
+Status: **design only — no implementation yet.** This document scopes a
+future DCS World adapter for the standalone TOC client (TASKS D01),
+based on the pinned upstream reference
+`d01f540ce5e363e9ac841775c8f7e2253138cd81` (inspected read-only via
+`git show` from the clean `DCS-SRS-reference` checkout). Nothing here
+is implemented; the standalone client remains fully functional without
+DCS, and no inert DCS controls exist in the UI.
+
+## Upstream shape (what we would interoperate with)
+
+Upstream SRS splits the work between a Lua **Export script** running
+inside DCS World (`Scripts/DCS-SRS/Scripts/DCS-SimpleRadioStandalone.lua`
+plus per-aircraft modules under `Scripts/DCS-SRS/Scripts/DCS-SRS-Modules/`)
+and the desktop client (`DCS-SR-Client/Network/DCS/`). All transport
+is loopback UDP carrying newline-delimited JSON:
+
+| Direction | Port (default) | Payload |
+|---|---|---|
+| Lua → client | 9084 (`DCSIncomingUDP`) | `DCSPlayerRadioInfo`: 11 radios (intercom + 10) with `freq` (Hz), `modulation`, `secFreq`, `enc`/`encKey`, `expansion`, `retransmit`/`rtMode`, plus local-only fields (`name`, `model`, `channel`, `volume`, `rxOnly`, `freqMode`); `selected`, `unitId`, own `latLng`, `capabilities` (`dcsPtt`, `dcsIFF`, `dcsRadioSwitch`, `intercomHotMic`), cockpit PTT state |
+| Client → Lua | 9086 (`DCSLOSOutgoingUDP`) | LOS check requests (target positions) |
+| Lua → client | 9085 (`DCSLOSIncomingUDP`) | LOS results (`DCSLosCheckResult`) |
+| Client → Lua | 7080 (`OutgoingDCSUDPInfo`) | `CombinedRadioState`: radio info, sending/receiving state, tuned-client counts |
+| Client → panels | 7082 (`OutgoingDCSUDPOther`) | Same state for external flight panels |
+| Lua seat socket | 9087 | Seat/slot information sockets on the Lua side |
+| Game GUI | 5068 / 5069 | In-game GUI commands (`DCSGameGuiHandler`) and auto-connect prompts |
+| External commands | 9040 (`CommandListenerUDP`) | VAICOM-style external command surface |
+
+Client-side handlers upstream: `DCSRadioSyncHandler` (9084 listener +
+7080/7082 sender, change-driven with a 60 s forced ping),
+`DCSLineOfSightHandler` (9085/9086), `DCSGameGuiHandler` (5068),
+`DCSAutoConnectHandler` (5069). Applying cockpit radios goes through
+the same server-policy validation and single-snapshot radio update our
+session already uses; LOS/distance then scale or drop received audio
+per speaker (`HasLineOfSight`/`InRange` in
+`UDPClientAudioProcessor.cs`, `AdjustVolumeForLoss` in
+`ClientAudioProvider.cs`).
+
+Two consequences fall out of this shape:
+
+1. **The client side is Lua-agnostic.** Anyone's Export script that
+   speaks this loopback JSON protocol can drive our client. We do not
+   need to ship upstream's per-aircraft Lua modules (dozens of files
+   encoding per-aircraft device IDs) to interoperate; a user who
+   already runs stock SRS Lua in DCS gets cockpit sync for free.
+2. **Shipping our own Lua is a separate, optional decision.** Writing
+   an original minimal Export script (generic argument readers, no
+   per-aircraft tables) is possible later; adapting upstream modules
+   would require GPL attribution per file and is not assumed here.
+
+## Proposed architecture in this codebase
+
+A new loopback adapter behind the existing platform-adapter boundary
+(AGENTS.md §4), not in `srs-core`/`srs-client` wire code:
+
+- `srs-dcs` crate (new, pure): bounded JSON schemas for the four
+  payloads above (strict field subsets, size caps, numeric ranges),
+  conversion to/from our `Radio`/`RadioLevel` types, and the
+  `CombinedRadioState` serializer. No sockets, no UI.
+- A worker in `srs-toc` (mirroring the background-input worker
+  pattern): binds 127.0.0.1:9084 (+9085 in the LOS phase), applies
+  freshness windows, and forwards vetted snapshots into the TOC
+  worker through bounded latest-value watches. Malformed, oversized,
+  stale or non-loopback traffic is dropped and counted, never applied.
+- Cockpit PTT becomes a third input source next to foreground
+  keyboard and background input, with the same invalidate-on-edit /
+  fresh-release semantics (DCS PTT is a *state*, re-read each tick,
+  so the existing hold/expiry machinery applies unchanged).
+- Applying cockpit radios reuses the existing validated edit path
+  (server policy check, PTT release first, single TCP update).
+  Cockpit `volume` maps to per-radio monitor levels; `rxOnly`,
+  channel-preset and freq-mode fields have no standalone equivalent
+  in phase 1 and are ignored (documented), except that a preset-mode
+  radio still reports its resolved `freq`, which is all the wire
+  protocol needs.
+- Outbound state (7080, optionally 7082) is sent on change plus a
+  periodic ping, including tuned-client counts. That needs per-client
+  radio frequencies in the session observation: the TCP roster
+  metadata already carries them internally; only **counts** would
+  leave the sanitized boundary, never names/positions.
+- LOS/distance (phase 4) needs remote positions: `SRClientBase`
+  serializes `LatLngPosition` on the wire, but our sanitized
+  observation currently drops it. Retaining positions *internally*
+  (never displayed or logged) plus the 9086/9085 request/response
+  exchange gives per-speaker receiving-power/LOS-loss factors that
+  scale the mix like upstream's `AdjustVolumeForLoss`. Server
+  settings `LOS_ENABLED`/`IRL_RADIO_RX_INTERFERENCE` gate the whole
+  feature exactly as upstream.
+
+Explicit non-goals for every phase: terrain database of our own (the
+Lua side owns terrain), transmitting anything to DCS beyond the
+documented loopback JSON, binding non-loopback interfaces, and
+trusting unauthenticated loopback input beyond validated schemas
+(loopback UDP is spoofable by local processes; the threat model and
+mitigations — source-address checks, strict validation, rate limits,
+freshness — must be documented before enabling by default).
+
+## Phased plan
+
+1. **Listener + cockpit→SRS radio sync (read-only cockpit).**
+   `srs-dcs` schemas for `DCSPlayerRadioInfo`; loopback worker;
+   apply radios/selected through the validated edit path; surface
+   "DCS linked" state in the UI. Validation: a fake-Lua test harness
+   (python, like `test_stock_server.py`'s fake servers) sending
+   canned known-good JSON and asserting applied radios and drop
+   behavior for malformed/oversized/stale datagrams. No DCS needed.
+2. **Outbound state to DCS (7080).** `CombinedRadioState` on change +
+   ping; tuned-client counts from roster radios. Fake-Lua harness
+   asserts shape and cadence.
+3. **Cockpit PTT source.** Lua-reported PTT/hot-mic becomes an input
+   source with existing lease/invalidate semantics; conflicts with
+   foreground/background sources resolved by the current arbiter
+   (any source release kills TX; fresh press required).
+4. **LOS + receiving-power scaling.** 9086/9085 exchange, internal
+   position retention, per-speaker loss factors in the mix, gated by
+   server settings. Requires the fake-Lua harness to answer LOS
+   requests deterministically.
+5. **Game GUI / auto-connect / external commands (optional).**
+   5068/5069/9040 surfaces; likely behind explicit opt-in settings.
+   VAICOM/LotATC-shaped integrations are separate adapters, not this.
+
+Each phase is its own increment with tests first; phases 1–2 need no
+DCS installation to validate, phases 3+ need a real DCS + aircraft
+for human validation and will be recorded AWAITING VALIDATION until
+then.
+
+## Open questions
+
+- Lua send cadence and message-size behavior across aircraft modules
+  (freshness window sizing; worst-case datagram bounds).
+- Which `DCSPlayerRadioInfo` fields stock Lua actually populates per
+  aircraft class (WW2 vs modern), especially `selected` semantics vs
+  our 1..=10 selection (slot 0 is intercom in both models).
+- Hot-mic intercom interaction with our VOX and guard handling.
+- Whether to ship an original minimal Export script, and under what
+  aircraft coverage, versus documenting "install stock SRS Lua".
+- Port configurability: upstream exposes the ports in global
+  settings; we would need equivalent profile settings (schema bump)
+  or fixed defaults with documentation.

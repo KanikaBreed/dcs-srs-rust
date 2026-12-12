@@ -43,7 +43,7 @@ Desktop delivery precedes mobile. Android/iOS application and lifecycle work is 
 
 | ID | Status | Task and acceptance |
 |---|---|---|
-| D01 | TODO | DCS Lua interoperability, cockpit PTT/radio sync, aircraft behavior, line of sight, and distance rules. |
+| D01 | IN PROGRESS | DCS Lua interoperability scoped in [DCS_INTEGRATION.md](docs/DCS_INTEGRATION.md): upstream loopback UDP/JSON protocol (9084 radio state in, 7080 combined state out, 9086/9085 LOS, 5068/5069 GUI, 9040 commands), proposed `srs-dcs` schema crate + TOC loopback worker, and a five-phase plan (listener/radio sync → outbound state → cockpit PTT source → LOS/power → GUI/commands). No implementation yet; phases 1–2 are fake-Lua-testable without DCS, later phases need real DCS/aircraft human validation. |
 | D02 | TODO | Desktop overlays, recording/consent, retransmission, simulcast, and external integrations as separately scoped work. |
 | S01 | TODO | Optional compatible Rust server: stock client interop, routing/policy parity, load tests, administration, packaging. |
 
