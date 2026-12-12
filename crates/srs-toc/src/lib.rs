@@ -3,7 +3,7 @@
 pub mod held;
 mod input;
 pub mod observation;
-pub use input::{Controller, INPUT_LEASE, InputEvents, controls};
+pub use input::{Controller, INPUT_LEASE, InputEvents, MasterLevels, controls};
 use srs_audio::{Encoder, MAX_OPUS_BYTES, OUTPUT_SAMPLES};
 use srs_client::{
     Event, Session,
@@ -90,6 +90,17 @@ pub fn status_channel() -> (watch::Sender<Status>, watch::Receiver<Status>) {
     watch::channel(Status::default())
 }
 
+/// Linear percent scaling with saturation (100 = unity). Runs on the worker
+/// before encoding/enqueueing only; never in a device callback.
+fn scale_samples(samples: &mut [i16], percent: u32) {
+    if percent == 100 {
+        return;
+    }
+    for sample in samples.iter_mut() {
+        *sample = ((i32::from(*sample) * percent as i32) / 100).clamp(-32768, 32767) as i16;
+    }
+}
+
 struct Worker<'a> {
     voice: Option<VoiceConnection>,
     capture: &'a mut CaptureReader,
@@ -125,6 +136,7 @@ impl Worker<'_> {
         mut inputs: watch::Receiver<input::Intent>,
         mut departed: mpsc::Receiver<ClientId>,
         mut monitor: watch::Receiver<Monitor>,
+        mut master: watch::Receiver<input::MasterLevels>,
     ) -> Result<Status, Error> {
         let capture_signal = self.capture.stop_signal();
         let playback_signal = self.playback.stop_signal();
@@ -147,6 +159,7 @@ impl Worker<'_> {
             .as_mut()
             .ok_or(VoiceError::NotReady)?
             .set_monitor(levels);
+        let mut master_levels = *master.borrow_and_update();
         let mut wall = std::time::SystemTime::now();
         loop {
             let current_wall = std::time::SystemTime::now();
@@ -170,6 +183,13 @@ impl Worker<'_> {
                     .as_mut()
                     .ok_or(VoiceError::NotReady)?
                     .set_monitor(levels);
+            }
+            let latest_master = *master.borrow_and_update();
+            if latest_master != master_levels {
+                master_levels = latest_master;
+                // Discard queued audio scaled by the old levels; microphone
+                // gain applies from the next captured frame.
+                self.playback.flush()?;
             }
             let revision = self
                 .voice
@@ -215,7 +235,9 @@ impl Worker<'_> {
             if let Some(permit) = &self.permit {
                 self.capture.renew(permit, now.into_std())?;
                 if let Some(frame) = self.capture.next_frame(permit, now.into_std())? {
-                    let n = encoder.encode(&frame.samples, &mut encoded)?;
+                    let mut samples = frame.samples;
+                    scale_samples(&mut samples, u32::from(master_levels.mic_percent));
+                    let n = encoder.encode(&samples, &mut encoded)?;
                     self.capture
                         .validate_frame(&frame, Instant::now().into_std())?;
                     let expires = Instant::from_std(frame.captured_at + CAPTURE_MAX_AGE);
@@ -259,6 +281,12 @@ impl Worker<'_> {
                     }
                 }
                 if voice.authorization_revision()? == authorization && mix.audible_speakers > 0 {
+                    if stereo {
+                        scale_samples(&mut pcm[0], master_levels.left_percent());
+                        scale_samples(&mut pcm[1], master_levels.right_percent());
+                    } else {
+                        scale_samples(&mut pcm[0], master_levels.mono_percent());
+                    }
                     let output = if stereo {
                         self.playback
                             .enqueue_stereo(&pcm[0], &pcm[1], now.into_std())
@@ -462,6 +490,28 @@ pub async fn run_with_views(
     tokio::select! {
         biased;
         result = pump(session, sender, inputs.1, radios, details) => { result?; Err(VoiceError::ControlDisconnected.into()) },
-        result = worker.drive(inputs.0, receiver, inputs.2) => result,
+        result = worker.drive(inputs.0, receiver, inputs.2, inputs.3) => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scale_samples;
+
+    #[test]
+    fn scaling_is_linear_and_saturates() {
+        let mut samples = [0, 1000, -1000, 20_000, -20_000, i16::MIN, i16::MAX];
+        scale_samples(&mut samples, 100);
+        assert_eq!(
+            samples,
+            [0, 1000, -1000, 20_000, -20_000, i16::MIN, i16::MAX]
+        );
+        scale_samples(&mut samples, 200);
+        assert_eq!(samples, [0, 2000, -2000, 32767, -32768, -32768, 32767]);
+        scale_samples(&mut samples, 0);
+        assert!(samples.iter().all(|&s| s == 0));
+        let mut halves = [1001, -1001];
+        scale_samples(&mut halves, 50);
+        assert_eq!(halves, [500, -500]);
     }
 }
