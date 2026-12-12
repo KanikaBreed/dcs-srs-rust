@@ -913,9 +913,10 @@ async fn rx_agc_boosts_quiet_speaker_toward_target() {
     assert!(baseline > 0.05, "baseline rms {baseline}");
     // Enable AGC toward -7 dBFS: the same speaker converges upward
     // (+1 dB/frame slew), reaching roughly +4-5 dB after several frames.
-    h.owner.as_mut().unwrap().set_master_levels(
-        MasterLevels::new(100, 100, 0, true, -7, false, -30).unwrap(),
-    );
+    h.owner
+        .as_mut()
+        .unwrap()
+        .set_master_levels(MasterLevels::new(100, 100, 0, true, -7, false, -30).unwrap());
     for seq in 5..=12 {
         h.remote_frame(seq, b'A').await;
         sleep(Duration::from_millis(40)).await;
