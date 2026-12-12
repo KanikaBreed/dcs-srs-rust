@@ -83,10 +83,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         Rc::new(VecModel::from(
             (0..10)
                 .map(|index| RadioRow {
-                    routing: if index == 1 {
-                        1
+                    pan: if index == 1 {
+                        -100
                     } else if index == 2 {
-                        2
+                        100
                     } else {
                         0
                     },
