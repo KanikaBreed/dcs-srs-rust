@@ -4,7 +4,7 @@
 //! nonblocking sidecar lock and reject changes made by another application.
 use crate::session::{Config, Problem};
 use serde::{Deserialize, Serialize};
-use srs_client::receive::{DEFAULT_MONITOR, Monitor, RadioLevel, Routing};
+use srs_client::receive::{DEFAULT_MONITOR, Monitor, RadioLevel};
 use srs_client::{RADIO_COUNT, Radio, disabled_radios};
 use srs_protocol::voice::Modulation;
 use std::{
@@ -40,27 +40,19 @@ enum Route {
     Left,
     Right,
 }
-impl From<Routing> for Route {
-    fn from(value: Routing) -> Self {
-        match value {
-            Routing::Both => Self::Both,
-            Routing::Left => Self::Left,
-            Routing::Right => Self::Right,
-        }
-    }
-}
-impl From<Route> for Routing {
-    fn from(value: Route) -> Self {
-        match value {
-            Route::Both => Self::Both,
-            Route::Left => Self::Left,
-            Route::Right => Self::Right,
+impl Route {
+    /// Legacy discrete routing maps to pan extremes/center.
+    fn pan(self) -> i16 {
+        match self {
+            Route::Both => 0,
+            Route::Left => -100,
+            Route::Right => 100,
         }
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PresetRadio {
+struct LegacyRoutingRadio {
     routing: Route,
     name: String,
     frequency_hz: f64,
@@ -69,6 +61,48 @@ struct PresetRadio {
     key: Option<u8>,
     volume: u8,
     muted: bool,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PresetRadio {
+    pan: i16,
+    name: String,
+    frequency_hz: f64,
+    guard_hz: f64,
+    mode: Mode,
+    key: Option<u8>,
+    volume: u8,
+    muted: bool,
+}
+impl From<LegacyRoutingRadio> for PresetRadio {
+    fn from(old: LegacyRoutingRadio) -> Self {
+        Self {
+            pan: old.routing.pan(),
+            name: old.name,
+            frequency_hz: old.frequency_hz,
+            guard_hz: old.guard_hz,
+            mode: old.mode,
+            key: old.key,
+            volume: old.volume,
+            muted: old.muted,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyRoutingPreset {
+    name: String,
+    selected: usize,
+    radios: [LegacyRoutingRadio; 10],
+}
+impl From<LegacyRoutingPreset> for Preset {
+    fn from(old: LegacyRoutingPreset) -> Self {
+        Self {
+            name: old.name,
+            selected: old.selected,
+            radios: old.radios.map(Into::into),
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -144,7 +178,7 @@ pub struct Data {
 impl Default for Data {
     fn default() -> Self {
         Self {
-            version: 9,
+            version: 10,
             servers: vec![],
             presets: vec![],
             preferences: Preferences::default(),
@@ -206,7 +240,7 @@ impl Preset {
             radios: std::array::from_fn(|index| {
                 let r = &radios[index + 1];
                 PresetRadio {
-                    routing: monitor[index + 1].routing().into(),
+                    pan: monitor[index + 1].pan(),
                     name: r.name.clone(),
                     frequency_hz: r.frequency_hz,
                     guard_hz: r.guard_hz,
@@ -248,6 +282,7 @@ impl Preset {
                     && (r.guard_hz == 1.0 || (10_001.0..=10e9).contains(&r.guard_hz))
                     && r.key != Some(0)
                     && r.volume <= 100
+                    && (-100..=100).contains(&r.pan)
             })
     }
     pub fn monitor(&self) -> Result<Monitor, Problem> {
@@ -255,7 +290,7 @@ impl Preset {
         for (out, radio) in monitor[1..].iter_mut().zip(&self.radios) {
             *out = RadioLevel::new(radio.volume, radio.muted)
                 .ok_or(Problem::Profile)?
-                .with_routing(radio.routing.into());
+                .with_pan(radio.pan);
         }
         Ok(monitor)
     }
@@ -284,7 +319,7 @@ impl Data {
             let mut seen = std::collections::HashSet::new();
             names.into_iter().all(|name| seen.insert(name))
         }
-        self.version == 9
+        self.version == 10
             && self.preferences.ptt_key <= 12
             && (-24..=-3).contains(&self.preferences.agc_target_db)
             && (-60..=0).contains(&self.preferences.denoise_attenuation_db)
@@ -430,7 +465,7 @@ impl From<LegacyMonitorPreset> for Preset {
                 key: r.key,
                 volume: r.volume,
                 muted: r.muted,
-                routing: Route::Both,
+                pan: 0,
             }),
         }
     }
@@ -461,7 +496,7 @@ impl From<LegacyPreferences> for Preferences {
 struct LegacyV4 {
     version: u32,
     servers: Vec<Server>,
-    presets: Vec<Preset>,
+    presets: Vec<LegacyRoutingPreset>,
     preferences: LegacyPreferences,
 }
 #[derive(Deserialize)]
@@ -469,7 +504,7 @@ struct LegacyV4 {
 struct LegacyV5 {
     version: u32,
     servers: Vec<Server>,
-    presets: Vec<Preset>,
+    presets: Vec<LegacyRoutingPreset>,
     preferences: LegacyV5Preferences,
 }
 #[derive(Deserialize)]
@@ -500,7 +535,7 @@ impl From<LegacyV5Preferences> for Preferences {
 struct LegacyV6 {
     version: u32,
     servers: Vec<Server>,
-    presets: Vec<Preset>,
+    presets: Vec<LegacyRoutingPreset>,
     preferences: LegacyV6Preferences,
 }
 #[derive(Deserialize)]
@@ -537,7 +572,7 @@ impl From<LegacyV6Preferences> for Preferences {
 struct LegacyV7 {
     version: u32,
     servers: Vec<Server>,
-    presets: Vec<Preset>,
+    presets: Vec<LegacyRoutingPreset>,
     preferences: LegacyV7Preferences,
 }
 #[derive(Deserialize)]
@@ -580,7 +615,7 @@ impl From<LegacyV7Preferences> for Preferences {
 struct LegacyV8 {
     version: u32,
     servers: Vec<Server>,
-    presets: Vec<Preset>,
+    presets: Vec<LegacyRoutingPreset>,
     preferences: LegacyV8Preferences,
 }
 #[derive(Deserialize)]
@@ -626,6 +661,57 @@ impl From<LegacyV8Preferences> for Preferences {
         }
     }
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV9 {
+    version: u32,
+    servers: Vec<Server>,
+    presets: Vec<LegacyRoutingPreset>,
+    preferences: LegacyV9Preferences,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV9Preferences {
+    ptt_key: u8,
+    background_mode: u8,
+    background_key: u8,
+    background_modifiers: u8,
+    joystick_guid: String,
+    joystick_button: u8,
+    mic_gain: u16,
+    output_gain: u16,
+    balance: i16,
+    vox_enabled: bool,
+    vox_threshold_db: i8,
+    vox_hold_ms: u16,
+    rx_agc_enabled: bool,
+    agc_target_db: i8,
+    denoise_enabled: bool,
+    denoise_attenuation_db: i8,
+}
+impl From<LegacyV9Preferences> for Preferences {
+    fn from(old: LegacyV9Preferences) -> Self {
+        Self {
+            ptt_key: old.ptt_key,
+            background_mode: old.background_mode,
+            background_key: old.background_key,
+            background_modifiers: old.background_modifiers,
+            joystick_guid: old.joystick_guid,
+            joystick_button: old.joystick_button,
+            mic_gain: old.mic_gain,
+            output_gain: old.output_gain,
+            balance: old.balance,
+            vox_enabled: old.vox_enabled,
+            vox_threshold_db: old.vox_threshold_db,
+            vox_hold_ms: old.vox_hold_ms,
+            rx_agc_enabled: old.rx_agc_enabled,
+            agc_target_db: old.agc_target_db,
+            denoise_enabled: old.denoise_enabled,
+            denoise_attenuation_db: old.denoise_attenuation_db,
+            ..Self::default()
+        }
+    }
+}
 fn file_version(bytes: &[u8]) -> Option<u32> {
     #[derive(Deserialize)]
     struct Header {
@@ -648,7 +734,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 9,
+                version: 10,
                 preferences: Preferences::default(),
                 servers: old.servers,
                 presets: old
@@ -658,7 +744,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                         name: p.name,
                         selected: p.selected,
                         radios: p.radios.map(|r| PresetRadio {
-                            routing: Route::Both,
+                            pan: 0,
                             name: r.name,
                             frequency_hz: r.frequency_hz,
                             guard_hz: r.guard_hz,
@@ -677,7 +763,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 9,
+                version: 10,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: Preferences::default(),
@@ -689,7 +775,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 9,
+                version: 10,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -701,9 +787,9 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 9,
+                version: 10,
                 servers: old.servers,
-                presets: old.presets,
+                presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
             }
         }
@@ -713,9 +799,9 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 9,
+                version: 10,
                 servers: old.servers,
-                presets: old.presets,
+                presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
             }
         }
@@ -725,9 +811,9 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 9,
+                version: 10,
                 servers: old.servers,
-                presets: old.presets,
+                presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
             }
         }
@@ -737,9 +823,9 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 9,
+                version: 10,
                 servers: old.servers,
-                presets: old.presets,
+                presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
             }
         }
@@ -749,13 +835,25 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 9,
+                version: 10,
                 servers: old.servers,
-                presets: old.presets,
+                presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
             }
         }
-        9 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
+        9 => {
+            let old: LegacyV9 = serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?;
+            if old.version != 9 {
+                return Err(StoreError::Invalid);
+            }
+            Data {
+                version: 10,
+                servers: old.servers,
+                presets: old.presets.into_iter().map(Into::into).collect(),
+                preferences: old.preferences.into(),
+            }
+        }
+        10 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
         _ => return Err(StoreError::Invalid),
     };
     if !data.valid() {
@@ -814,12 +912,12 @@ impl Store {
         if read(&self.path)? != self.expected {
             return Err(StoreError::Conflict);
         }
-        // One-time backup of a legacy file before its first v9 rewrite, so a
+        // One-time backup of a legacy file before its first v10 rewrite, so a
         // future migration mis-decode can be recovered from the original
         // bytes. Written create-new: never overwrites an earlier backup.
         if let Some(old) = &self.expected
             && let Some(version) = file_version(old)
-            && version < 9
+            && version < 10
         {
             let backup = self.path.with_extension(format!("json.v{version}.bak"));
             let mut options = OpenOptions::new();
@@ -874,6 +972,13 @@ struct LegacyBundle {
     version: u32,
     presets: Vec<LegacyMonitorPreset>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyBundleV2 {
+    format: String,
+    version: u32,
+    presets: Vec<LegacyRoutingPreset>,
+}
 const BUNDLE_FORMAT: &str = "dcs-srs-rust-radio-presets";
 fn import_presets(path: &Path, mut data: Data) -> Result<Data, StoreError> {
     let bytes = read(path)?.ok_or(StoreError::Io)?;
@@ -891,14 +996,26 @@ fn import_presets(path: &Path, mut data: Data) -> Result<Data, StoreError> {
             }
             Bundle {
                 format: old.format,
-                version: 2,
+                version: 3,
                 presets: old.presets.into_iter().map(Into::into).collect(),
             }
         }
-        2 => serde_json::from_slice(&bytes).map_err(|_| StoreError::Invalid)?,
+        2 => {
+            let old: LegacyBundleV2 =
+                serde_json::from_slice(&bytes).map_err(|_| StoreError::Invalid)?;
+            if old.version != 2 {
+                return Err(StoreError::Invalid);
+            }
+            Bundle {
+                format: old.format,
+                version: 3,
+                presets: old.presets.into_iter().map(Into::into).collect(),
+            }
+        }
+        3 => serde_json::from_slice(&bytes).map_err(|_| StoreError::Invalid)?,
         _ => return Err(StoreError::Invalid),
     };
-    if bundle.format != BUNDLE_FORMAT || bundle.version != 2 {
+    if bundle.format != BUNDLE_FORMAT || bundle.version != 3 {
         return Err(StoreError::Invalid);
     }
     let incoming = Data {
@@ -936,7 +1053,7 @@ fn export_presets(path: &Path, data: &Data) -> Result<(), StoreError> {
     }
     let bytes = serde_json::to_vec_pretty(&Bundle {
         format: BUNDLE_FORMAT.into(),
-        version: 2,
+        version: 3,
         presets: data.presets.clone(),
     })
     .map_err(|_| StoreError::Invalid)?;
@@ -1114,6 +1231,15 @@ mod tests {
         .unwrap();
         data
     }
+    /// Rewrite current pan-based preset radios to legacy routing form for
+    /// pre-v10 test fixtures built from `example()`.
+    fn legacy_routing_radios(value: &mut serde_json::Value) {
+        for radio in value["presets"][0]["radios"].as_array_mut().unwrap() {
+            let radio = radio.as_object_mut().unwrap();
+            radio.remove("pan");
+            radio.insert("routing".into(), "both".into());
+        }
+    }
     #[test]
     fn v2_migration_preserves_radios_and_adds_explicit_saved_ptt_binding() {
         let mut old = serde_json::to_value(example()).unwrap();
@@ -1121,6 +1247,7 @@ mod tests {
         old.as_object_mut().unwrap().remove("preferences");
         for radio in old["presets"][0]["radios"].as_array_mut().unwrap() {
             radio.as_object_mut().unwrap().remove("routing");
+            radio.as_object_mut().unwrap().remove("pan");
         }
         old["presets"][0]["radios"][0]["volume"] = 42.into();
         let mut data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
@@ -1142,16 +1269,13 @@ mod tests {
         );
     }
     #[test]
-    fn routing_roundtrips_and_old_profiles_and_transfers_default_to_both() {
+    fn pan_roundtrips_and_old_profiles_and_transfers_default_to_center() {
         let mut data = example();
         data.preferences.ptt_key = 12;
         let mut monitor = DEFAULT_MONITOR;
-        monitor[1] = RadioLevel::new(72, false)
-            .unwrap()
-            .with_routing(Routing::Left);
-        monitor[2] = RadioLevel::new(35, true)
-            .unwrap()
-            .with_routing(Routing::Right);
+        monitor[1] = RadioLevel::new(72, false).unwrap().with_pan(-100);
+        monitor[2] = RadioLevel::new(35, true).unwrap().with_pan(100);
+        monitor[3] = RadioLevel::new(50, false).unwrap().with_pan(-50);
         data.save_preset(Preset::new("TOC", 2, &data.presets[0].radios(), &monitor).unwrap())
             .unwrap();
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -1168,7 +1292,7 @@ mod tests {
         legacy["version"] = 3.into();
         legacy["preferences"] = serde_json::json!({"ptt_key": 12});
         for radio in legacy["presets"][0]["radios"].as_array_mut().unwrap() {
-            radio.as_object_mut().unwrap().remove("routing");
+            radio.as_object_mut().unwrap().remove("pan");
         }
         let migrated = decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
         assert_eq!(migrated.preferences.ptt_key, 12);
@@ -1186,7 +1310,7 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         bundle["version"] = 1.into();
         for radio in bundle["presets"][0]["radios"].as_array_mut().unwrap() {
-            radio.as_object_mut().unwrap().remove("routing");
+            radio.as_object_mut().unwrap().remove("pan");
         }
         std::fs::write(&path, serde_json::to_vec(&bundle).unwrap()).unwrap();
         let migrated = import_presets(&path, Data::default()).unwrap();
@@ -1199,10 +1323,10 @@ mod tests {
         assert_eq!(
             import_presets(&path, Data::default()),
             Err(StoreError::Invalid),
-            "v2 requires routing"
+            "v2 requires pan"
         );
         let mut invalid = serde_json::to_value(&data).unwrap();
-        invalid["presets"][0]["radios"][0]["routing"] = "surround".into();
+        invalid["presets"][0]["radios"][0]["pan"] = 999.into();
         assert_eq!(
             decode(&serde_json::to_vec(&invalid).unwrap()),
             Err(StoreError::Invalid)
@@ -1374,6 +1498,7 @@ mod tests {
         old.as_object_mut().unwrap().remove("preferences");
         for radio in old["presets"][0]["radios"].as_array_mut().unwrap() {
             radio.as_object_mut().unwrap().remove("routing");
+            radio.as_object_mut().unwrap().remove("pan");
         }
         for radio in old["presets"][0]["radios"].as_array_mut().unwrap() {
             radio.as_object_mut().unwrap().remove("volume");
@@ -1391,7 +1516,7 @@ mod tests {
             .unwrap();
         s.save(data).unwrap();
         let data = store(path.clone()).load().unwrap();
-        assert_eq!(data.version, 9);
+        assert_eq!(data.version, 10);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -1433,6 +1558,7 @@ mod tests {
     fn v5_migrates_to_v6_with_default_master_gains() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 5.into();
+        legacy_routing_radios(&mut old);
         let prefs = old["preferences"].as_object_mut().unwrap();
         prefs.remove("mic_gain");
         prefs.remove("output_gain");
@@ -1446,7 +1572,7 @@ mod tests {
         prefs.remove("denoise_attenuation_db");
         prefs.remove("allow_server_eam_preset");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 9);
+        assert_eq!(data.version, 10);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -1462,6 +1588,7 @@ mod tests {
     fn v6_migrates_to_v7_with_default_vox_and_preserved_gains() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 6.into();
+        legacy_routing_radios(&mut old);
         let prefs = old["preferences"].as_object_mut().unwrap();
         prefs.remove("vox_enabled");
         prefs.remove("vox_threshold_db");
@@ -1474,7 +1601,7 @@ mod tests {
         prefs.insert("mic_gain".into(), 150.into());
         prefs.insert("balance".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 9);
+        assert_eq!(data.version, 10);
         assert_eq!(
             (
                 data.preferences.vox_enabled,
@@ -1493,6 +1620,7 @@ mod tests {
     fn v7_migrates_to_v8_with_default_dsp_and_preserved_vox() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 7.into();
+        legacy_routing_radios(&mut old);
         let prefs = old["preferences"].as_object_mut().unwrap();
         prefs.remove("rx_agc_enabled");
         prefs.remove("agc_target_db");
@@ -1502,7 +1630,7 @@ mod tests {
         prefs.insert("vox_enabled".into(), true.into());
         prefs.insert("vox_threshold_db".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 9);
+        assert_eq!(data.version, 10);
         assert_eq!(
             (
                 data.preferences.rx_agc_enabled,
@@ -1526,12 +1654,13 @@ mod tests {
     fn v8_migrates_to_v9_with_preset_allowed_and_preserved_dsp() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 8.into();
+        legacy_routing_radios(&mut old);
         let prefs = old["preferences"].as_object_mut().unwrap();
         prefs.remove("allow_server_eam_preset");
         prefs.insert("denoise_enabled".into(), true.into());
         prefs.insert("agc_target_db".into(), (-12).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 9);
+        assert_eq!(data.version, 10);
         assert!(
             data.preferences.allow_server_eam_preset,
             "upstream default true"
@@ -1552,6 +1681,25 @@ mod tests {
         drop(Worker::start(Some(dir.path().join("profiles.json"))).unwrap());
     }
     #[test]
+    fn v9_migrates_to_v10_mapping_routing_to_pan() {
+        let mut old = serde_json::to_value(example()).unwrap();
+        old["version"] = 9.into();
+        legacy_routing_radios(&mut old);
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("allow_server_eam_preset");
+        old["presets"][0]["radios"][0]["routing"] = "left".into();
+        old["presets"][0]["radios"][1]["routing"] = "right".into();
+        let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(data.version, 10);
+        let monitor = data.presets[0].monitor().unwrap();
+        assert_eq!(monitor[1].pan(), -100);
+        assert_eq!(monitor[2].pan(), 100);
+        assert_eq!(monitor[3].pan(), 0);
+        assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
+    }
+    #[test]
     fn background_bindings_roundtrip_and_v4_migrates_without_enabling_input() {
         let mut data = example();
         data.preferences.background_mode = 2;
@@ -1567,6 +1715,7 @@ mod tests {
         assert!(!text.contains("background_enabled"));
         let mut legacy = serde_json::to_value(&data).unwrap();
         legacy["version"] = 4.into();
+        legacy_routing_radios(&mut legacy);
         legacy["preferences"] = serde_json::json!({"ptt_key": 12});
         let migrated = decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
         assert_eq!(migrated.presets, data.presets);

@@ -55,9 +55,9 @@ async fn exercise(address: SocketAddr, id: u8, seconds: u64) -> Result<(), Box<d
     let (mut owner, commands) = srs_toc::controls();
     let (mut receive_owner, receive_commands) = srs_toc::controls();
     let mut levels = srs_client::receive::DEFAULT_MONITOR;
-    levels[1] = levels[1].with_routing(srs_client::receive::Routing::Left);
+    levels[1] = levels[1].with_pan(-100);
     owner.set_monitor(levels);
-    levels[1] = levels[1].with_routing(srs_client::receive::Routing::Right);
+    levels[1] = levels[1].with_pan(100);
     receive_owner.set_monitor(levels);
     let (status, mut tx_status) = srs_toc::status_channel();
     let (receive_status, mut rx_status) = srs_toc::status_channel();

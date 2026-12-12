@@ -677,7 +677,7 @@ async fn single_speaker_playout_applies_local_gain_and_keeps_muted_metadata() {
 
 #[tokio::test]
 async fn stereo_routes_once_per_speaker_and_mono_preserves_all_radios() {
-    use crate::receive::{DEFAULT_MONITOR, QueueOutcome, RadioLevel, Routing};
+    use crate::receive::{DEFAULT_MONITOR, QueueOutcome, RadioLevel};
     let (mut voice, _server, _, auth, _live) = registered().await;
     tokio::time::pause();
     update_policy(&auth, |p| {
@@ -705,14 +705,12 @@ async fn stereo_routes_once_per_speaker_and_mono_preserves_all_radios() {
         let mut levels = DEFAULT_MONITOR;
         levels[1] = RadioLevel::new(50, false)
             .unwrap()
-            .with_routing(match sequence {
-                1 | 4 => Routing::Left,
-                2 => Routing::Both,
-                _ => Routing::Right,
+            .with_pan(match sequence {
+                1 | 4 => -100,
+                2 => 0,
+                _ => 100,
             });
-        levels[2] = RadioLevel::new(25, sequence == 3)
-            .unwrap()
-            .with_routing(Routing::Right);
+        levels[2] = RadioLevel::new(25, sequence == 3).unwrap().with_pan(100);
         voice.set_monitor(levels); // Applies to already buffered frames, without another decode.
         tokio::time::advance(Duration::from_millis(if sequence == 1 { 80 } else { 40 })).await;
         let mix = if sequence == 4 {
@@ -741,6 +739,39 @@ async fn stereo_routes_once_per_speaker_and_mono_preserves_all_radios() {
         assert_eq!(voice.poll_stereo(&mut output).unwrap().speakers, 0);
         assert!(output.iter().flatten().all(|s| *s == 0));
     }
+}
+
+#[tokio::test]
+async fn stereo_pan_tapers_opposite_channel_and_clamps() {
+    use crate::receive::{DEFAULT_MONITOR, RadioLevel};
+    let (mut voice, _server, _, _auth, _live) = registered().await;
+    tokio::time::pause();
+    let packet = audio_packet(&voice, 1);
+    let mut expected = [0; srs_audio::OUTPUT_SAMPLES];
+    srs_audio::Decoder::new()
+        .unwrap()
+        .decode(&packet.audio, &mut expected)
+        .unwrap();
+    voice.buffer_voice(&packet).unwrap();
+    let mut levels = DEFAULT_MONITOR;
+    levels[1] = RadioLevel::new(100, false).unwrap().with_pan(-50);
+    voice.set_monitor(levels);
+    tokio::time::advance(Duration::from_millis(80)).await;
+    let mut output = [[0; srs_audio::OUTPUT_SAMPLES]; 2];
+    voice.poll_stereo(&mut output).unwrap();
+    for (actual, sample) in output[0].iter().zip(expected) {
+        assert_eq!(*actual, sample, "left ear keeps full gain at pan -50");
+    }
+    for (actual, sample) in output[1].iter().zip(expected) {
+        assert_eq!(
+            *actual,
+            (i32::from(sample) * 50 / 100) as i16,
+            "right ear tapers to half at pan -50"
+        );
+    }
+    // Out-of-range pan clamps to the extremes.
+    assert_eq!(RadioLevel::FULL.with_pan(250).pan(), 100);
+    assert_eq!(RadioLevel::FULL.with_pan(-250).pan(), -100);
 }
 
 #[tokio::test]

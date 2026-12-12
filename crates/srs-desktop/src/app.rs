@@ -12,7 +12,7 @@ use slint::winit_030::{
     winit::event::{ElementState, WindowEvent},
 };
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use srs_client::receive::{DEFAULT_MONITOR, Monitor, RadioLevel, Routing};
+use srs_client::receive::{DEFAULT_MONITOR, Monitor, RadioLevel};
 use srs_client::{
     RADIO_COUNT, Radio,
     commands::{RadioChange, RadioEdit},
@@ -78,7 +78,7 @@ fn rows(
             .enumerate()
             .map(|(index, radio)| RadioRow {
                 volume: monitor[index + 1].percent() as i32,
-                routing: monitor[index + 1].routing() as i32,
+                pan: i32::from(monitor[index + 1].pan()),
                 muted: monitor[index + 1].muted(),
                 rx: rx[index + 1],
                 name: srs_toc::observation::display_name(&radio.name).into(),
@@ -541,7 +541,7 @@ impl App {
         let Some(radio) = self.monitor.get_mut(ui.get_selected() as usize) else {
             return;
         };
-        *radio = level.with_routing(radio.routing());
+        *radio = level.with_pan(radio.pan());
         if let Some(handle) = &self.handle {
             handle.monitor.send_replace(self.monitor);
         }
@@ -550,26 +550,21 @@ impl App {
         ui.set_muted(muted);
     }
 
-    fn edit_routing(&mut self, ui: &MainWindow, routing: i32) {
+    fn edit_pan(&mut self, ui: &MainWindow, pan: i32) {
         self.invalidate(ui);
         if self.pending.is_some() || (self.handle.is_some() && !ui.get_ready()) {
             return;
         }
-        let routing = match routing {
-            0 => Routing::Both,
-            1 => Routing::Left,
-            2 => Routing::Right,
-            _ => return,
-        };
+        let pan = pan.clamp(-100, 100) as i16;
         let Some(level) = self.monitor.get_mut(ui.get_selected() as usize) else {
             return;
         };
-        *level = level.with_routing(routing);
+        *level = level.with_pan(pan);
         if let Some(handle) = &self.handle {
             handle.monitor.send_replace(self.monitor);
         }
         self.refresh_rows(ui);
-        ui.set_routing(routing as i32);
+        ui.set_pan(f32::from(pan));
     }
 
     fn publish(&self, ui: &MainWindow) {
@@ -728,7 +723,7 @@ impl App {
             };
             ui.set_volume(level.percent() as f32);
             ui.set_muted(level.muted());
-            ui.set_routing(level.routing() as i32);
+            ui.set_pan(f32::from(level.pan()));
             ui.set_modulation(i32::from(radio.modulation == Modulation::FM));
         }
     }
@@ -1363,8 +1358,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     callback!(on_select_radio, |state, window, slot| {
         state.select_radio(&window, slot);
     });
-    callback!(on_edit_routing, |state, window, routing| {
-        state.edit_routing(&window, routing);
+    callback!(on_edit_pan, |state, window, pan| {
+        state.edit_pan(&window, pan);
     });
     callback!(on_edit_monitor, |state, window, volume, muted| {
         state.edit_monitor(&window, volume, muted);
@@ -1809,7 +1804,7 @@ mod tests {
                     ui.set_key("7".into());
                     ui.invoke_edit_radio(2);
                     ui.invoke_edit_monitor(35, true);
-                    ui.invoke_edit_routing(2);
+                    ui.invoke_edit_pan(100);
                     ui.set_preset_name("TOC training".into());
                     ui.invoke_profile_action(3);
                     *step = 14;
@@ -1834,9 +1829,7 @@ mod tests {
                     assert!(ui.get_muted());
                     assert_eq!(
                         state.borrow().monitor[2],
-                        RadioLevel::new(35, true)
-                            .unwrap()
-                            .with_routing(Routing::Right)
+                        RadioLevel::new(35, true).unwrap().with_pan(100)
                     );
                     ui.set_password("fixture-blue".into());
                     ui.invoke_connect_requested();
@@ -1958,9 +1951,7 @@ mod tests {
                             .view
                             .borrow()
                             .monitor[2],
-                        RadioLevel::new(35, true)
-                            .unwrap()
-                            .with_routing(Routing::Right),
+                        RadioLevel::new(35, true).unwrap().with_pan(100),
                         "stale GUI watch overwrote restored preset levels"
                     );
                     assert_eq!(state.borrow().radios[2].frequency_hz, 30.5e6);
@@ -1989,8 +1980,8 @@ mod tests {
                     ui.invoke_pointer_input(0);
                 }
                 34 if ui.get_phase() == 3 => {
-                    ui.invoke_edit_routing(1);
-                    assert_eq!(ui.get_routing(), 1);
+                    ui.invoke_edit_pan(-100);
+                    assert_eq!(ui.get_pan(), -100.0);
                     assert!(state.borrow().ptt.intent(2, Instant::now()).radio.is_none());
                     ui.invoke_focus_talk();
                     assert!(ui.get_talk_focused());

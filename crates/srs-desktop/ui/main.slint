@@ -3,7 +3,7 @@ import { Strings } from "strings.slint";
 export { Strings }
 export struct PeerRow { name: string, coalition: int }
 export struct PolicyRow { index: int, state: int }
-export struct RadioRow { routing: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool }
+export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool }
 global Theme {
     out property<color> background: #171b20;
     out property<color> panel: #222830;
@@ -45,7 +45,7 @@ export component MainWindow inherits Window {
     in-out property<string> radio-name;
     in-out property<float> volume: 100;
     in-out property<bool> muted;
-    in-out property<int> routing;
+    in-out property<float> pan;
     in-out property<string> frequency: "251.000";
     in-out property<string> guard;
     in-out property<string> key;
@@ -123,7 +123,7 @@ export component MainWindow inherits Window {
     callback select-radio(int);
     callback edit-radio(int);
     callback edit-monitor(int, bool);
-    callback edit-routing(int);
+    callback edit-pan(int);
     callback pointer-input(int);
     callback focused-input(int);
     out property<bool> talk-focused: talk-focus.has-focus;
@@ -278,7 +278,7 @@ export component MainWindow inherits Window {
                                 enabled: !root.editing;
                                 clicked => { root.select-radio(index + 1); }
                             }
-                            Label { text: (radio.name == "" ? "" : radio.name + " · ") + Strings.monitor-state(radio.volume, radio.muted, radio.rx) + " · " + Strings.route-name(radio.routing); wrap: word-wrap; color: radio.rx ? Theme.accent : Theme.muted; }
+                            Label { text: (radio.name == "" ? "" : radio.name + " · ") + Strings.monitor-state(radio.volume, radio.muted, radio.rx) + " · " + Strings.pan-name(radio.pan); wrap: word-wrap; color: radio.rx ? Theme.accent : Theme.muted; }
                         }
                     }
                 }
@@ -317,12 +317,13 @@ export component MainWindow inherits Window {
                             }
                         }
                         HorizontalLayout { spacing: 12px;
-                            Label { text: Strings.routing; vertical-alignment: center; }
-                            ComboBox { model: [Strings.route-name(0), Strings.route-name(1), Strings.route-name(2)]; current-index <=> root.routing; enabled: root.can-edit; accessible-label: Strings.routing;
-                                selected(value) => { root.edit-routing(self.current-index); }
+                            Label { text: Strings.pan; vertical-alignment: center; }
+                            Slider { minimum: -100; maximum: 100; step: 1; value <=> root.pan; enabled: root.can-edit; accessible-label: Strings.pan;
+                                changed(value) => { root.edit-pan(round(value)); }
                             }
+                            Label { text: Strings.pan-name(root.pan); vertical-alignment: center; }
                         }
-                        Label { text: Strings.routing-help; wrap: word-wrap; }
+                        Label { text: Strings.pan-help; wrap: word-wrap; }
                         Label { text: Strings.monitor-help; wrap: word-wrap; }
                     }
                     HorizontalLayout { spacing: 12px;

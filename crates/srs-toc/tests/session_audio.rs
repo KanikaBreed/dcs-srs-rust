@@ -641,11 +641,11 @@ async fn session_details_follow_roster_and_policy_without_private_fields() {
 
 #[tokio::test]
 async fn stereo_worker_routes_and_flushes_partial_output_and_mono_keeps_right_radio() {
-    use srs_client::receive::{DEFAULT_MONITOR, RadioLevel, Routing};
+    use srs_client::receive::{DEFAULT_MONITOR, RadioLevel};
     for channels in [1, 2] {
         let mut h = Harness::with_channels(false, channels).await;
         let mut levels = DEFAULT_MONITOR;
-        levels[1] = RadioLevel::FULL.with_routing(Routing::Right);
+        levels[1] = RadioLevel::FULL.with_pan(100);
         h.owner.as_mut().unwrap().set_monitor(levels);
         h.remote_frame(1, b'B').await;
         timeout(Duration::from_secs(3), async {
@@ -661,7 +661,7 @@ async fn stereo_worker_routes_and_flushes_partial_output_and_mono_keeps_right_ra
         if channels == 2 {
             assert!(pcm.as_chunks::<2>().0.iter().all(|p| p[0] == 0.0));
         }
-        levels[1] = RadioLevel::FULL.with_routing(Routing::Left);
+        levels[1] = RadioLevel::FULL.with_pan(-100);
         h.status.borrow_and_update();
         h.owner.as_mut().unwrap().set_monitor(levels);
         // In this receive-only worker, each publication follows processing the
