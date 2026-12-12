@@ -234,5 +234,8 @@ export global Strings {
         @tr("radio.label" => "{0}   ·   {1} {2}", slot, frequency, mode)
     }
     public pure function selected-label(slot: int) -> string { @tr("radio.selected" => "TRANSMIT RADIO {0}", slot) }
+    out property<string> prev-radio: @tr("radio.prev" => "Previous radio");
+    out property<string> next-radio: @tr("radio.next" => "Next radio");
+    out property<string> radio-shortcuts-help: @tr("radio.shortcuts-help" => "Radio selection while this window is focused: Ctrl+PageUp / Ctrl+PageDown previous/next radio, Ctrl+1–0 direct radio. Changing the selected radio releases PTT.");
     public pure function counters(sent: string, received: string) -> string { @tr("status.counters" => "Sent {0} frames • Played {1} mixed frames", sent, received) }
 }

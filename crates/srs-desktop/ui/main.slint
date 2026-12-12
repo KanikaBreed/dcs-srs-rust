@@ -274,7 +274,11 @@ export component MainWindow inherits Window {
                 background: Theme.panel; border-radius: 10px;
                 VerticalLayout {
                     padding: 18px; spacing: 14px;
-                    Text { text: Strings.selected-label(root.selected); color: Theme.accent; font-weight: 700; }
+                    HorizontalLayout { spacing: 8px;
+                        Button { text: Strings.prev-radio; enabled: !root.editing; clicked => { root.select-radio(root.selected == 1 ? 10 : root.selected - 1); } }
+                        Text { text: Strings.selected-label(root.selected); color: Theme.accent; font-weight: 700; vertical-alignment: center; horizontal-alignment: center; }
+                        Button { text: Strings.next-radio; enabled: !root.editing; clicked => { root.select-radio(root.selected == 10 ? 1 : root.selected + 1); } }
+                    }
                     Text {
                         text: root.radios[root.selected - 1].enabled ? root.radios[root.selected - 1].frequency + " MHz  " + root.radios[root.selected - 1].mode : Strings.off;
                         color: Theme.text; font-size: 30px; font-weight: 700;
@@ -351,6 +355,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 Label { text: Strings.controls-help; wrap: word-wrap; }
+                Label { text: Strings.radio-shortcuts-help; wrap: word-wrap; }
                 Text { text: Strings.background-ptt; color: Theme.accent; font-weight: 700; }
                 HorizontalLayout { spacing: 12px;
                     ComboBox { model: [Strings.disabled, Strings.global-keyboard, Strings.joystick]; current-index <=> root.background-mode; accessible-label: Strings.background-ptt;
