@@ -152,6 +152,70 @@ async fn rejected_credentials_allow_retry_but_never_enable_radio_updates() {
     server.await.unwrap();
 }
 
+fn preset_sync(slot0_modulation: u8, count: usize) -> Value {
+    let mut entries = vec![
+        json!({"modulation": slot0_modulation, "freq": 1}),
+        json!({"modulation": 0, "freq": 251000000.0, "secFreq": 243000000.0,
+               "enc": true, "encKey": 7, "name": "Ground", "model": "arc210",
+               "expansion": true, "rtMode": 1}),
+    ];
+    while entries.len() < count {
+        entries.push(json!({"modulation": 3, "freq": 1}));
+    }
+    entries.truncate(count);
+    json!({"MsgType":2,"Version":"2.4.1.0","Clients":[],
+           "ServerSettings":{"EXTERNAL_AWACS_MODE":"true",
+             "SERVER_EAM_RADIO_PRESET": serde_json::to_string(&entries).unwrap()}})
+}
+
+#[tokio::test]
+async fn server_eam_preset_parses_and_validates() {
+    // Valid 11-entry preset with disabled slot 0.
+    let (listener1, address1) = listener().await;
+    let server = tokio::spawn(async move {
+        let mut peer = BufReader::new(listener1.accept().await.unwrap().0);
+        read(&mut peer).await;
+        send(&mut peer, preset_sync(3, 11)).await;
+        let mut line = String::new();
+        assert_eq!(peer.read_line(&mut line).await.unwrap(), 0);
+    });
+    let mut client = Session::connect(address1, identity(), options())
+        .await
+        .unwrap();
+    let preset = client.server_eam_preset().expect("valid preset");
+    assert_eq!(preset[0].modulation, Modulation::DISABLED);
+    assert_eq!(preset[1].frequency_hz, 251e6);
+    assert_eq!(preset[1].guard_hz, 243e6);
+    assert_eq!(preset[1].modulation, Modulation::AM);
+    assert_eq!(preset[1].encryption_key, Some(7));
+    assert!(preset[1].retransmit);
+    assert_eq!(preset[1].name, "Ground");
+    assert_eq!(preset[1].model, "arc210");
+    assert_eq!(preset[2].modulation, Modulation::DISABLED);
+    client.close();
+    server.await.unwrap();
+    // Wrong entry count and a tuned slot 0 are both rejected wholesale.
+    for (slot0, count) in [(3u8, 2usize), (0u8, 11usize)] {
+        let (listener2, address2) = listener().await;
+        let server = tokio::spawn(async move {
+            let mut peer = BufReader::new(listener2.accept().await.unwrap().0);
+            read(&mut peer).await;
+            send(&mut peer, preset_sync(slot0, count)).await;
+            let mut line = String::new();
+            assert_eq!(peer.read_line(&mut line).await.unwrap(), 0);
+        });
+        let mut client = Session::connect(address2, identity(), options())
+            .await
+            .unwrap();
+        assert!(
+            client.server_eam_preset().is_none(),
+            "slot0={slot0} count={count}"
+        );
+        client.close();
+        server.await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn disabled_eam_never_sends_a_password() {
     let (listener, address) = listener().await;

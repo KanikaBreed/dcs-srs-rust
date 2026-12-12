@@ -4415,6 +4415,7 @@ dependencies = [
 name = "srs-client"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
  "socket2",
  "srs-audio",
