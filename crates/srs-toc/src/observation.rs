@@ -35,6 +35,53 @@ pub struct SessionDetails {
     pub clients: Vec<PeerSummary>,
     pub policy: [Option<bool>; POLICY_KEYS.len()],
     pub retransmission_limit: Option<u32>,
+    /// Per own-slot count of roster clients (including self) with a
+    /// matching tuned radio, for DCS outbound state. All zero when the
+    /// server disables `SHOW_TUNED_COUNT`. Counts only — no peer
+    /// frequencies or positions leave this layer.
+    pub tuned_counts: [i32; srs_client::RADIO_COUNT],
+}
+
+/// Count roster clients tuned to each of our slots: a peer counts for
+/// slot `i` when any of its radios matches ours in modulation and in
+/// frequency within the upstream 500 Hz tolerance. `handle` maps a
+/// peer JSON value to its radios array (kept injectable for tests).
+fn tuned_counts(
+    own: &[srs_client::Radio; srs_client::RADIO_COUNT],
+    peers: &std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
+    show: bool,
+) -> [i32; srs_client::RADIO_COUNT] {
+    let mut counts = [0i32; srs_client::RADIO_COUNT];
+    if !show {
+        return counts;
+    }
+    for peer in peers.values() {
+        let Some(radios) = peer
+            .get("RadioInfo")
+            .and_then(|info| info.get("radios"))
+            .and_then(|radios| radios.as_array())
+        else {
+            continue;
+        };
+        for (slot, radio) in own.iter().enumerate() {
+            if radio.modulation == srs_protocol::voice::Modulation::DISABLED {
+                continue;
+            }
+            let tuned = radios.iter().any(|candidate| {
+                let modulation = candidate
+                    .get("modulation")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u8::try_from(value).ok());
+                let freq = candidate.get("freq").and_then(serde_json::Value::as_f64);
+                modulation == Some(radio.modulation.0)
+                    && freq.is_some_and(|hz| srs_core::frequency_matches(hz, radio.frequency_hz))
+            });
+            if tuned {
+                counts[slot] = counts[slot].saturating_add(1);
+            }
+        }
+    }
+    counts
 }
 /// Strip control and bidi-formatting characters and cap the length, for any
 /// name shown in the UI (peer-supplied or local). Keep the rejected set in
@@ -58,6 +105,24 @@ pub fn display_name(value: &str) -> String {
 }
 impl SessionDetails {
     pub fn read(session: &Session) -> Self {
+        let policy: [Option<bool>; POLICY_KEYS.len()] = POLICY_KEYS.map(|key| {
+            session
+                .settings()
+                .get(key)
+                .and_then(|value| match value.trim() {
+                    v if v.eq_ignore_ascii_case("true") => Some(true),
+                    v if v.eq_ignore_ascii_case("false") => Some(false),
+                    _ => None,
+                })
+        });
+        // Upstream default for SHOW_TUNED_COUNT is true; only an
+        // explicit false hides counts.
+        let show_tuned = POLICY_KEYS
+            .iter()
+            .position(|key| *key == "SHOW_TUNED_COUNT")
+            .and_then(|index| policy.get(index).copied())
+            .flatten()
+            != Some(false);
         Self {
             version: display_name(session.server_version().unwrap_or_default()),
             coalition: match session.state() {
@@ -83,26 +148,55 @@ impl SessionDetails {
                         .map(|n| n as u8),
                 })
                 .collect(),
-            policy: POLICY_KEYS.map(|key| {
-                session
-                    .settings()
-                    .get(key)
-                    .and_then(|value| match value.trim() {
-                        v if v.eq_ignore_ascii_case("true") => Some(true),
-                        v if v.eq_ignore_ascii_case("false") => Some(false),
-                        _ => None,
-                    })
-            }),
+            policy,
             retransmission_limit: session
                 .settings()
                 .get("RETRANSMISSION_NODE_LIMIT")
                 .and_then(|s| s.trim().parse().ok()),
+            tuned_counts: tuned_counts(session.radios(), session.clients(), show_tuned),
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tuned_counts_match_modulation_and_frequency_and_respect_policy() {
+        use srs_protocol::voice::Modulation;
+        let mut own = srs_client::disabled_radios();
+        own[1] = srs_client::Radio::tuned(251_000_000.0, Modulation::AM);
+        own[2] = srs_client::Radio::tuned(252_000_000.0, Modulation::FM);
+        let peer = |freq: f64, modulation: u64| serde_json::json!({"RadioInfo": {"radios": [{"freq": freq, "modulation": modulation}]}});
+        let mut peers = std::collections::BTreeMap::new();
+        peers.insert(
+            "a".to_string(),
+            peer(251_000_400.0, 0).as_object().unwrap().clone(),
+        );
+        peers.insert(
+            "b".to_string(),
+            peer(251_000_000.0, 1).as_object().unwrap().clone(),
+        );
+        peers.insert(
+            "c".to_string(),
+            peer(252_000_000.0, 1).as_object().unwrap().clone(),
+        );
+        peers.insert(
+            "d".to_string(),
+            serde_json::json!({"Name": "no radios"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let counts = tuned_counts(&own, &peers, true);
+        assert_eq!(counts[1], 1, "only peer a (AM within 500 Hz)");
+        assert_eq!(counts[2], 1, "only peer c (FM exact)");
+        assert_eq!(counts.iter().sum::<i32>(), 2);
+        assert_eq!(
+            tuned_counts(&own, &peers, false),
+            [0; srs_client::RADIO_COUNT],
+            "SHOW_TUNED_COUNT=false zeroes every count"
+        );
+    }
     #[test]
     fn untrusted_names_cannot_insert_lines_or_bidi_overrides_and_are_bounded() {
         assert_eq!(display_name("Alpha\n\t\u{202e}Bravo\u{2066}"), "AlphaBravo");

@@ -1045,3 +1045,26 @@ async fn tx_tones_are_audible_locally_without_rx_audio() {
     );
     h.stop().await;
 }
+
+#[tokio::test]
+async fn status_reports_transmitting_radio_and_receiving_marks() {
+    let mut h = Harness::new(false).await;
+    assert_eq!(h.status.borrow().transmitting_radio, None);
+    h.press().await;
+    assert_eq!(h.status.borrow().transmitting_radio, Some(1));
+    h.owner.as_mut().unwrap().release().unwrap();
+    h.phase(Phase::Receiving).await;
+    assert_eq!(h.status.borrow().transmitting_radio, None);
+    // A decoded frame on radio 1 stamps its receive mark.
+    h.remote_frame(1, b'A').await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while h.status.borrow().receiving[1].at_ms == 0 && std::time::Instant::now() < deadline {
+        let mut pcm = [0f32; 480];
+        h.output.process(&mut pcm, Instant::now().into_std());
+        sleep(Duration::from_millis(20)).await;
+    }
+    let mark = h.status.borrow().receiving[1];
+    assert!(mark.at_ms > 0, "receive mark stamped");
+    assert!(!mark.secondary, "primary-frequency frame is not secondary");
+    h.stop().await;
+}

@@ -86,12 +86,25 @@ pub struct SpeakerInfo {
     pub radio: u8,
     pub frequency_hz: u64,
 }
+/// Last decoded reception on one radio: Unix-epoch millis of the mix
+/// tick plus whether that frame arrived on guard (secondary). Zero
+/// millis means never received. Consumed by the DCS outbound state
+/// serializer (`srs-dcs`); not a wall-clock guarantee for display.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ReceiveMark {
+    pub at_ms: u64,
+    pub secondary: bool,
+}
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Status {
     pub phase: Phase,
     pub sent_frames: u64,
     pub mixed_frames: u64,
     pub last_speaker: Option<SpeakerInfo>,
+    /// Slot currently transmitting (manual or VOX), if any.
+    pub transmitting_radio: Option<u8>,
+    /// Last decoded reception per radio (see `ReceiveMark`).
+    pub receiving: [ReceiveMark; srs_client::RADIO_COUNT],
     /// Mix ticks containing decoded voice per radio, including muted input.
     /// Several speakers on one radio in the same tick increment it only once.
     pub received_frames: [u64; srs_client::RADIO_COUNT],
@@ -243,6 +256,7 @@ impl Worker<'_> {
         }
         self.playback.flush()?;
         self.stats.phase = Phase::Receiving;
+        self.stats.transmitting_radio = None;
         self.publish();
         Ok(())
     }
@@ -379,6 +393,7 @@ impl Worker<'_> {
                         .as_mut()
                         .ok_or(VoiceError::NotReady)?
                         .press_ptt(radio)?;
+                    self.stats.transmitting_radio = Some(radio as u8);
                     self.permit = Some(self.capture.begin(now.into_std())?);
                     encoder.reset()?;
                     self.stats.phase = Phase::Transmitting;
@@ -506,6 +521,7 @@ impl Worker<'_> {
                     {
                         self.vox_permit = None;
                         self.permit = Some(self.capture.begin(now.into_std())?);
+                        self.stats.transmitting_radio = Some(intent.selected as u8);
                         self.vox_tx = true;
                         vox_until = now + Duration::from_millis(u64::from(vox_settings.hold_ms));
                         self.stats.phase = Phase::Transmitting;
@@ -546,9 +562,17 @@ impl Worker<'_> {
                     voice.poll_mix(&mut pcm[0])?
                 };
                 if voice.authorization_revision()? == authorization {
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
                     for (slot, count) in self.stats.received_frames.iter_mut().enumerate() {
                         if mix.received_radios & (1 << slot) != 0 {
                             *count = count.saturating_add(1);
+                            self.stats.receiving[slot] = ReceiveMark {
+                                at_ms: now_ms,
+                                secondary: mix.last_secondary & (1 << slot) != 0,
+                            };
                         }
                     }
                     if let Some(sp) = mix.last_speaker {

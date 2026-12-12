@@ -219,6 +219,9 @@ pub struct Mix {
     /// Subset of `received_radios` whose decoded frame carried a nonzero
     /// simulated-encryption key (upstream KY58 tone condition).
     pub received_encrypted: u16,
+    /// Per received radio, whether its last decoded frame this tick
+    /// arrived on the guard (secondary) frequency. Last frame wins.
+    pub last_secondary: u16,
     /// Last decoded speaker this tick, if any (concealed PLC frames excluded).
     pub last_speaker: Option<SpeakerTransmission>,
 }
@@ -408,6 +411,11 @@ impl VoiceConnection {
                 mix.audible_speakers += usize::from(gain > 0);
                 if frame.kind == FrameKind::Decoded {
                     mix.received_radios |= 1 << frame.metadata.radio;
+                    if frame.metadata.secondary {
+                        mix.last_secondary |= 1 << frame.metadata.radio;
+                    } else {
+                        mix.last_secondary &= !(1 << frame.metadata.radio);
+                    }
                     if frame.metadata.encrypted {
                         mix.received_encrypted |= 1 << frame.metadata.radio;
                     }
