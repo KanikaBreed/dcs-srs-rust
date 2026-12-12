@@ -50,6 +50,8 @@ pub struct Config {
     pub monitor: Monitor,
     pub master: srs_toc::MasterLevels,
     pub vox: srs_toc::VoxSettings,
+    /// Apply the server's EAM radio preset at login when offered.
+    pub allow_server_preset: bool,
     pub retry: bool,
 }
 impl Config {
@@ -78,6 +80,7 @@ impl Config {
             monitor: DEFAULT_MONITOR,
             master: srs_toc::MasterLevels::default(),
             vox: srs_toc::VoxSettings::default(),
+            allow_server_preset: true,
             retry: false,
         })
     }
@@ -370,14 +373,38 @@ async fn connected(
             Problem::Authenticate
         }
     })?;
-    // Validate the prepared radios against current server policy before audio opens.
-    session.set_radios(config.radios).await.map_err(|e| {
+    // Server EAM preset auto-apply (upstream StartExternalAWACSModeLoop
+    // semantics): when allowed, the server's preset replaces the prepared
+    // radios for this connection. A preset rejected by current server
+    // policy locally (PolicyDenied/InvalidRadio) falls back to the
+    // prepared radios; network errors remain terminal.
+    let preset_error = |e: srs_client::Error| {
         if network(e) {
             Problem::Network
         } else {
             Problem::Radio
         }
-    })?;
+    };
+    if config.allow_server_preset
+        && let Some(preset) = session.server_eam_preset()
+    {
+        match session.set_radios(preset.clone()).await {
+            Ok(()) => config.radios = preset,
+            Err(srs_client::Error::PolicyDenied | srs_client::Error::InvalidRadio) => {
+                session
+                    .set_radios(config.radios)
+                    .await
+                    .map_err(preset_error)?;
+            }
+            Err(e) => return Err(preset_error(e)),
+        }
+    } else {
+        // Validate the prepared radios against current server policy before audio opens.
+        session
+            .set_radios(config.radios)
+            .await
+            .map_err(preset_error)?;
+    }
     let mut capture = Input::open(&config.input).map_err(|_| Problem::Device)?;
     let mut playback = Output::open(&config.output).map_err(|_| Problem::Device)?;
     capture.start().map_err(|_| Problem::Device)?;

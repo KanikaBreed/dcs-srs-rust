@@ -266,6 +266,7 @@ impl App {
             agc_target_db: ui.get_agc_target().round().clamp(-24.0, -3.0) as i8,
             denoise_enabled: ui.get_denoise_enabled(),
             denoise_attenuation_db: ui.get_denoise_attenuation().round().clamp(-60.0, 0.0) as i8,
+            allow_server_eam_preset: ui.get_allow_server_preset(),
         }
     }
     fn stop_background(&mut self, ui: &MainWindow) {
@@ -633,6 +634,7 @@ impl App {
             config.monitor = self.monitor;
             config.master = self.master_levels(ui);
             config.vox = self.vox(ui);
+            config.allow_server_preset = ui.get_allow_server_preset();
             config.retry = ui.get_retry();
             Handle::start(
                 config,
@@ -944,6 +946,7 @@ impl App {
                     ui.set_agc_target(f32::from(prefs.agc_target_db));
                     ui.set_denoise_enabled(prefs.denoise_enabled);
                     ui.set_denoise_attenuation(f32::from(prefs.denoise_attenuation_db));
+                    ui.set_allow_server_preset(prefs.allow_server_eam_preset);
                     if let Some(handle) = &self.handle {
                         handle.master.send_replace(self.master_levels(ui));
                         handle.vox.send_replace(self.vox(ui));
