@@ -18,33 +18,32 @@ use tokio::time::Instant;
 pub const MAX_SPEAKERS: usize = 16;
 pub const MAX_GLOBAL_FREQUENCIES: usize = 64;
 const PACKET_MAX_AGE: Duration = Duration::from_millis(120);
-/// Discrete local headphone routing. Both preserves full gain in each channel.
-/// Mono playout ignores routing so all radios retain their existing mono level.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Routing {
-    #[default]
-    Both,
-    Left,
-    Right,
-}
 /// Local receive level only; never serialized onto the SRS control/voice wire.
+/// `pan` is -100 (full left) .. 0 (center, full gain in each channel) .. 100
+/// (full right), applied as a linear taper in the stereo mix. Mono playout
+/// ignores pan so all radios retain their existing mono level.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RadioLevel {
     percent: u8,
     muted: bool,
-    routing: Routing,
+    pan: i16,
+}
+impl Default for RadioLevel {
+    fn default() -> Self {
+        Self::FULL
+    }
 }
 impl RadioLevel {
     pub const FULL: Self = Self {
         percent: 100,
         muted: false,
-        routing: Routing::Both,
+        pan: 0,
     };
     pub fn new(percent: u8, muted: bool) -> Option<Self> {
         (percent <= 100).then_some(Self {
             percent,
             muted,
-            routing: Routing::Both,
+            pan: 0,
         })
     }
     pub fn percent(self) -> u8 {
@@ -53,12 +52,22 @@ impl RadioLevel {
     pub fn muted(self) -> bool {
         self.muted
     }
-    pub const fn with_routing(mut self, routing: Routing) -> Self {
-        self.routing = routing;
+    pub fn with_pan(mut self, pan: i16) -> Self {
+        self.pan = pan.clamp(-100, 100);
         self
     }
-    pub const fn routing(self) -> Routing {
-        self.routing
+    pub const fn pan(self) -> i16 {
+        self.pan
+    }
+    /// Per-channel taper percent for stereo channel 0 (left) / 1 (right).
+    fn taper(self, channel: usize) -> i32 {
+        if channel == 0 && self.pan > 0 {
+            100 - i32::from(self.pan)
+        } else if channel == 1 && self.pan < 0 {
+            100 + i32::from(self.pan)
+        } else {
+            100
+        }
     }
     fn gain(self) -> i32 {
         if self.muted {
@@ -236,9 +245,9 @@ impl VoiceConnection {
     pub fn poll_mix(&mut self, pcm: &mut [i16; OUTPUT_SAMPLES]) -> Result<Mix, VoiceError> {
         self.mix_channels(std::array::from_mut(pcm))
     }
-    /// Planar stereo output. Both routes at full gain to each ear; Left/Right
-    /// route only to that ear. This is discrete routing, not upstream's continuous
-    /// half-gain-center balance law. Decoding and RX accounting happen once.
+    /// Planar stereo output. Per-radio pan tapers the opposite channel
+    /// linearly (center = full gain both ears, extremes = one ear only).
+    /// Decoding and RX accounting happen once.
     pub fn poll_stereo(&mut self, pcm: &mut [[i16; OUTPUT_SAMPLES]; 2]) -> Result<Mix, VoiceError> {
         self.mix_channels(pcm)
     }
@@ -282,13 +291,13 @@ impl VoiceConnection {
                     }
                 }
                 for (channel, sum) in sum.iter_mut().enumerate() {
-                    if CHANNELS == 1
-                        || level.routing == Routing::Both
-                        || (channel == 0 && level.routing == Routing::Left)
-                        || (channel == 1 && level.routing == Routing::Right)
-                    {
+                    // Mono ignores pan (full gain); stereo tapers per pan.
+                    // Pre-divide by the taper percent so i32 sums cannot
+                    // overflow with the extra factor (final /100 below).
+                    let taper = if CHANNELS == 1 { 100 } else { level.taper(channel) };
+                    if taper > 0 {
                         for (total, sample) in sum.iter_mut().zip(decoded) {
-                            *total += i32::from(sample) * gain;
+                            *total += i32::from(sample) * gain * taper / 100;
                         }
                     }
                 }
