@@ -1847,11 +1847,15 @@ mod tests {
                     ui.invoke_pointer_input(0);
                     *step = 34;
                 }
-                34 if ui.get_phase() != 3 => {
+                34 if ui.get_phase() != 3 && at.elapsed() >= Duration::from_millis(200) => {
                     // The step-33 press may have landed in the post-stall
                     // quiet window, where presses are discarded by design;
                     // re-issue release+press until TX actually enters
-                    // instead of waiting on a single shot forever.
+                    // instead of waiting on a single shot forever. Retries
+                    // are spaced past the 150 ms freshness window: events
+                    // during quiet refresh it, so tighter retries would
+                    // keep quiet (and press suppression) alive forever.
+                    at = Instant::now();
                     ui.invoke_pointer_input(1);
                     ui.invoke_pointer_input(0);
                 }
