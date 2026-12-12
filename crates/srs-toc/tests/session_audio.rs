@@ -6,7 +6,7 @@ use srs_device::bridge::{
     CaptureCallback, PlaybackCallback, StopSignal, capture_bridge, playback_bridge,
 };
 use srs_protocol::voice::{ClientId, Frequency, Modulation, VoicePacket};
-use srs_toc::{Controller, Error, Phase, Status, VoxSettings};
+use srs_toc::{Controller, Error, MasterLevels, Phase, Status, VoxSettings};
 use std::{net::SocketAddr, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -882,5 +882,49 @@ async fn vox_triggers_on_loud_frames_holds_then_releases() {
     h.feed(8).await;
     sleep(Duration::from_millis(100)).await;
     assert!(h.udp.try_recv_from(&mut byte).is_err());
+    h.stop().await;
+}
+#[tokio::test]
+async fn rx_agc_boosts_quiet_speaker_toward_target() {
+    async fn collect_rms(h: &mut Harness, millis: u64) -> f64 {
+        let mut sum = 0.0f64;
+        let mut count = 0u64;
+        let mut pcm = [0f32; 480];
+        let mut elapsed = 0;
+        while elapsed < millis {
+            h.output.process(&mut pcm, Instant::now().into_std());
+            for s in &pcm {
+                sum += f64::from(*s) * f64::from(*s);
+                count += 1;
+            }
+            sleep(Duration::from_millis(10)).await;
+            elapsed += 10;
+        }
+        (sum / count as f64).sqrt()
+    }
+    let mut h = Harness::new(false).await;
+    // Baseline with AGC off (the default): quiet remote speaker passes at
+    // its own level (~-12 dBFS RMS).
+    for seq in 1..=4 {
+        h.remote_frame(seq, b'A').await;
+        sleep(Duration::from_millis(40)).await;
+    }
+    let baseline = collect_rms(&mut h, 200).await;
+    assert!(baseline > 0.05, "baseline rms {baseline}");
+    // Enable AGC toward -7 dBFS: the same speaker converges upward
+    // (+1 dB/frame slew), reaching roughly +4-5 dB after several frames.
+    h.owner
+        .as_mut()
+        .unwrap()
+        .set_master_levels(MasterLevels::new(100, 100, 0, true, -7, false, -30).unwrap());
+    for seq in 5..=12 {
+        h.remote_frame(seq, b'A').await;
+        sleep(Duration::from_millis(40)).await;
+    }
+    let boosted = collect_rms(&mut h, 200).await;
+    assert!(
+        boosted > baseline * 1.3,
+        "AGC should boost quiet speaker: baseline {baseline} boosted {boosted}"
+    );
     h.stop().await;
 }

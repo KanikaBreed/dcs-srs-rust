@@ -98,6 +98,14 @@ pub struct Preferences {
     pub vox_threshold_db: i8,
     /// VOX hold time in milliseconds after the last loud frame (0..=3000).
     pub vox_hold_ms: u16,
+    /// Receive automatic gain control enabled.
+    pub rx_agc_enabled: bool,
+    /// AGC target RMS level in dBFS (-24..=-3).
+    pub agc_target_db: i8,
+    /// Microphone noise gate enabled.
+    pub denoise_enabled: bool,
+    /// Gate attenuation in dB (-60..=0).
+    pub denoise_attenuation_db: i8,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -114,6 +122,10 @@ impl Default for Preferences {
             vox_enabled: false,
             vox_threshold_db: -45,
             vox_hold_ms: 300,
+            rx_agc_enabled: false,
+            agc_target_db: -7,
+            denoise_enabled: false,
+            denoise_attenuation_db: -30,
         }
     }
 }
@@ -128,7 +140,7 @@ pub struct Data {
 impl Default for Data {
     fn default() -> Self {
         Self {
-            version: 7,
+            version: 8,
             servers: vec![],
             presets: vec![],
             preferences: Preferences::default(),
@@ -268,8 +280,10 @@ impl Data {
             let mut seen = std::collections::HashSet::new();
             names.into_iter().all(|name| seen.insert(name))
         }
-        self.version == 7
+        self.version == 8
             && self.preferences.ptt_key <= 12
+            && (-24..=-3).contains(&self.preferences.agc_target_db)
+            && (-60..=0).contains(&self.preferences.denoise_attenuation_db)
             && (-60..=-10).contains(&self.preferences.vox_threshold_db)
             && self.preferences.vox_hold_ms <= 3000
             && self.preferences.mic_gain <= 200
@@ -514,6 +528,49 @@ impl From<LegacyV6Preferences> for Preferences {
         }
     }
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV7 {
+    version: u32,
+    servers: Vec<Server>,
+    presets: Vec<Preset>,
+    preferences: LegacyV7Preferences,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV7Preferences {
+    ptt_key: u8,
+    background_mode: u8,
+    background_key: u8,
+    background_modifiers: u8,
+    joystick_guid: String,
+    joystick_button: u8,
+    mic_gain: u16,
+    output_gain: u16,
+    balance: i16,
+    vox_enabled: bool,
+    vox_threshold_db: i8,
+    vox_hold_ms: u16,
+}
+impl From<LegacyV7Preferences> for Preferences {
+    fn from(old: LegacyV7Preferences) -> Self {
+        Self {
+            ptt_key: old.ptt_key,
+            background_mode: old.background_mode,
+            background_key: old.background_key,
+            background_modifiers: old.background_modifiers,
+            joystick_guid: old.joystick_guid,
+            joystick_button: old.joystick_button,
+            mic_gain: old.mic_gain,
+            output_gain: old.output_gain,
+            balance: old.balance,
+            vox_enabled: old.vox_enabled,
+            vox_threshold_db: old.vox_threshold_db,
+            vox_hold_ms: old.vox_hold_ms,
+            ..Self::default()
+        }
+    }
+}
 fn file_version(bytes: &[u8]) -> Option<u32> {
     #[derive(Deserialize)]
     struct Header {
@@ -536,7 +593,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 7,
+                version: 8,
                 preferences: Preferences::default(),
                 servers: old.servers,
                 presets: old
@@ -565,7 +622,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 7,
+                version: 8,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: Preferences::default(),
@@ -577,7 +634,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 7,
+                version: 8,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -589,7 +646,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 7,
+                version: 8,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -601,7 +658,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 7,
+                version: 8,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -613,13 +670,25 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 7,
+                version: 8,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
             }
         }
-        7 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
+        7 => {
+            let old: LegacyV7 = serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?;
+            if old.version != 7 {
+                return Err(StoreError::Invalid);
+            }
+            Data {
+                version: 8,
+                servers: old.servers,
+                presets: old.presets,
+                preferences: old.preferences.into(),
+            }
+        }
+        8 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
         _ => return Err(StoreError::Invalid),
     };
     if !data.valid() {
@@ -678,12 +747,12 @@ impl Store {
         if read(&self.path)? != self.expected {
             return Err(StoreError::Conflict);
         }
-        // One-time backup of a legacy file before its first v7 rewrite, so a
+        // One-time backup of a legacy file before its first v8 rewrite, so a
         // future migration mis-decode can be recovered from the original
         // bytes. Written create-new: never overwrites an earlier backup.
         if let Some(old) = &self.expected
             && let Some(version) = file_version(old)
-            && version < 7
+            && version < 8
         {
             let backup = self.path.with_extension(format!("json.v{version}.bak"));
             let mut options = OpenOptions::new();
@@ -1255,7 +1324,7 @@ mod tests {
             .unwrap();
         s.save(data).unwrap();
         let data = store(path.clone()).load().unwrap();
-        assert_eq!(data.version, 7);
+        assert_eq!(data.version, 8);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -1304,8 +1373,12 @@ mod tests {
         prefs.remove("vox_enabled");
         prefs.remove("vox_threshold_db");
         prefs.remove("vox_hold_ms");
+        prefs.remove("rx_agc_enabled");
+        prefs.remove("agc_target_db");
+        prefs.remove("denoise_enabled");
+        prefs.remove("denoise_attenuation_db");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 7);
+        assert_eq!(data.version, 8);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -1325,10 +1398,14 @@ mod tests {
         prefs.remove("vox_enabled");
         prefs.remove("vox_threshold_db");
         prefs.remove("vox_hold_ms");
+        prefs.remove("rx_agc_enabled");
+        prefs.remove("agc_target_db");
+        prefs.remove("denoise_enabled");
+        prefs.remove("denoise_attenuation_db");
         prefs.insert("mic_gain".into(), 150.into());
         prefs.insert("balance".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 7);
+        assert_eq!(data.version, 8);
         assert_eq!(
             (
                 data.preferences.vox_enabled,
@@ -1342,6 +1419,38 @@ mod tests {
             (150, -30),
             "v6 master gains are preserved"
         );
+    }
+    #[test]
+    fn v7_migrates_to_v8_with_default_dsp_and_preserved_vox() {
+        let mut old = serde_json::to_value(example()).unwrap();
+        old["version"] = 7.into();
+        let prefs = old["preferences"].as_object_mut().unwrap();
+        prefs.remove("rx_agc_enabled");
+        prefs.remove("agc_target_db");
+        prefs.remove("denoise_enabled");
+        prefs.remove("denoise_attenuation_db");
+        prefs.insert("vox_enabled".into(), true.into());
+        prefs.insert("vox_threshold_db".into(), (-30).into());
+        let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(data.version, 8);
+        assert_eq!(
+            (
+                data.preferences.rx_agc_enabled,
+                data.preferences.agc_target_db,
+                data.preferences.denoise_enabled,
+                data.preferences.denoise_attenuation_db
+            ),
+            (false, -7, false, -30)
+        );
+        assert_eq!(
+            (
+                data.preferences.vox_enabled,
+                data.preferences.vox_threshold_db
+            ),
+            (true, -30),
+            "v7 VOX settings are preserved"
+        );
+        assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
     }
     #[test]
     fn worker_joins_with_unread_result() {

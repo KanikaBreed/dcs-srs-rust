@@ -76,6 +76,10 @@ export component MainWindow inherits Window {
     in-out property<bool> vox-enabled: false;
     in-out property<float> vox-threshold: -45;
     in-out property<float> vox-hold: 300;
+    in-out property<bool> rx-agc-enabled: false;
+    in-out property<float> agc-target: -7;
+    in-out property<bool> denoise-enabled: false;
+    in-out property<float> denoise-attenuation: -30;
     in property<[string]> joysticks;
     in property<bool> background-enabled;
     in property<int> background-state;
@@ -433,6 +437,23 @@ export component MainWindow inherits Window {
                     }
                     Label { text: Strings.vox-help; wrap: word-wrap; }
                 }
+                CheckBox { text: Strings.rx-agc; checked <=> root.rx-agc-enabled; toggled => { root.master-action(); } }
+                if root.rx-agc-enabled: HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.agc-target; vertical-alignment: center; }
+                    Slider { minimum: -24; maximum: -3; step: 1; value <=> root.agc-target; accessible-label: Strings.agc-target;
+                        changed(value) => { root.master-action(); }
+                    }
+                    Label { text: Strings.decibels(round(root.agc-target)); vertical-alignment: center; }
+                }
+                CheckBox { text: Strings.denoise; checked <=> root.denoise-enabled; toggled => { root.master-action(); } }
+                if root.denoise-enabled: HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.denoise-attenuation; vertical-alignment: center; }
+                    Slider { minimum: -60; maximum: 0; step: 1; value <=> root.denoise-attenuation; accessible-label: Strings.denoise-attenuation;
+                        changed(value) => { root.master-action(); }
+                    }
+                    Label { text: Strings.decibels(round(root.denoise-attenuation)); vertical-alignment: center; }
+                }
+                Label { text: Strings.dsp-help; wrap: word-wrap; }
                 Label { text: root.storage-status == 0 ? (root.controls-saved ? Strings.controls-saved : Strings.controls-unsaved) : Strings.storage(root.storage-status); wrap: word-wrap; }
             } }
         }

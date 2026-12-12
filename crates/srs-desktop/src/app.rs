@@ -215,6 +215,10 @@ impl App {
             Self::gain_percent(ui.get_mic_gain()),
             Self::gain_percent(ui.get_output_gain()),
             ui.get_balance().round().clamp(-100.0, 100.0) as i16,
+            ui.get_rx_agc_enabled(),
+            ui.get_agc_target().round().clamp(-24.0, -3.0) as i8,
+            ui.get_denoise_enabled(),
+            ui.get_denoise_attenuation().round().clamp(-60.0, 0.0) as i8,
         )
         .unwrap_or_default()
     }
@@ -258,6 +262,10 @@ impl App {
             vox_enabled: ui.get_vox_enabled(),
             vox_threshold_db: ui.get_vox_threshold().round().clamp(-60.0, -10.0) as i8,
             vox_hold_ms: ui.get_vox_hold().round().clamp(0.0, 3000.0) as u16,
+            rx_agc_enabled: ui.get_rx_agc_enabled(),
+            agc_target_db: ui.get_agc_target().round().clamp(-24.0, -3.0) as i8,
+            denoise_enabled: ui.get_denoise_enabled(),
+            denoise_attenuation_db: ui.get_denoise_attenuation().round().clamp(-60.0, 0.0) as i8,
         }
     }
     fn stop_background(&mut self, ui: &MainWindow) {
@@ -932,6 +940,10 @@ impl App {
                     ui.set_vox_enabled(prefs.vox_enabled);
                     ui.set_vox_threshold(f32::from(prefs.vox_threshold_db));
                     ui.set_vox_hold(f32::from(prefs.vox_hold_ms));
+                    ui.set_rx_agc_enabled(prefs.rx_agc_enabled);
+                    ui.set_agc_target(f32::from(prefs.agc_target_db));
+                    ui.set_denoise_enabled(prefs.denoise_enabled);
+                    ui.set_denoise_attenuation(f32::from(prefs.denoise_attenuation_db));
                     if let Some(handle) = &self.handle {
                         handle.master.send_replace(self.master_levels(ui));
                         handle.vox.send_replace(self.vox(ui));
