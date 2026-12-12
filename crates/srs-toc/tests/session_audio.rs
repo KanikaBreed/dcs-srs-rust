@@ -314,6 +314,18 @@ async fn received_speakers_mix_and_policy_revocation_flushes_partial_playback() 
     })
     .await
     .unwrap();
+    let speaker = h
+        .status
+        .borrow()
+        .last_speaker
+        .expect("last speaker recorded");
+    assert!(
+        &speaker.id == b"AAAAAAAAAAAAAAAAAAAAAA" || &speaker.id == b"BBBBBBBBBBBBBBBBBBBBBB",
+        "unexpected speaker id {:?}",
+        String::from_utf8_lossy(&speaker.id)
+    );
+    assert_eq!(speaker.radio, 1);
+    assert_eq!(speaker.frequency_hz, 251_000_000);
     let mut pcm = [0f32; 480];
     h.output.process(&mut pcm, Instant::now().into_std());
     assert!(pcm.iter().any(|n| n.abs() > 0.05));

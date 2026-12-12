@@ -73,6 +73,7 @@ export component MainWindow inherits Window {
     in-out property<float> mic-gain: 100;
     in-out property<float> output-gain: 100;
     in-out property<float> balance: 0;
+    in property<string> transmitter;
     in-out property<bool> vox-enabled: false;
     in-out property<float> vox-threshold: -45;
     in-out property<float> vox-hold: 300;
@@ -546,6 +547,7 @@ export component MainWindow inherits Window {
             }
         }
         Label { text: root.background-enabled ? (root.background-state == 2 ? Strings.background-active : Strings.background-status(root.background-state)) : Strings.ptt-help; horizontal-alignment: center; wrap: word-wrap; }
+        if root.transmitter != "": Label { text: Strings.last-transmitter(root.transmitter); horizontal-alignment: center; wrap: word-wrap; }
         Text { text: Strings.problem(root.problem); color: Theme.error; wrap: word-wrap; min-height: 38px; }
         HorizontalLayout {
             Label { text: Strings.counters(root.sent, root.received); }

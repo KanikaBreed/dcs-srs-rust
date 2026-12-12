@@ -176,13 +176,24 @@ pub struct Playout {
     pub packet_number: u64,
     pub kind: FrameKind,
 }
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// Identity of the most recently played-out decoded speaker frame in a mix
+/// tick: who transmitted, on which local radio slot, at what frequency.
+/// The last such frame in the tick wins when several speakers are due.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpeakerTransmission {
+    pub speaker: ClientId,
+    pub radio: usize,
+    pub frequency_hz: f64,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Mix {
     pub speakers: usize,
     pub clipped_samples: usize,
     pub audible_speakers: usize,
     /// Radios with decoded network audio this tick, including muted radios; no PLC.
     pub received_radios: u16,
+    /// Last decoded speaker this tick, if any (concealed PLC frames excluded).
+    pub last_speaker: Option<SpeakerTransmission>,
 }
 struct Stream {
     speaker: ClientId,
@@ -238,7 +249,7 @@ impl VoiceConnection {
         for channel in pcm.iter_mut() {
             channel.fill(0);
         }
-        self.sync_receive()?;
+        let policy = self.sync_receive()?;
         let now = Instant::now().duration_since(self.receive.origin);
         let mut sum = [[0i32; OUTPUT_SAMPLES]; CHANNELS];
         let mut decoded = [0; OUTPUT_SAMPLES];
@@ -255,6 +266,20 @@ impl VoiceConnection {
                 mix.audible_speakers += usize::from(gain > 0);
                 if frame.kind == FrameKind::Decoded {
                     mix.received_radios |= 1 << frame.metadata.radio;
+                    if let Some(policy) = &policy {
+                        let radio = &policy.radios[frame.metadata.radio];
+                        let frequency_hz = if frame.metadata.secondary && radio.guard_hz > 10_000.0
+                        {
+                            radio.guard_hz
+                        } else {
+                            radio.frequency_hz
+                        };
+                        mix.last_speaker = Some(SpeakerTransmission {
+                            speaker: stream.speaker,
+                            radio: frame.metadata.radio,
+                            frequency_hz,
+                        });
+                    }
                 }
                 for (channel, sum) in sum.iter_mut().enumerate() {
                     if CHANNELS == 1

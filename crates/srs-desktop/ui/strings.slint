@@ -66,6 +66,7 @@ export global Strings {
     out property<string> disable: @tr("desktop.disable" => "Disable radio");
     out property<string> off: @tr("desktop.off" => "OFF");
     out property<string> background-ready: @tr("ptt.background-ready" => "BACKGROUND ARMED");
+    public pure function last-transmitter(text: string) -> string { @tr("radio.last-tx" => "Last transmission: {0}", text) }
     public pure function talk(key: int) -> string { key == 0 ? @tr("ptt.mouse-talk" => "HOLD TO TALK") : @tr("ptt.key-talk" => "HOLD TO TALK • F{0}", key) }
     out property<string> release: @tr("desktop.release" => "TRANSMITTING • Release to stop");
     public pure function arm(key: int) -> string { key == 0 ? @tr("ptt.mouse-arm" => "TAP & RELEASE THIS PAD TO ARM") : @tr("ptt.key-arm" => "TAP & RELEASE TO ARM • F{0} or this pad", key) }
