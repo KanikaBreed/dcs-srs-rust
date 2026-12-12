@@ -36,7 +36,7 @@ python3 scripts/test_stock_server.py
 python3 scripts/test_reference_codec.py --reference ../DCS-SRS-reference
 ```
 
-The stock-server runner requires Linux network namespaces as described in [SESSION.md](SESSION.md). It now runs `voice_probe` in the enabled-EAM scenario. Two Blue endpoints exchange 25 generated 700 Hz frames in each direction at 40 ms spacing; all frames must pass radio eligibility, ordered playout, and signal-energy checks without concealment. An opposing Red endpoint must receive no voice. An untuned Blue receiver must receive no voice, while tuning guard to the sender must restore reception. Wrong-key packets forwarded by the stock server must be rejected locally. EAM leave and TCP close invalidate held PTT/readiness.
+The stock-server runner requires Linux network namespaces as described in [SESSION.md](SESSION.md). It now runs `voice_probe` in the enabled-EAM scenario. Two Blue endpoints exchange 25 generated 700 Hz frames in each direction at 40 ms spacing; all frames must pass radio eligibility, ordered playout, and signal-energy checks without concealment. An opposing Red endpoint must receive no voice. An untuned Blue receiver must receive no voice, while tuning guard to the sender must restore reception. Wrong-key packets forwarded by the stock server must play locally as bounded encryption-failure noise, never as clear audio. EAM leave and TCP close invalidate held PTT/readiness.
 
 Before each playout decision, the probe drains up to 16 already-ready UDP events so a simultaneous timer wake does not synthesize concealment ahead of queued data. It still requires all 25 original frames, with no concealment or relaxed jitter bounds.
 

@@ -129,13 +129,14 @@ impl Policy {
     /// Choose the receiving radio for one packet copy by upstream's
     /// `SortRadioReceivingPriorities` weights (desktop
     /// `UDPClientAudioProcessor.cs` at d01f540c): decryptable +16, the
-    /// selected radio +8, nonzero local volume +4. Only decryptable,
-    /// unblocked (or intercom/MIDS/global) receptions are eligible
-    /// candidates here — as before, non-decryptable segments are dropped
-    /// rather than played as encryption-failure noise — so among
-    /// candidates the selected/volume weights decide. Ties keep packet
-    /// order (upstream's unstable sort leaves equal scores unspecified).
-    /// One copy per original speaker/frame.
+    /// selected radio +8, nonzero local volume +4. Unblocked (or
+    /// intercom/MIDS/global-exempt) matched receptions are candidates
+    /// decryptable or not: a clear segment always outranks a wrong-key
+    /// one (16 > 8+4), and when no segment is decryptable the winner
+    /// plays as deterministic encryption-failure noise in the mix,
+    /// matching upstream's `AddEncryptionFailureEffect` role. Ties keep
+    /// packet order (upstream's unstable sort leaves equal scores
+    /// unspecified). One copy per original speaker/frame.
     fn route(
         &self,
         packet: &ReceivedVoice,
@@ -159,13 +160,12 @@ impl Policy {
                 blocked,
             ) {
                 let modulation = self.radios[route.radio].modulation;
-                if route.decryptable
-                    && (blocked & (1 << route.radio) == 0
-                        || modulation == Modulation::INTERCOM
-                        || modulation == Modulation::MIDS
-                        || global)
+                if blocked & (1 << route.radio) == 0
+                    || modulation == Modulation::INTERCOM
+                    || modulation == Modulation::MIDS
+                    || global
                 {
-                    let mut score = 16u8;
+                    let mut score = u8::from(route.decryptable) * 16;
                     if route.radio == selected {
                         score += 8;
                     }
@@ -226,6 +226,33 @@ struct Stream {
     speaker: ClientId,
     last_received: Instant,
     buffer: JitterBuffer<Reception>,
+    /// Deterministic splitmix64 state for encryption-failure noise,
+    /// seeded from the speaker identity so replays are reproducible.
+    /// Advances only while noise is actually emitted for this stream.
+    noise_state: u64,
+}
+/// Next uniform sample in [-4096, 4096), upstream's ±1/8 full-scale
+/// encryption-failure noise amplitude (`RandomFloat` in
+/// `ClientAudioProvider.AddEncryptionFailureEffect`).
+fn noise_sample(state: &mut u64) -> i16 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (((z >> 40) & 0x1FFF) as i32 - 4096) as i16
+}
+fn noise_seed(speaker: &ClientId) -> u64 {
+    let bytes = speaker.as_bytes();
+    let mut seed = 0x243F_6A88_85A3_08D3u64;
+    for chunk in bytes.chunks(8) {
+        let mut value = 0u64;
+        for (index, byte) in chunk.iter().enumerate() {
+            value |= u64::from(*byte) << (8 * index);
+        }
+        seed = (seed ^ value.wrapping_mul(0x9E37_79B9_7F4A_7C15)).rotate_left(7);
+    }
+    seed | 1
 }
 /// Per-radio gain/pan actually applied by the mix, slewed toward the
 /// monitor target each tick so level changes ramp over ~2 frames (80 ms)
@@ -363,6 +390,18 @@ impl VoiceConnection {
                 .poll(now, &mut decoded)
                 .map_err(VoiceError::Codec)?
             {
+                if !frame.metadata.decryptable {
+                    // Matched on this radio but failed simulated
+                    // encryption: emit static at upstream's noise level
+                    // instead of the decoded speech (which stays sealed
+                    // to key holders), for decoded and concealed frames
+                    // alike. The frame still counts as speaker/RX
+                    // activity on this radio, as upstream's receiving
+                    // state does.
+                    for sample in decoded.iter_mut() {
+                        *sample = noise_sample(&mut stream.noise_state);
+                    }
+                }
                 mix.speakers += 1;
                 let level = self.receive.monitor[frame.metadata.radio];
                 let gain = level.gain();
@@ -499,6 +538,7 @@ impl VoiceConnection {
                 speaker: packet.original_client_id,
                 last_received: now,
                 buffer: JitterBuffer::new().map_err(VoiceError::Codec)?,
+                noise_state: noise_seed(&packet.original_client_id),
             });
             self.receive.streams.len() - 1
         };
@@ -561,6 +601,12 @@ impl VoiceConnection {
             .poll(now, pcm)
             .map_err(VoiceError::Codec)?
             .map(|frame| {
+                if !frame.metadata.decryptable {
+                    // Same encryption-failure static as the mix path.
+                    for sample in pcm.iter_mut() {
+                        *sample = noise_sample(&mut stream.noise_state);
+                    }
+                }
                 let gain = smoothed[frame.metadata.radio].gain;
                 for sample in pcm {
                     *sample = (f32::from(*sample) * gain / 100.0) as i16;
@@ -573,5 +619,32 @@ impl VoiceConnection {
                     kind: frame.kind,
                 }
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{noise_sample, noise_seed};
+    use srs_protocol::voice::ClientId;
+
+    #[test]
+    fn encryption_noise_is_bounded_and_reproducible_per_speaker() {
+        let speaker_a = ClientId::from_bytes(b"AAAAAAAAAAAAAAAAAAAAAA").unwrap();
+        let speaker_b = ClientId::from_bytes(b"BBBBBBBBBBBBBBBBBBBBBB").unwrap();
+        let mut a1 = noise_seed(&speaker_a);
+        let mut a2 = noise_seed(&speaker_a);
+        let mut b = noise_seed(&speaker_b);
+        assert_ne!(a1, 0);
+        let seq_a: Vec<i16> = (0..4096).map(|_| noise_sample(&mut a1)).collect();
+        let seq_a2: Vec<i16> = (0..4096).map(|_| noise_sample(&mut a2)).collect();
+        assert_eq!(seq_a, seq_a2, "same speaker seed replays identically");
+        assert!(seq_a.iter().all(|s| (-4096..4096).contains(s)));
+        let seq_b: Vec<i16> = (0..16).map(|_| noise_sample(&mut b)).collect();
+        assert_ne!(seq_a[..16], seq_b[..], "different speakers differ");
+        let rms = (seq_a.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / 4096.0).sqrt();
+        assert!(
+            (1800.0..3000.0).contains(&rms),
+            "uniform +/-4096 rms {rms} near 2365"
+        );
     }
 }

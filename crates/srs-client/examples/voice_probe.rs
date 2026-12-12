@@ -299,13 +299,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
     tx_voice.press_ptt(1)?;
     tx_voice.send_frame(&bytes[..len]).await?;
     let wrong_key = timeout(Duration::from_secs(3), next_voice(&mut rx_voice)).await??;
+    // Wrong-key audio is matched but must play as bounded static, never
+    // as the clear voice (peaks would reach 12000 for the clear sine).
     check(
-        rx_voice.buffer_voice(&wrong_key)? == QueueOutcome::Ineligible,
-        "wrong key reached clear-audio queue",
+        matches!(
+            rx_voice.buffer_voice(&wrong_key)?,
+            QueueOutcome::Queued | QueueOutcome::Resynchronized
+        ),
+        "wrong key did not queue for noise playout",
     )?;
+    let (_, noise, _) = timeout(Duration::from_secs(3), next_playout(&mut rx_voice)).await??;
     check(
-        rx_voice.audio_deadline()?.is_none(),
-        "retune retained guard backlog",
+        noise.iter().all(|s| s.unsigned_abs() <= 4096),
+        "wrong-key playout exceeded encryption-noise bounds",
     )?;
     tx.leave_eam().await?;
     check(!tx_voice.is_transmitting(), "EAM leave retained PTT")?;
@@ -316,7 +322,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     rx.close();
     check(!rx_voice.is_ready(), "TCP close retained UDP readiness")?;
     println!(
-        "PASS: generated Opus both directions, coalition/frequency isolation, guard playout, wrong-key filtering, PTT release, TCP-to-UDP invalidation; no devices opened"
+        "PASS: generated Opus both directions, coalition/frequency isolation, guard playout, wrong-key noise, PTT release, TCP-to-UDP invalidation; no devices opened"
     );
     Ok(())
 }

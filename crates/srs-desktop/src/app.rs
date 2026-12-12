@@ -2028,6 +2028,7 @@ mod tests {
                 }
                 171 if ui.get_armed() && !ui.get_editing() => {
                     ui.invoke_pointer_input(0);
+                    at = Instant::now();
                     *step = 18;
                 }
                 171 if at.elapsed() >= Duration::from_millis(200) => {
@@ -2035,6 +2036,13 @@ mod tests {
                     // during the quiet-input interval. Send a fresh release
                     // after that interval; never retry or resume a held press.
                     ui.invoke_pointer_input(1);
+                    at = Instant::now();
+                }
+                18 if at.elapsed() >= Duration::from_millis(200) && ui.get_phase() != 3 => {
+                    // Same dropped-calibration-press race as steps
+                    // 25/27/30: release and press cleanly, spaced out.
+                    ui.invoke_pointer_input(1);
+                    ui.invoke_pointer_input(0);
                     at = Instant::now();
                 }
                 18 if ui.get_phase() == 3 => {
@@ -2118,7 +2126,13 @@ mod tests {
                 29 if ui.get_ready() => {
                     ui.invoke_pointer_input(1);
                     ui.invoke_pointer_input(0);
+                    at = Instant::now();
                     *step = 30;
+                }
+                30 if at.elapsed() >= Duration::from_millis(200) && ui.get_phase() != 3 => {
+                    ui.invoke_pointer_input(1);
+                    ui.invoke_pointer_input(0);
+                    at = Instant::now();
                 }
                 30 if ui.get_phase() == 3 => {
                     relay.drop_connection();
