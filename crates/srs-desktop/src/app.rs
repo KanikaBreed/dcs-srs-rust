@@ -48,6 +48,7 @@ struct App {
     modifiers: bool,
     ctrl: bool,
     shift: bool,
+    alt: bool,
     details: srs_toc::observation::SessionDetails,
     pending: Option<u64>,
     pending_selection: Option<usize>,
@@ -206,6 +207,18 @@ impl App {
                 ui.set_diagnostic_active(false);
             }
         }
+    }
+    /// Frequency step result within the tunable band, else no-op. Upstream
+    /// steps validate per modulation (RadioCalculator); standalone we use
+    /// one documented band.
+    fn stepped_frequency(hz: f64, delta_hz: f64) -> Option<f64> {
+        let next = hz + delta_hz;
+        (next.is_finite() && (10_001.0..=3_000_000_000.0).contains(&next)).then_some(next)
+    }
+    /// Encryption key step clamped to upstream's 1..=252 range (no wrap).
+    fn stepped_enc_key(current: u8, delta: i32) -> Option<u8> {
+        let next = i32::from(current) + delta;
+        (1..=252).contains(&next).then_some(next as u8)
     }
     fn gain_percent(value: f32) -> u16 {
         value.round().clamp(0.0, 200.0) as u16
@@ -592,6 +605,103 @@ impl App {
             ui.set_selected(slot);
             self.editor(ui);
         }
+    }
+    /// Keyboard/button adjustment of the selected radio through the same
+    /// validated edit path as the editor fields. Disabled/intercom slots
+    /// ignore frequency/guard/encryption changes (upstream overlay-only
+    /// semantics); MIDS ignores encryption changes.
+    fn radio_action(&mut self, ui: &MainWindow, action: keyboard::RadioAction) {
+        use keyboard::RadioAction as Action;
+        let slot = ui.get_selected();
+        if !(1..=10).contains(&slot) {
+            return;
+        }
+        let slot = slot as usize;
+        let Some(radio) = self.radios.get(slot) else {
+            return;
+        };
+        let (frequency_hz, guard_hz, modulation, encryption_key) = (
+            radio.frequency_hz,
+            radio.guard_hz,
+            radio.modulation,
+            radio.encryption_key,
+        );
+        if modulation == Modulation::DISABLED || modulation == Modulation::INTERCOM {
+            return;
+        }
+        let change = match action {
+            Action::FreqUp(delta) | Action::FreqDown(delta) => {
+                let delta = if matches!(action, Action::FreqDown(_)) {
+                    -delta
+                } else {
+                    delta
+                };
+                let Some(hz) = Self::stepped_frequency(frequency_hz, delta) else {
+                    return;
+                };
+                RadioChange::Tune {
+                    slot,
+                    hz,
+                    modulation,
+                }
+            }
+            Action::ToggleGuard => {
+                if frequency_hz <= 10_000.0 {
+                    return;
+                }
+                let hz = if guard_hz > 10_000.0 {
+                    1.0
+                } else {
+                    frequency_hz
+                };
+                RadioChange::Guard { slot, hz }
+            }
+            Action::ToggleEncryption => {
+                if modulation == Modulation::MIDS {
+                    return;
+                }
+                let key = encryption_key.map(|_| None).unwrap_or(Some(1));
+                RadioChange::Key { slot, key }
+            }
+            Action::EncKeyUp | Action::EncKeyDown => {
+                if modulation == Modulation::MIDS {
+                    return;
+                }
+                let Some(current) = encryption_key else {
+                    return;
+                };
+                let delta = if matches!(action, Action::EncKeyUp) {
+                    1
+                } else {
+                    -1
+                };
+                let Some(key) = Self::stepped_enc_key(current, delta) else {
+                    return;
+                };
+                if key == current {
+                    return;
+                }
+                RadioChange::Key {
+                    slot,
+                    key: Some(key),
+                }
+            }
+        };
+        let result = self.apply_edit(ui, change.into(), None, None);
+        ui.set_problem(result.err().unwrap_or(Problem::None) as i32);
+    }
+    fn radio_button(&mut self, ui: &MainWindow, code: i32) {
+        use keyboard::RadioAction as Action;
+        let action = match code {
+            0 => Action::FreqDown(1e6),
+            1 => Action::FreqUp(1e6),
+            2 => Action::ToggleGuard,
+            3 => Action::ToggleEncryption,
+            4 => Action::EncKeyDown,
+            5 => Action::EncKeyUp,
+            _ => return,
+        };
+        self.radio_action(ui, action);
     }
     fn editor(&self, ui: &MainWindow) {
         if let Some(radio) = self.radios.get(ui.get_selected() as usize) {
@@ -1185,6 +1295,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         modifiers: false,
         ctrl: false,
         shift: false,
+        alt: false,
         details: srs_toc::observation::SessionDetails::default(),
         pending: None,
         pending_selection: None,
@@ -1236,6 +1347,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_vox_action, |state, window| {
         state.vox_action(&window);
+    });
+    callback!(on_radio_adjust, |state, window, code| {
+        state.radio_button(&window, code);
     });
     callback!(on_diagnostic_action, |state, window, action| {
         state.diagnostic_action(&window, action);
@@ -1312,6 +1426,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                     state.modifiers = !modifiers.state().is_empty();
                     state.ctrl = modifiers.state().control_key();
                     state.shift = modifiers.state().shift_key();
+                    state.alt = modifiers.state().alt_key();
                     if state.modifiers {
                         state.ptt.invalidate_foreground(Instant::now());
                         state.publish(&window);
@@ -1326,6 +1441,17 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                     is_synthetic,
                     ..
                 } => {
+                    if let Some(action) = keyboard::radio_action(
+                        &event.logical_key,
+                        state.ctrl,
+                        state.shift,
+                        state.alt,
+                    ) {
+                        if event.state == ElementState::Pressed && !event.repeat && !is_synthetic {
+                            state.radio_action(&window, action);
+                        }
+                        return EventResult::PreventDefault;
+                    }
                     if let Some(shortcut) =
                         keyboard::radio_shortcut(&event.logical_key, state.ctrl, state.shift)
                     {
@@ -1950,5 +2076,23 @@ mod device_tests {
         assert_eq!(device_id(&devices, 3), Err(Problem::Device));
         assert_eq!(device_id(&devices, -1), Err(Problem::Device));
         assert_eq!(device_id(&devices, 0).unwrap(), "default");
+    }
+}
+
+#[cfg(test)]
+mod pure_tests {
+    use super::App;
+
+    #[test]
+    fn frequency_and_key_steps_clamp_to_documented_bands() {
+        assert_eq!(App::stepped_frequency(251e6, 1e6), Some(252e6));
+        assert_eq!(App::stepped_frequency(251e6, -100e3), Some(250.9e6));
+        assert_eq!(App::stepped_frequency(10_001.0, -1.0), None);
+        assert_eq!(App::stepped_frequency(3e9, 1e6), None);
+        assert_eq!(App::stepped_frequency(f64::NAN, 1e6), None);
+        assert_eq!(App::stepped_enc_key(1, 1), Some(2));
+        assert_eq!(App::stepped_enc_key(252, 1), None);
+        assert_eq!(App::stepped_enc_key(1, -1), None);
+        assert_eq!(App::stepped_enc_key(7, -1), Some(6));
     }
 }

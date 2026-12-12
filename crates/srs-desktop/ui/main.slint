@@ -89,6 +89,7 @@ export component MainWindow inherits Window {
     callback background-action(int);
     callback master-action();
     callback vox-action();
+    callback radio-adjust(int);
     in property<bool> diagnostic-active;
     in property<int> diagnostic-mode;
     in property<int> diagnostic-state: -1;
@@ -295,6 +296,14 @@ export component MainWindow inherits Window {
                         text: root.radios[root.selected - 1].enabled ? root.radios[root.selected - 1].frequency + " MHz  " + root.radios[root.selected - 1].mode : Strings.off;
                         color: Theme.text; font-size: 30px; font-weight: 700;
                     }
+                    HorizontalLayout { spacing: 8px;
+                        Button { text: Strings.freq-down; enabled: root.can-edit; clicked => { root.radio-adjust(0); } }
+                        Button { text: Strings.freq-up; enabled: root.can-edit; clicked => { root.radio-adjust(1); } }
+                        Button { text: Strings.guard-toggle; enabled: root.can-edit; clicked => { root.radio-adjust(2); } }
+                        Button { text: Strings.enc-toggle; enabled: root.can-edit; clicked => { root.radio-adjust(3); } }
+                        Button { text: Strings.enc-dec; enabled: root.can-edit; clicked => { root.radio-adjust(4); } }
+                        Button { text: Strings.enc-inc; enabled: root.can-edit; clicked => { root.radio-adjust(5); } }
+                    }
                     ScrollView {
                     VerticalLayout { spacing: 14px;
                     VerticalLayout { spacing: 4px;
@@ -368,6 +377,7 @@ export component MainWindow inherits Window {
                 }
                 Label { text: Strings.controls-help; wrap: word-wrap; }
                 Label { text: Strings.radio-shortcuts-help; wrap: word-wrap; }
+                Label { text: Strings.radio-actions-help; wrap: word-wrap; }
                 Text { text: Strings.background-ptt; color: Theme.accent; font-weight: 700; }
                 HorizontalLayout { spacing: 12px;
                     ComboBox { model: [Strings.disabled, Strings.global-keyboard, Strings.joystick]; current-index <=> root.background-mode; accessible-label: Strings.background-ptt;
