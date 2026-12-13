@@ -38,6 +38,10 @@ struct App {
     intercom_generation: u64,
     /// Compact always-on-top radio strip (created hidden at setup).
     overlay: Option<OverlayWindow>,
+    /// Overlay hold-to-talk state (app-level, like intercom PTT):
+    /// while held, published intents press the selected radio.
+    overlay_ptt_held: bool,
+    overlay_generation: u64,
     background: Option<srs_input::Worker>,
     background_revision: u64,
     joysticks: Vec<srs_input::Device>,
@@ -414,7 +418,43 @@ impl App {
             }
         }
     }
+    /// Overlay hold-to-talk edges. Presses need the usual session
+    /// guards and a transmittable selected radio; releases are
+    /// always honored. Cleared with intercom on invalidate/focus
+    /// loss/hide, and by intent freshness on stalls.
+    fn overlay_ptt_event(&mut self, ui: &MainWindow, on: bool) {
+        if on {
+            let selected = ui.get_selected() as usize;
+            if self.transfer != 0
+                || self.pending.is_some()
+                || self.stopping
+                || !ui.get_ready()
+                || self
+                    .radios
+                    .get(selected)
+                    .is_none_or(|radio| radio.modulation == Modulation::DISABLED || radio.rx_only)
+            {
+                self.invalidate(ui);
+                return;
+            }
+            if !self.overlay_ptt_held {
+                self.overlay_ptt_held = true;
+                self.overlay_generation = self.overlay_generation.wrapping_add(1);
+                self.publish(ui);
+            }
+        } else if self.overlay_ptt_held {
+            self.release_overlay_ptt();
+            self.publish(ui);
+        }
+    }
+    fn release_overlay_ptt(&mut self) {
+        if self.overlay_ptt_held {
+            self.overlay_ptt_held = false;
+            self.overlay_generation = self.overlay_generation.wrapping_add(1);
+        }
+    }
     fn hide_overlay(&mut self, ui: &MainWindow) {
+        self.release_overlay_ptt();
         self.set_overlay_visible(false);
         ui.set_overlay(false);
         ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
@@ -836,6 +876,13 @@ impl App {
                     at: Instant::now(),
                     selected,
                 }
+            } else if self.overlay_ptt_held {
+                crate::input::Intent {
+                    generation: self.overlay_generation,
+                    radio: Some(selected),
+                    at: Instant::now(),
+                    selected,
+                }
             } else {
                 self.ptt.intent(selected, Instant::now())
             };
@@ -882,6 +929,7 @@ impl App {
     fn invalidate(&mut self, ui: &MainWindow) {
         self.ptt.invalidate(Instant::now());
         self.release_intercom();
+        self.release_overlay_ptt();
         self.publish(ui);
         ui.set_armed(false);
         ui.set_armed_background(false);
@@ -1709,6 +1757,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         intercom_held: false,
         intercom_generation: 0,
         overlay: None,
+        overlay_ptt_held: false,
+        overlay_generation: 0,
         background: srs_input::Worker::spawn().ok(),
         background_revision: 0,
         joysticks: vec![],
@@ -1804,6 +1854,24 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_select_radio(move |slot| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.select_radio(&main, slot);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_tune(move |code| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.radio_button(&main, code);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_ptt_changed(move |on| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.overlay_ptt_event(&main, on);
                 }
             });
         }
@@ -1916,6 +1984,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                 WindowEvent::Focused(focused) => {
                     state.ptt.focus(*focused, Instant::now());
                     state.release_intercom();
+                    state.release_overlay_ptt();
                     state.publish(&window);
                 }
                 WindowEvent::ModifiersChanged(modifiers) => {
@@ -1926,12 +1995,14 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                     if state.modifiers {
                         state.ptt.invalidate_foreground(Instant::now());
                         state.release_intercom();
+                        state.release_overlay_ptt();
                         state.publish(&window);
                     }
                 }
                 WindowEvent::Occluded(true) => {
                     state.ptt.invalidate_foreground(Instant::now());
                     state.release_intercom();
+                    state.release_overlay_ptt();
                     state.publish(&window);
                 }
                 WindowEvent::KeyboardInput {
