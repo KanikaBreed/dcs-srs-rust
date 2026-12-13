@@ -22,6 +22,8 @@ fn independent_upstream_matcher_cases() {
                 retransmit: false,
                 intercom_unit_id: u(&r["intercom"]) as u32,
                 model: String::new(),
+                simul: false,
+                rx_only: false,
             })
             .collect();
         let incoming = Frequency {

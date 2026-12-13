@@ -152,6 +152,8 @@ impl Session {
                     modulation: radio.modulation,
                     encryption_key: radio.encryption_key,
                     retransmit: radio.retransmit,
+                    simul: radio.simul,
+                    rx_only: radio.rx_only,
                     intercom_unit_id: radio.intercom_unit_id,
                     model: radio.model.clone(),
                 }
@@ -839,15 +841,25 @@ impl VoiceConnection {
     /// local cue tones without treating selection changes as presses.
     pub fn transmitting_radio(&self) -> Option<usize> {
         let auth = self.authorization.borrow();
-        self.ptt.and_then(|(slot, revision)| {
-            (revision == auth.revision && auth.channels[slot].is_some()).then_some(slot)
-        })
+        let primary = *self.held_radios.first()?;
+        (self.ptt_revision == auth.revision && auth.channels[primary].is_some()).then_some(primary)
     }
 
     /// `(modulation, encrypted)` for local cue-tone variant selection:
     /// modulation from the receive policy radios, encrypted when the
     /// authorized TX channel for the slot carries a simulated key.
     /// `None` when no receive policy is authorized for this connection.
+    /// `(simul, rx_only)` local TX flags for one slot from the
+    /// receive policy, when authorized. Used by the worker to
+    /// decide empty-transmission-list handling (receive-only
+    /// selections simply do not transmit).
+    pub fn radio_tx_flags(&self, slot: usize) -> Option<(bool, bool)> {
+        let auth = self.authorization.borrow();
+        let policy = auth.receive.as_ref()?;
+        let radio = policy.radios.get(slot)?;
+        Some((radio.simul, radio.rx_only))
+    }
+
     pub fn radio_info(&self, slot: usize) -> Option<(Modulation, bool)> {
         let auth = self.authorization.borrow();
         let policy = auth.receive.as_ref()?;
@@ -1082,11 +1094,13 @@ impl VoiceConnection {
         let mut blocked = 0;
         if let Some(policy) = &policy
             && policy.irl_tx
-            && let Some((slot, revision)) = self.ptt
-            && revision == auth.revision
-            && blocks_while_transmitting(policy.radios[slot].modulation)
+            && self.ptt_revision == auth.revision
         {
-            blocked = 1 << slot;
+            for &slot in &self.held_radios {
+                if blocks_while_transmitting(policy.radios[slot].modulation) {
+                    blocked |= 1 << slot;
+                }
+            }
         }
         let stamp = (auth.revision, blocked);
         if self.receive.stamp != Some(stamp) {
