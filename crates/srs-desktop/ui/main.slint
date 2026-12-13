@@ -767,6 +767,7 @@ export component OverlayWindow inherits Window {
     in property<[string]> presets;
     in-out property<int> preset-index: -1;
     callback load-preset(int);
+    callback remove-preset(int);
     callback import-presets();
     callback export-presets();
     callback ptt-changed(bool);
@@ -858,6 +859,7 @@ export component OverlayWindow inherits Window {
             spacing: 6px;
             ComboBox { model: root.presets; current-index <=> root.preset-index; accessible-label: Strings.presets; horizontal-stretch: 1; }
             Button { text: Strings.load; enabled: root.preset-index >= 0; clicked => { root.load-preset(root.preset-index); } }
+            Button { text: Strings.remove; enabled: root.preset-index >= 0; clicked => { root.remove-preset(root.preset-index); } }
         }
         HorizontalLayout {
             spacing: 6px;
