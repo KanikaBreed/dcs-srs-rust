@@ -18,8 +18,8 @@ mod transport;
 pub mod voice;
 
 pub use model::{
-    AmbientState, Coalition, EAM_UNIT_ID, Identity, RADIO_COUNT, Radio, TransponderState,
-    disabled_radios,
+    AmbientState, Coalition, EAM_UNIT_ID, INTERCOM_UNIT_ID_OFFSET, Identity, RADIO_COUNT, Radio,
+    TransponderState, disabled_radios,
 };
 use serde_json::{Map, Value};
 use srs_protocol::{
@@ -326,6 +326,15 @@ impl Session {
     /// effect on the next periodic client refresh or radio update.
     pub fn set_callsign(&mut self, name: &str) -> Result<(), Error> {
         self.identity.set_callsign(name)
+    }
+    /// Retarget the advertised unit id to an intercom seat
+    /// (`INTERCOM_UNIT_ID_OFFSET + channel`, upstream
+    /// `RadioHelper.SetIntercom` at d01f540c; the desktop 9040
+    /// command path applies the DCS-link/unit-id gates upstream
+    /// requires). Invalid channels keep the previous unit id; the
+    /// new value rides the next client refresh or radio update.
+    pub fn set_intercom_channel(&mut self, channel: u32) -> Result<(), Error> {
+        self.identity.set_intercom_channel(channel)
     }
     /// Set the own ambient level/type reported to peers in client
     /// state (Lua-sourced when DCS-linked). `None` resets to silent.

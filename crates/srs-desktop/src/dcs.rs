@@ -318,6 +318,10 @@ pub(crate) enum CommandAction {
     /// Replace the transponder state (validated upstream-style
     /// mutation of the OVERLAY-controlled state only).
     Transponder(srs_client::TransponderState),
+    /// Retarget the session unit id to an intercom seat channel
+    /// (upstream `RadioHelper.SetIntercom`, already gated on a
+    /// current DCS link).
+    IntercomChannel(u32),
 }
 
 /// Upstream `TransponderHelper` octal sanitation for Mode 2/3
@@ -358,16 +362,20 @@ fn in_band(hz: f64) -> bool {
 }
 
 /// Translate one parsed command against current radios/monitor.
-/// Unsupported commands (channel presets, transponder, intercom
-/// channel, unknown) return `None` and are ignored, as are
-/// out-of-range slots/frequencies — the session edit path revalidates
-/// everything downstream regardless.
+/// `linked`/`lua_unit_id` carry the cockpit-link freshness and the
+/// Lua-reported unit id (the upstream `SetIntercom` gate inputs).
+/// Unsupported commands (channel presets, unknown) return `None`
+/// and are ignored, as are out-of-range slots/frequencies — the
+/// session edit path revalidates everything downstream regardless.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn translate_command(
     command: &srs_dcs::InterfaceCommand,
     radios: &[Radio; srs_client::RADIO_COUNT],
     monitor: &srs_client::receive::Monitor,
     simultaneous: bool,
     transponder: Option<srs_client::TransponderState>,
+    linked: bool,
+    lua_unit_id: Option<u32>,
 ) -> Option<CommandAction> {
     use srs_client::commands::{RadioChange, RadioEdit};
     use srs_dcs::UdpCommand;
@@ -415,6 +423,18 @@ pub(crate) fn translate_command(
                 });
         }
         _ => {}
+    }
+    // Intercom-channel commands carry the seat channel in
+    // `radio_id` (upstream `UDPCommandHandler.INTERCOM_CHANNEL` →
+    // `RadioHelper.SetIntercom(message.RadioId)`). Upstream gate:
+    // a current DCS player-info whose unit id is already at/above
+    // the intercom offset (SUIT/SATCOM seat), else ignored.
+    if command.command == UdpCommand::IntercomChannel {
+        return (linked
+            && lua_unit_id.is_some_and(|unit| unit >= srs_client::INTERCOM_UNIT_ID_OFFSET))
+        .then(|| u32::try_from(command.radio_id).ok())
+        .flatten()
+        .map(CommandAction::IntercomChannel);
     }
     // Global simultaneous commands carry no slot.
     match command.command {
@@ -545,6 +565,9 @@ pub async fn command_listener(
     selected: watch::Sender<Option<usize>>,
     simultaneous: watch::Sender<bool>,
     transponder: watch::Sender<Option<srs_client::TransponderState>>,
+    linked: watch::Receiver<bool>,
+    unit_id: watch::Receiver<Option<u32>>,
+    intercom_channel: watch::Sender<Option<u32>>,
 ) {
     let mut buffer = vec![0u8; srs_dcs::MAX_DATAGRAM_BYTES + 1024];
     let mut next_id = COMMAND_EDIT_BASE;
@@ -569,6 +592,8 @@ pub async fn command_listener(
                         &monitor_now,
                         *simultaneous.borrow(),
                         *transponder.borrow(),
+                        *linked.borrow(),
+                        *unit_id.borrow(),
                     )
                 };
                 match action {
@@ -580,6 +605,9 @@ pub async fn command_listener(
                     }
                     Some(CommandAction::Transponder(state)) => {
                         transponder.send_replace(Some(state));
+                    }
+                    Some(CommandAction::IntercomChannel(channel)) => {
+                        intercom_channel.send_replace(Some(channel));
                     }
                     Some(CommandAction::Edit { change, monitor }) => {
                         let edit = Edit {
@@ -1066,6 +1094,9 @@ mod tests {
             mode4: false,
             status: 1,
         }));
+        let (linked_tx, linked_rx) = watch::channel(false);
+        let (unit_tx, unit_rx) = watch::channel(None);
+        let (intercom_tx, mut intercom_rx) = watch::channel(None);
         let task = tokio::spawn(command_listener(
             socket,
             stop_rx,
@@ -1075,6 +1106,9 @@ mod tests {
             selected_tx,
             simultaneous_tx,
             transponder_tx.clone(),
+            linked_rx,
+            unit_rx,
+            intercom_tx,
         ));
         drop(radios_tx);
         drop(monitor_tx);
@@ -1244,6 +1278,40 @@ mod tests {
             transponder_rx.borrow().map(|s| s.mode3),
             Some(-1),
             "cockpit control ignores mode commands"
+        );
+        // Intercom-channel commands apply only with a current DCS
+        // link whose Lua unit id is at/above the intercom offset
+        // (upstream SetIntercom gate); negative channels drop.
+        send!(r#"{"RadioId":7,"Command":20}"#);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(*intercom_rx.borrow(), None, "unlinked: ignored");
+        unit_tx.send_replace(Some(100_000_042));
+        send!(r#"{"RadioId":7,"Command":20}"#);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(*intercom_rx.borrow(), None, "still unlinked: ignored");
+        linked_tx.send_replace(true);
+        send!(r#"{"RadioId":-3,"Command":20}"#);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(*intercom_rx.borrow(), None, "negative channel: ignored");
+        send!(r#"{"RadioId":7,"Command":20}"#);
+        let chan = timeout(Duration::from_secs(2), async {
+            loop {
+                if intercom_rx.borrow().is_some() {
+                    break *intercom_rx.borrow();
+                }
+                intercom_rx.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(chan, Some(7), "linked SUIT seat receives channel");
+        unit_tx.send_replace(Some(555));
+        send!(r#"{"RadioId":9,"Command":20}"#);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(
+            *intercom_rx.borrow(),
+            Some(7),
+            "aircraft unit id below offset: ignored"
         );
         // Out-of-range slot and frequency are ignored.
         send!(r#"{"RadioId":99,"Command":12,"Frequency":100}"#);

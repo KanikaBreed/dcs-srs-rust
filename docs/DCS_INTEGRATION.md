@@ -140,7 +140,7 @@ freshness — must be documented before enabling by default).
    own airframe detection) open transmission on the intercom radio
    while no PTT intent is held and another radio is selected; the
    capability is forced off when the cockpit link goes stale.
-   Transponder state (`iff`) is passed through from Lua (`control`/`mic`/Mode 1-4/status, validated as a block) into our client state for peers, mirroring upstream's `playerRadioInfo.iff = message.iff` copy; upstream's one-cycle IDENT flash on the mic radio is not reproduced (our refresh cadence is 60 s). The 9040 transponder commands (power/Mode1/2/3/M4/IDENT) mutate only OVERLAY-controlled state with upstream `TransponderHelper` octal sanitation, exactly like upstream. Instructor linking is implemented in the overlay: with the server's `ALLOW_INSTRUCTOR_MODE` on, entering a student unit id replaces the selected slot with an intercom clone targeted at that unit (upstream `InstructorModeViewModel` transform, `_previousRadio` restored on stop/disconnect); without the policy the control stays disabled. Simultaneous multi-radio transmission is implemented: the Lua `simultaneousTransmissionControl` (0 = external, the default) derives the global toggle from any `simul`-flagged radio and copies simul flags; internal control (1) drops Lua simul flags and keeps the toggle off (no AWACS panel is modeled standalone). One PTT press then sends a single packet on the selected radio plus all simul members (upstream `PTTPressed` membership, receive-only excluded).
+   Transponder state (`iff`) is passed through from Lua (`control`/`mic`/Mode 1-4/status, validated as a block) into our client state for peers, mirroring upstream's `playerRadioInfo.iff = message.iff` copy; upstream's one-cycle IDENT flash on the mic radio is not reproduced (our refresh cadence is 60 s). The 9040 transponder commands (power/Mode1/2/3/M4/IDENT) mutate only OVERLAY-controlled state with upstream `TransponderHelper` octal sanitation, exactly like upstream. Instructor linking is implemented in the overlay: with the server's `ALLOW_INSTRUCTOR_MODE` on, entering a student unit id replaces the selected slot with an intercom clone targeted at that unit (upstream `InstructorModeViewModel` transform, `_previousRadio` restored on stop/disconnect); without the policy the control stays disabled. Simultaneous multi-radio transmission is implemented: the Lua `simultaneousTransmissionControl` (0 = external, the default) derives the global toggle from any `simul`-flagged radio and copies simul flags; internal control (1) drops Lua simul flags and keeps the toggle off (no AWACS panel is modeled standalone). One PTT press then sends a single packet on the selected radio plus all simul members (upstream `PTTPressed` membership, receive-only excluded). The 9040 intercom-channel command retargets our advertised unit id to `100000000 + chan` (upstream `RadioHelper.SetIntercom`), but only while the DCS link is current and the Lua-reported unit id is already at/above that offset (a SUIT/SATCOM seat); channel 0/overflow keep the previous id, and the selection is session-scoped (not persisted).
 4. **LOS + receiving-power scaling — DONE.** 9086 requests (chunked
    by 10, 250 ms cadence) for roster peers from internally retained
    positions, 9085 results merged into a bounded cache, published to
@@ -158,12 +158,15 @@ freshness — must be documented before enabling by default).
    DONE (subset).** Implemented commands: frequency set/delta (MHz),
    active-radio select, guard toggle/set, volume set, retransmit
    toggle/set, simultaneous toggle/set (global) and per-radio
-   simultaneous toggle/set — translated into ordinary validated
+   simultaneous toggle/set, transponder power/Mode1/2/3/M4/ident,
+   and intercom channel — translated into ordinary validated
    session edits (volume rides the edit's monitor update; global
    simultaneous writes the toggle watch the 9084 listener also
-   feeds). Ignored for now: channel up/down (no standalone
-   channel-preset model), transponder (no IFF model), intercom
-   channel. Game GUI (5068) applies sanitized callsign
+   feeds; intercom channel retargets the session unit id to
+   `100000000 + chan`, gated on a current DCS link whose Lua unit
+   id is already at/above that offset, upstream `SetIntercom`).
+   Ignored for now: channel up/down (no standalone
+   channel-preset model). Game GUI (5068) applies sanitized callsign
    updates (coalition stays server-assigned; seat ignored) that
    propagate on the next periodic refresh; auto-connect (5069)
    fills the server field with validated suggestions while
