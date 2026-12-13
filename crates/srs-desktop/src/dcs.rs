@@ -68,6 +68,7 @@ pub struct ListenerSinks {
     pub unit_id: watch::Sender<Option<u32>>,
     pub ptt: watch::Sender<bool>,
     pub position: watch::Sender<Option<[f64; 3]>>,
+    pub hot_mic: watch::Sender<bool>,
 }
 
 pub async fn listener(
@@ -83,6 +84,7 @@ pub async fn listener(
         unit_id,
         ptt,
         position,
+        hot_mic,
     } = sinks;
     let mut buffer = vec![0u8; MAX_DATAGRAM_BYTES];
     let mut last_sent: Option<[Radio; srs_client::RADIO_COUNT]> = None;
@@ -115,6 +117,9 @@ pub async fn listener(
                                 if *ptt.borrow() != state.ptt {
                                     ptt.send_replace(state.ptt);
                                 }
+                                if *hot_mic.borrow() != state.intercom_hot_mic {
+                                    hot_mic.send_replace(state.intercom_hot_mic);
+                                }
                                 if *position.borrow() != state.position {
                                     position.send_replace(state.position);
                                 }
@@ -135,6 +140,9 @@ pub async fn listener(
                             // A silent cockpit cannot hold PTT open.
                             if *ptt.borrow() {
                                 ptt.send_replace(false);
+                            }
+                            if *hot_mic.borrow() {
+                                hot_mic.send_replace(false);
                             }
                         }
                     }
@@ -635,6 +643,7 @@ mod tests {
             ],
             "selected": 1,
             "ptt": true,
+            "capabilities": {"intercomHotMic": true},
             "latLng": {"lat": 51.5, "lng": -0.12, "alt": 300}
         })
         .to_string()
@@ -651,6 +660,7 @@ mod tests {
         let (selected_tx, mut selected_rx) = watch::channel(None);
         let (unit_tx, _unit_rx) = watch::channel(None);
         let (ptt_tx, mut ptt_rx) = watch::channel(false);
+        let (hot_mic_tx, hot_mic_rx) = watch::channel(false);
         let (position_tx, position_rx) = watch::channel(None);
         let task = tokio::spawn(listener(
             socket,
@@ -662,6 +672,7 @@ mod tests {
                 unit_id: unit_tx,
                 ptt: ptt_tx,
                 position: position_tx,
+                hot_mic: hot_mic_tx,
             },
             Timing {
                 tick: Duration::from_millis(20),
@@ -747,6 +758,10 @@ mod tests {
             Some([51.5, -0.12, 300.0]),
             "cockpit position publishes with the datagram"
         );
+        assert!(
+            *hot_mic_rx.borrow(),
+            "intercomHotMic capability publishes with the datagram"
+        );
         // Silence past freshness unlinks (state stays applied) and
         // drops cockpit PTT with it.
         let unlinked = timeout(Duration::from_secs(2), async {
@@ -760,6 +775,7 @@ mod tests {
         .await;
         assert!(unlinked.is_ok(), "link should expire after silence");
         assert!(!*ptt_rx.borrow(), "stale cockpit is never held PTT");
+        assert!(!*hot_mic_rx.borrow(), "stale cockpit drops hot mic too");
         stop_tx.send_replace(true);
         let _ = timeout(Duration::from_secs(2), task).await;
     }
