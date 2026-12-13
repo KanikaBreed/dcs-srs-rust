@@ -124,7 +124,12 @@ pub struct VoiceConnection {
     control_alive: watch::Receiver<bool>,
     epoch_source: Arc<AtomicU64>,
     epoch: u64,
-    pub(crate) ptt: Option<(usize, u64)>,
+    /// Slots held for transmission (one normally, several under
+    /// simultaneous transmission), all authorized at
+    /// `ptt_revision`; the first entry is the primary
+    /// (`sendingOn`) slot.
+    pub(crate) held_radios: Vec<usize>,
+    pub(crate) ptt_revision: u64,
     sequence: u64,
     last_received: Instant,
     ping_at: Instant,
@@ -162,7 +167,8 @@ impl VoiceConnection {
             control_alive,
             epoch_source,
             epoch,
-            ptt: None,
+            held_radios: Vec::new(),
+            ptt_revision: 0,
             sequence: 1,
             last_received: Instant::now(),
             ping_at: Instant::now(),
@@ -213,24 +219,74 @@ impl VoiceConnection {
         Ok(self.authorization.borrow().revision)
     }
     pub fn is_transmitting(&self) -> bool {
-        self.check().is_ok()
-            && self.ptt.is_some_and(|(slot, revision)| {
-                let auth = self.authorization.borrow();
-                revision == auth.revision && auth.channels[slot].is_some()
-            })
+        self.check().is_ok() && !self.held_radios.is_empty() && {
+            let auth = self.authorization.borrow();
+            self.ptt_revision == auth.revision
+                && self
+                    .held_radios
+                    .iter()
+                    .all(|&slot| auth.channels[slot].is_some())
+        }
     }
     pub fn press_ptt(&mut self, radio: usize) -> Result<(), VoiceError> {
+        self.press_ptt_many(&[radio])
+    }
+    /// Hold several slots for one transmission (simultaneous
+    /// transmission): every slot must be authorized at the current
+    /// revision or none is held. Duplicates collapse, order kept
+    /// (first entry is the primary slot).
+    pub fn press_ptt_many(&mut self, radios: &[usize]) -> Result<(), VoiceError> {
         self.release_ptt();
         self.check()?;
         let auth = self.authorization.borrow_and_update();
-        if radio >= auth.channels.len() || auth.channels[radio].is_none() {
+        let mut held: Vec<usize> = Vec::new();
+        for &radio in radios {
+            if radio >= auth.channels.len() || auth.channels[radio].is_none() {
+                return Err(VoiceError::InvalidRadio);
+            }
+            if !held.contains(&radio) {
+                held.push(radio);
+            }
+        }
+        if held.is_empty() {
             return Err(VoiceError::InvalidRadio);
         }
-        self.ptt = Some((radio, auth.revision));
+        self.held_radios = held;
+        self.ptt_revision = auth.revision;
         Ok(())
     }
+    /// Transmission slot list for one PTT press, upstream
+    /// `PTTPressed` membership rules: the selected radio first
+    /// (when authorized, tuned, and not receive-only), then every
+    /// `simul` radio in slot order under the same validity rules
+    /// when the global simultaneous toggle is on. Empty when the
+    /// selected radio cannot transmit.
+    pub fn transmit_slots(&self, selected: usize, simultaneous: bool) -> Vec<usize> {
+        let auth = self.authorization.borrow();
+        let Some(policy) = auth.receive.as_ref() else {
+            return Vec::new();
+        };
+        let valid = |slot: usize| {
+            slot < crate::RADIO_COUNT
+                && auth.channels[slot].is_some()
+                && policy.radios[slot].modulation != srs_protocol::voice::Modulation::DISABLED
+                && !policy.radios[slot].rx_only
+        };
+        let mut slots = Vec::new();
+        if valid(selected) {
+            slots.push(selected);
+        }
+        if simultaneous {
+            for slot in 0..crate::RADIO_COUNT {
+                if slot != selected && policy.radios[slot].simul && valid(slot) {
+                    slots.push(slot);
+                }
+            }
+        }
+        slots
+    }
     pub fn release_ptt(&mut self) {
-        self.ptt = None;
+        self.held_radios.clear();
         // Observe transitions even when press and release both happen between
         // playout polls; old audio must not survive a half-duplex TX interval.
         if self
@@ -253,17 +309,30 @@ impl VoiceConnection {
     /// automatic retransmission. Cancellation/errors release PTT. Codec work and
     /// this async method belong outside audio callbacks.
     pub async fn send_frame(&mut self, audio: &[u8]) -> Result<u64, VoiceError> {
-        let held = self.ptt.take().ok_or(VoiceError::NotTransmitting)?;
+        let held = std::mem::take(&mut self.held_radios);
+        if held.is_empty() {
+            return Err(VoiceError::NotTransmitting);
+        }
         self.check()?;
         if audio.is_empty() || audio.len() > MAX_AUDIO_BYTES {
             return Err(VoiceError::InvalidAudio);
         }
-        let channel = {
+        let (frequencies, unit_id) = {
             let auth = self.authorization.borrow();
-            if held.1 != auth.revision {
+            if self.ptt_revision != auth.revision {
                 return Err(VoiceError::NotTransmitting);
             }
-            auth.channels[held.0].ok_or(VoiceError::NotTransmitting)?
+            let mut frequencies = Vec::with_capacity(held.len());
+            for &slot in &held {
+                let channel = auth.channels[slot].ok_or(VoiceError::NotTransmitting)?;
+                frequencies.push(channel.frequency);
+            }
+            // Unit id follows the primary (first held) slot, as
+            // upstream's single transmitting packet does.
+            let unit_id = auth.channels[held[0]]
+                .ok_or(VoiceError::NotTransmitting)?
+                .unit_id;
+            (frequencies, unit_id)
         };
         let sequence = self.sequence;
         self.sequence = self
@@ -272,8 +341,8 @@ impl VoiceConnection {
             .ok_or(VoiceError::SequenceExhausted)?;
         let packet = VoicePacket {
             audio,
-            frequencies: vec![channel.frequency],
-            unit_id: channel.unit_id,
+            frequencies,
+            unit_id,
             packet_number: sequence,
             retransmission_count: 0,
             original_client_id: self.id,
@@ -297,7 +366,7 @@ impl VoiceConnection {
                 }
             }
         }
-        self.ptt = Some(held);
+        self.held_radios = held;
         Ok(sequence)
     }
 
