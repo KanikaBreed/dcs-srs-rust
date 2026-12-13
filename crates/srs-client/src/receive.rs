@@ -290,11 +290,23 @@ pub struct SpeakerTransmission {
     pub radio: usize,
     pub frequency_hz: f64,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// One decoded frame handed to the recording tap: speaker, receiving
+/// radio, and mono samples after loss scaling and encryption-noise
+/// substitution but before effects/background/gain/pan (upstream
+/// records segment audio at the analogous pipeline point).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordSegment {
+    pub speaker: ClientId,
+    pub radio: u8,
+    pub samples: Vec<i16>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mix {
     pub speakers: usize,
     pub clipped_samples: usize,
     pub audible_speakers: usize,
+    /// Recording tap segments (empty unless recording is enabled).
+    pub segments: Vec<RecordSegment>,
     /// Radios with decoded network audio this tick, including muted radios; no PLC.
     pub received_radios: u16,
     /// Subset of `received_radios` whose decoded frame carried a nonzero
@@ -518,6 +530,8 @@ pub(crate) struct ReceiveState {
     monitor: Monitor,
     /// UI-selected slot used by upstream receive-priority scoring.
     selected: usize,
+    /// When true, mix ticks collect recording-tap segments.
+    recording_enabled: bool,
     background: BackgroundNoise,
     /// Latest LOS snapshot (own position + per-speaker entries).
     los_own: Option<[f64; 3]>,
@@ -533,6 +547,7 @@ impl Default for ReceiveState {
             streams: Vec::new(),
             monitor: DEFAULT_MONITOR,
             selected: 1,
+            recording_enabled: false,
             background: BackgroundNoise::default(),
             los_own: None,
             los_speakers: std::collections::HashMap::new(),
@@ -562,6 +577,12 @@ impl VoiceConnection {
     /// Per-model radio effects settings (wet amount + CVSD toggle).
     /// Amount clamps to 100; existing per-stream filter state is kept
     /// (preset rebuilds only on model/modulation/encryption change).
+    /// Enable/disable the recording tap collected on mix ticks.
+    /// Consent filtering and file writing live in the TOC worker.
+    pub fn set_recording_enabled(&mut self, enabled: bool) {
+        self.receive.recording_enabled = enabled;
+    }
+
     pub fn set_radio_effects(&mut self, mut settings: RadioEffects) {
         settings.amount = settings.amount.min(100);
         self.receive.effects = settings;
@@ -712,6 +733,13 @@ impl VoiceConnection {
                     for sample in decoded.iter_mut() {
                         *sample = noise_sample(&mut stream.noise_state);
                     }
+                }
+                if self.receive.recording_enabled {
+                    mix.segments.push(RecordSegment {
+                        speaker: stream.speaker,
+                        radio: frame.metadata.radio as u8,
+                        samples: decoded.to_vec(),
+                    });
                 }
                 if let Some((modulation, hz, model)) = radio_info {
                     // Wet effects before background noise, matching
