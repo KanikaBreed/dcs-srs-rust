@@ -225,6 +225,8 @@ fn radio_from_custom(custom: DcsRadioCustom) -> Option<Radio> {
         modulation,
         encryption_key: custom.enc.then_some(custom.enc_key),
         retransmit: custom.expansion && custom.rt_mode != 2,
+        simul: false,
+        rx_only: false,
         intercom_unit_id: 0,
         name: custom.name,
         model: custom.model,
