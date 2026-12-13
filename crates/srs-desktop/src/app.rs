@@ -861,6 +861,9 @@ impl App {
         ui.set_radios(rows(&self.radios, &self.monitor, &self.rx_active));
     }
     fn edit_monitor(&mut self, ui: &MainWindow, volume: i32, muted: bool) {
+        self.edit_monitor_slot(ui, ui.get_selected() as usize, volume, muted);
+    }
+    fn edit_monitor_slot(&mut self, ui: &MainWindow, slot: usize, volume: i32, muted: bool) {
         self.invalidate(ui);
         if self.pending.is_some() || (self.handle.is_some() && !ui.get_ready()) {
             return;
@@ -871,7 +874,7 @@ impl App {
         else {
             return;
         };
-        let Some(radio) = self.monitor.get_mut(ui.get_selected() as usize) else {
+        let Some(radio) = self.monitor.get_mut(slot) else {
             return;
         };
         *radio = level.with_pan(radio.pan());
@@ -879,8 +882,17 @@ impl App {
             handle.monitor.send_replace(self.monitor);
         }
         self.refresh_rows(ui);
-        ui.set_volume(volume as f32);
-        ui.set_muted(muted);
+        if slot == ui.get_selected() as usize {
+            ui.set_volume(volume as f32);
+            ui.set_muted(muted);
+        }
+    }
+    /// Toggle one slot's mute bit (overlay row button).
+    fn toggle_mute_slot(&mut self, ui: &MainWindow, slot: usize) {
+        let Some(level) = self.monitor.get(slot).copied() else {
+            return;
+        };
+        self.edit_monitor_slot(ui, slot, i32::from(level.percent()), !level.muted());
     }
 
     fn edit_pan(&mut self, ui: &MainWindow, pan: i32) {
@@ -994,13 +1006,15 @@ impl App {
     /// ignore frequency/guard/encryption changes (upstream overlay-only
     /// semantics); MIDS ignores encryption changes.
     fn radio_action(&mut self, ui: &MainWindow, action: keyboard::RadioAction) {
+        self.radio_action_on(ui, ui.get_selected(), action);
+    }
+    fn radio_action_on(&mut self, ui: &MainWindow, slot: i32, action: keyboard::RadioAction) {
         use keyboard::RadioAction as Action;
-        let slot = ui.get_selected();
         if !(1..=10).contains(&slot) {
             return;
         }
         // Volume steps are local receive-level changes on the
-        // selected slot (same path as the editor slider): they
+        // target slot (same path as the editor slider): they
         // apply to intercom/disabled slots too and never retune.
         if matches!(action, Action::VolumeUp | Action::VolumeDown) {
             let Some(level) = self.monitor.get(slot as usize).copied() else {
@@ -1011,7 +1025,7 @@ impl App {
             } else {
                 (level.percent().saturating_sub(10), level.muted())
             };
-            self.edit_monitor(ui, i32::from(percent), muted);
+            self.edit_monitor_slot(ui, slot as usize, i32::from(percent), muted);
             return;
         }
         let slot = slot as usize;
@@ -1091,6 +1105,9 @@ impl App {
         ui.set_problem(result.err().unwrap_or(Problem::None) as i32);
     }
     fn radio_button(&mut self, ui: &MainWindow, code: i32) {
+        self.radio_button_on(ui, ui.get_selected(), code);
+    }
+    fn radio_button_on(&mut self, ui: &MainWindow, slot: i32, code: i32) {
         use keyboard::RadioAction as Action;
         let action = match code {
             0 => Action::FreqDown(1e6),
@@ -1101,7 +1118,7 @@ impl App {
             5 => Action::EncKeyUp,
             _ => return,
         };
-        self.radio_action(ui, action);
+        self.radio_action_on(ui, slot, action);
     }
     fn editor(&self, ui: &MainWindow) {
         if let Some(radio) = self.radios.get(ui.get_selected() as usize) {
@@ -1910,6 +1927,24 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_tune(move |code| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.radio_button(&main, code);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_tune_slot(move |slot, code| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.radio_button_on(&main, slot, code);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_toggle_mute(move |slot| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.toggle_mute_slot(&main, slot as usize);
                 }
             });
         }
