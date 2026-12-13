@@ -53,6 +53,13 @@ pub struct Config {
     pub tones: srs_toc::ToneSettings,
     pub background: srs_toc::BackgroundNoise,
     pub effects: srs_toc::RadioEffectsSettings,
+    /// Record received mixdown segments to WAV files (consent-filtered).
+    pub recording_enabled: bool,
+    pub recording_disallowed_tone: bool,
+    /// Advertise recording consent for our own transmissions.
+    pub record_allow_me: bool,
+    /// Parent directory under which timestamped recording folders go.
+    pub recording_base_dir: String,
     /// Apply the server's EAM radio preset at login when offered.
     pub allow_server_preset: bool,
     pub retry: bool,
@@ -89,6 +96,10 @@ impl Config {
             tones: srs_toc::ToneSettings::default(),
             background: srs_toc::BackgroundNoise::default(),
             effects: srs_toc::RadioEffectsSettings::default(),
+            recording_enabled: false,
+            recording_disallowed_tone: false,
+            record_allow_me: false,
+            recording_base_dir: String::new(),
             allow_server_preset: true,
             retry: false,
             dcs_enabled: false,
@@ -107,7 +118,7 @@ pub fn frequency(value: &str) -> Result<f64, Problem> {
     }
     Ok(hz)
 }
-fn identity(callsign: String) -> Result<Identity, Problem> {
+fn identity(callsign: String, allow_recording: bool) -> Result<Identity, Problem> {
     // Uniform 132 random bits in the existing 22-byte wire identity alphabet.
     let mut bytes = [0_u8; 22];
     getrandom::fill(&mut bytes).map_err(|_| Problem::Identity)?;
@@ -116,7 +127,9 @@ fn identity(callsign: String) -> Result<Identity, Problem> {
         *byte = ALPHABET[usize::from(*byte & 63)];
     }
     let id = ClientId::from_bytes(&bytes).map_err(|_| Problem::Identity)?;
-    Ok(Identity::new(id, callsign))
+    let mut identity = Identity::new(id, callsign);
+    identity.allow_recording = allow_recording;
+    Ok(identity)
 }
 #[derive(Clone)]
 pub struct Snapshot {
@@ -202,6 +215,7 @@ pub struct Handle {
     pub tones: watch::Sender<srs_toc::ToneSettings>,
     pub background: watch::Sender<srs_toc::BackgroundNoise>,
     pub effects: watch::Sender<srs_toc::RadioEffectsSettings>,
+    pub recording: watch::Sender<srs_toc::RecordingSettings>,
     pub view: watch::Receiver<Snapshot>,
     thread: Option<JoinHandle<()>>,
 }
@@ -215,6 +229,11 @@ impl Handle {
         let (tones, tone_settings) = watch::channel(config.tones);
         let (background, background_settings) = watch::channel(config.background);
         let (effects, effects_settings) = watch::channel(config.effects);
+        let (recording, recording_settings) = watch::channel(srs_toc::RecordingSettings {
+            enabled: config.recording_enabled,
+            disallowed_tone: config.recording_disallowed_tone,
+            base_dir: config.recording_base_dir.clone(),
+        });
         let (edits, requests) = mpsc::channel(1);
         let (dcs_linked_tx, dcs_linked) = watch::channel(false);
         let (dcs_selected_tx, dcs_selected) = watch::channel(None);
@@ -268,7 +287,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_position, background: background_settings, effects: effects_settings, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_position, background: background_settings, effects: effects_settings, recording: recording_settings, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -291,6 +310,7 @@ impl Handle {
             tones,
             background,
             effects,
+            recording,
             view: receiver,
             thread: Some(thread),
         })
@@ -363,6 +383,7 @@ struct Watches {
     dcs_position: watch::Receiver<Option<[f64; 3]>>,
     background: watch::Receiver<srs_toc::BackgroundNoise>,
     effects: watch::Receiver<srs_toc::RadioEffectsSettings>,
+    recording: watch::Receiver<srs_toc::RecordingSettings>,
     stop: watch::Receiver<bool>,
 }
 
@@ -463,6 +484,7 @@ async fn connected(
         dcs_position,
         mut background,
         mut effects,
+        mut recording,
         stop,
     } = watches;
     let mut current_dcs_linked = *dcs_linked.borrow_and_update();
@@ -477,7 +499,7 @@ async fn connected(
     for address in addresses {
         let result = Session::connect(
             address,
-            identity(config.callsign.clone())?,
+            identity(config.callsign.clone(), config.record_allow_me)?,
             Options::default(),
         )
         .await;
@@ -543,6 +565,7 @@ async fn connected(
     controller.set_tones(*tones.borrow_and_update());
     controller.set_background_noise(*background.borrow_and_update());
     controller.set_radio_effects(*effects.borrow_and_update());
+    controller.set_recording_settings(recording.borrow_and_update().clone());
     let mut current_monitor = config.monitor;
     let (status_tx, status) = srs_toc::status_channel();
     let (radios_tx, radios) = watch::channel(session.radios().clone());
@@ -606,6 +629,7 @@ async fn connected(
     );
     let drive = async {
         let mut last_selected = usize::MAX;
+        let mut last_record_allowed: Vec<ClientId> = Vec::new();
         let mut dcs_generation = DCS_GENERATION_BASE;
         let mut dcs_ptt_prev = false;
         let mut lease = Lease::default();
@@ -633,6 +657,9 @@ async fn connected(
             if effects.has_changed().unwrap_or(false) {
                 controller.set_radio_effects(*effects.borrow_and_update());
             }
+            if recording.has_changed().unwrap_or(false) {
+                controller.set_recording_settings(recording.borrow_and_update().clone());
+            }
             if dcs_linked.has_changed().unwrap_or(false) {
                 current_dcs_linked = *dcs_linked.borrow_and_update();
             }
@@ -646,7 +673,7 @@ async fn connected(
                 dcs_generation = dcs_generation.wrapping_add(1);
             }
             dcs_ptt_prev = current_dcs_ptt;
-            let current = *status.borrow();
+            let current = status.borrow().clone();
             let ready = matches!(current.phase, Phase::Receiving | Phase::Transmitting);
             let intent = *inputs.borrow_and_update();
             if intent.selected != last_selected {
@@ -682,6 +709,16 @@ async fn connected(
             if result.is_err() {
                 lease.revoke();
             }
+            let allowed_now: Vec<ClientId> = details
+                .borrow()
+                .record_allowed
+                .iter()
+                .filter_map(|id| ClientId::from_bytes(id.as_bytes()).ok())
+                .collect();
+            if allowed_now != last_record_allowed {
+                last_record_allowed = allowed_now.clone();
+                controller.set_record_allowed(allowed_now);
+            }
             view.send_modify(|snapshot| {
                 snapshot.status = current;
                 snapshot.monitor = current_monitor;
@@ -700,6 +737,7 @@ async fn connected(
                 _ = tones.changed() => { controller.set_tones(*tones.borrow_and_update()); },
                 _ = background.changed() => { controller.set_background_noise(*background.borrow_and_update()); },
                 _ = effects.changed() => { controller.set_radio_effects(*effects.borrow_and_update()); },
+                _ = recording.changed() => { controller.set_recording_settings(recording.borrow_and_update().clone()); },
                 _ = dcs_linked.changed() => { current_dcs_linked = *dcs_linked.borrow_and_update(); },
                 _ = dcs_selected_w.changed() => { current_dcs_selected = *dcs_selected_w.borrow_and_update(); },
                 _ = dcs_ptt_w.changed() => { current_dcs_ptt = *dcs_ptt_w.borrow_and_update(); },
@@ -798,6 +836,7 @@ mod tests {
         let (_tones, tones) = watch::channel(srs_toc::ToneSettings::default());
         let (_background, background_rx) = watch::channel(srs_toc::BackgroundNoise::default());
         let (_effects, effects_rx) = watch::channel(srs_toc::RadioEffectsSettings::default());
+        let (_recording, recording_rx) = watch::channel(srs_toc::RecordingSettings::default());
         let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
@@ -823,6 +862,7 @@ mod tests {
                     dcs_position: dcs_position_rx,
                     background: background_rx,
                     effects: effects_rx,
+                    recording: recording_rx,
                     stop: stop_rx,
                 },
                 &view,
@@ -862,6 +902,7 @@ mod tests {
         let (_tones, tones) = watch::channel(srs_toc::ToneSettings::default());
         let (_background, background_rx) = watch::channel(srs_toc::BackgroundNoise::default());
         let (_effects, effects_rx) = watch::channel(srs_toc::RadioEffectsSettings::default());
+        let (_recording, recording_rx) = watch::channel(srs_toc::RecordingSettings::default());
         let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
@@ -886,6 +927,7 @@ mod tests {
                     dcs_position: dcs_position_rx,
                     background: background_rx,
                     effects: effects_rx,
+                    recording: recording_rx,
                     stop: stop_rx,
                 },
                 &view,

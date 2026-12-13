@@ -105,6 +105,11 @@ export global Strings {
     out property<string> effects-amount: @tr("audio.effects-amount" => "Effects amount (wet/dry)");
     out property<string> effects-encryption: @tr("audio.effects-encryption" => "CVSD chain on encrypted receptions");
     out property<string> effects-help: @tr("audio.effects-help" => "Per-radio-model DSP character (filters, saturation, compression) blended with the dry signal; the preset follows the receiving radio's model (cockpit model when DCS-linked). These are original synthesized chains in upstream's effect roles, not stock model presets. Amount 0 (default here; upstream default is full wet) bypasses entirely. Changes apply live and persist with Save controls.");
+    out property<string> recording: @tr("audio.recording" => "Recording");
+    out property<string> recording-enabled: @tr("audio.recording-enabled" => "Record received audio (per-radio WAV files)");
+    out property<string> recording-allow-me: @tr("audio.recording-allow-me" => "Allow others to record my transmissions");
+    out property<string> recording-tone: @tr("audio.recording-tone" => "Tone in place of non-consenting speakers");
+    out property<string> recording-help: @tr("audio.recording-help" => "Writes per-radio WAV files under the config folder's recordings directory while connected. Only speakers who opted in to being recorded are captured; others are excluded (or replaced by a tone when that option is on). Your own transmissions are not recorded yet. Recording applies live; the consent flags persist with Save controls and the allow-me flag takes effect on connect.");
     out property<string> unavailable: @tr("desktop.unavailable" => "PTT UNAVAILABLE • Connect and tune a radio");
     out property<string> ptt-help: @tr("desktop.ptt-help" => "Foreground only • 5 second hold limit • Release and press again after interruption");
     out property<string> privacy: @tr("desktop.privacy" => "Connect opens the chosen microphone and output. Passwords are not saved. Use headphones.");

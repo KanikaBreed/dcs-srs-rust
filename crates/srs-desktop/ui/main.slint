@@ -98,6 +98,10 @@ export component MainWindow inherits Window {
     in-out property<float> hf-noise-gain: 0;
     in-out property<float> effects-amount: 0;
     in-out property<bool> effects-encryption: true;
+    in-out property<bool> recording-enabled: false;
+    in-out property<bool> recording-allow-me: false;
+    in-out property<bool> recording-tone: false;
+    in property<string> recording-status: "";
     in property<[string]> joysticks;
     in property<bool> background-enabled;
     in property<int> background-state;
@@ -108,6 +112,7 @@ export component MainWindow inherits Window {
     callback tone-action();
     callback noise-action();
     callback effects-action();
+    callback recording-action();
     callback radio-adjust(int);
     in property<bool> diagnostic-active;
     in property<int> diagnostic-mode;
@@ -540,6 +545,12 @@ export component MainWindow inherits Window {
                 }
                 CheckBox { text: Strings.effects-encryption; checked <=> root.effects-encryption; toggled => { root.effects-action(); } }
                 Label { text: Strings.effects-help; wrap: word-wrap; }
+                Text { text: Strings.recording; color: Theme.accent; font-weight: 700; }
+                CheckBox { text: Strings.recording-enabled; checked <=> root.recording-enabled; toggled => { root.recording-action(); } }
+                CheckBox { text: Strings.recording-allow-me; checked <=> root.recording-allow-me; toggled => { root.recording-action(); } }
+                CheckBox { text: Strings.recording-tone; checked <=> root.recording-tone; toggled => { root.recording-action(); } }
+                if root.recording-status != "": Label { text: root.recording-status; wrap: word-wrap; }
+                Label { text: Strings.recording-help; wrap: word-wrap; }
                 Label { text: root.storage-status == 0 ? (root.controls-saved ? Strings.controls-saved : Strings.controls-unsaved) : Strings.storage(root.storage-status); wrap: word-wrap; }
             } }
         }
