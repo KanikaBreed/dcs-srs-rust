@@ -721,6 +721,10 @@ export component OverlayWindow inherits Window {
     in property<int> phase;
     callback select-radio(int);
     callback close-overlay();
+    /// Tuning buttons reuse the main window's radio-adjust codes
+    /// (0 = freq −1 MHz, 1 = freq +1 MHz, 2 = guard, 4/5 = key ∓).
+    callback tune(int);
+    callback ptt-changed(bool);
     VerticalLayout {
         padding: 8px; spacing: 4px;
         HorizontalLayout {
@@ -742,6 +746,37 @@ export component OverlayWindow inherits Window {
             }
             TouchArea {
                 clicked => { root.select-radio(idx + 1); }
+            }
+        }
+        if root.selected >= 1 && root.selected <= root.radios.length: VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 6px;
+                Button { text: Strings.freq-down; clicked => { root.tune(0); } }
+                Label { text: root.radios[root.selected - 1].frequency; color: Theme.text; vertical-alignment: center; }
+                Button { text: Strings.freq-up; clicked => { root.tune(1); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Button { text: Strings.guard-toggle; clicked => { root.tune(2); } }
+                Button { text: Strings.enc-dec; clicked => { root.tune(4); } }
+                Label { text: root.radios[root.selected - 1].key == "" ? Strings.overlay-key-off : root.radios[root.selected - 1].key; color: Theme.text; vertical-alignment: center; }
+                Button { text: Strings.enc-inc; clicked => { root.tune(5); } }
+            }
+        }
+        Rectangle {
+            height: 44px;
+            border-radius: 6px;
+            background: root.phase == 3 ? Theme.tx : Theme.panel;
+            Label {
+                text: root.phase == 3 ? Strings.overlay-tx : Strings.overlay-ptt;
+                color: root.phase == 3 ? Theme.background : Theme.text;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                changed pressed => { root.ptt-changed(self.pressed); }
             }
         }
         Label { text: Strings.overlay-help; wrap: word-wrap; }
