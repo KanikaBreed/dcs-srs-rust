@@ -5,7 +5,7 @@ use crate::{
     keyboard,
     profiles::{self, Command, Data, Preset, Server, Worker},
     session::{Config, Edit, Handle, Problem, frequency},
-    ui::{BindingRow, MainWindow, PeerRow, PolicyRow, RadioRow, Strings},
+    ui::{BindingRow, MainWindow, OverlayWindow, PeerRow, PolicyRow, RadioRow, Strings},
 };
 use slint::winit_030::{
     EventResult, WinitWindowAccessor,
@@ -36,6 +36,8 @@ struct App {
     /// normal foreground PTT intent (upstream `PTTPressed` order).
     intercom_held: bool,
     intercom_generation: u64,
+    /// Compact always-on-top radio strip (created hidden at setup).
+    overlay: Option<OverlayWindow>,
     background: Option<srs_input::Worker>,
     background_revision: u64,
     joysticks: Vec<srs_input::Device>,
@@ -399,6 +401,24 @@ impl App {
         }
         ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
     }
+    fn overlay_action(&mut self, ui: &MainWindow) {
+        self.set_overlay_visible(ui.get_overlay());
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
+    fn set_overlay_visible(&mut self, on: bool) {
+        if let Some(window) = &self.overlay {
+            if on {
+                let _ = window.show();
+            } else {
+                let _ = window.hide();
+            }
+        }
+    }
+    fn hide_overlay(&mut self, ui: &MainWindow) {
+        self.set_overlay_visible(false);
+        ui.set_overlay(false);
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
     fn recording_action(&mut self, ui: &MainWindow) {
         if let Some(handle) = &self.handle {
             handle.recording.send_replace(self.recording(ui));
@@ -468,6 +488,7 @@ impl App {
                 f32::from(srs_toc::RECORDING_BITRATE_MAX_KBPS),
             ) as u16,
             recording_per_speaker: ui.get_recording_per_speaker(),
+            overlay_enabled: ui.get_overlay(),
             ambient_enabled: ui.get_ambient_enabled(),
             ambient_intercom_enabled: ui.get_ambient_intercom_enabled(),
             ambient_volume: self.ambient(ui).volume,
@@ -1415,6 +1436,8 @@ impl App {
                     ui.set_recording_opus(prefs.recording_opus);
                     ui.set_recording_bitrate(f32::from(prefs.recording_bitrate_kbps));
                     ui.set_recording_per_speaker(prefs.recording_per_speaker);
+                    ui.set_overlay(prefs.overlay_enabled);
+                    self.set_overlay_visible(prefs.overlay_enabled);
                     ui.set_ambient_enabled(prefs.ambient_enabled);
                     ui.set_ambient_intercom_enabled(prefs.ambient_intercom_enabled);
                     ui.set_ambient_volume(f32::from(prefs.ambient_volume));
@@ -1584,7 +1607,7 @@ impl App {
         }
         ui.set_armed(self.ptt.armed_foreground());
         ui.set_armed_background(self.ptt.armed_background());
-        ui.set_phase(if self.stopping && !finished {
+        let phase_value = if self.stopping && !finished {
             5
         } else {
             match snapshot.status.phase {
@@ -1593,7 +1616,13 @@ impl App {
                 Phase::Transmitting => 3,
                 Phase::Stopped => 4,
             }
-        });
+        };
+        ui.set_phase(phase_value);
+        if let Some(overlay) = &self.overlay {
+            overlay.set_phase(phase_value);
+            overlay.set_selected(ui.get_selected());
+            overlay.set_radios(rows(&self.radios, &self.monitor, &self.rx_active));
+        }
         ui.set_sent(snapshot.status.sent_frames.to_string().into());
         ui.set_received(snapshot.status.mixed_frames.to_string().into());
         self.publish(ui);
@@ -1679,6 +1708,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         ptt: UiInput::new(Instant::now()),
         intercom_held: false,
         intercom_generation: 0,
+        overlay: None,
         background: srs_input::Worker::spawn().ok(),
         background_revision: 0,
         joysticks: vec![],
@@ -1763,6 +1793,43 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_tone_action, |state, window| {
         state.tone_action(&window);
+    });
+    // Compact overlay window: created hidden up front so its
+    // callbacks can capture the app handle; shown by the toggle.
+    if let Ok(overlay) = OverlayWindow::new() {
+        let _ = overlay.hide();
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_select_radio(move |slot| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.select_radio(&main, slot);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_close_overlay(move || {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.hide_overlay(&main);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.window().on_close_requested(move || {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.hide_overlay(&main);
+                }
+                slint::CloseRequestResponse::KeepWindowShown
+            });
+        }
+        app.borrow_mut().overlay = Some(overlay);
+    }
+    callback!(on_overlay_action, |state, window| {
+        state.overlay_action(&window);
     });
     callback!(on_noise_action, |state, window| {
         state.noise_action(&window);
