@@ -506,6 +506,11 @@ impl App {
                 | (u8::from(ui.get_background_ctrl()) << 1)
                 | (u8::from(ui.get_background_alt()) << 2)
                 | (u8::from(ui.get_background_super()) << 3),
+            background_intercom_key: ui.get_background_intercom_key().clamp(0, 12) as u8,
+            background_intercom_modifiers: u8::from(ui.get_background_intercom_shift())
+                | (u8::from(ui.get_background_intercom_ctrl()) << 1)
+                | (u8::from(ui.get_background_intercom_alt()) << 2)
+                | (u8::from(ui.get_background_intercom_super()) << 3),
             joystick_guid: self
                 .joysticks
                 .get(ui.get_joystick_index() as usize)
@@ -582,6 +587,10 @@ impl App {
                 description: ui.global::<Strings>().get_portal_ptt().to_string(),
                 key: controls.background_key,
                 modifiers: controls.background_modifiers,
+                intercom: (controls.background_intercom_key != 0).then_some((
+                    controls.background_intercom_key,
+                    controls.background_intercom_modifiers,
+                )),
             },
             1 if controls.background_mode == 2 => {
                 let Some(device) = self.joysticks.get(ui.get_joystick_index() as usize) else {
@@ -1465,6 +1474,11 @@ impl App {
                     ui.set_background_ctrl(prefs.background_modifiers & 2 != 0);
                     ui.set_background_alt(prefs.background_modifiers & 4 != 0);
                     ui.set_background_super(prefs.background_modifiers & 8 != 0);
+                    ui.set_background_intercom_key(i32::from(prefs.background_intercom_key));
+                    ui.set_background_intercom_shift(prefs.background_intercom_modifiers & 1 != 0);
+                    ui.set_background_intercom_ctrl(prefs.background_intercom_modifiers & 2 != 0);
+                    ui.set_background_intercom_alt(prefs.background_intercom_modifiers & 4 != 0);
+                    ui.set_background_intercom_super(prefs.background_intercom_modifiers & 8 != 0);
                     ui.set_joystick_button(i32::from(prefs.joystick_button) + 1);
                     ui.set_joystick_modifier_button(if prefs.joystick_modifier_button == 255 {
                         0
