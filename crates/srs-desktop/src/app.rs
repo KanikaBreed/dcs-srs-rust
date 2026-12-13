@@ -38,6 +38,9 @@ struct App {
     intercom_generation: u64,
     /// Compact always-on-top radio strip (created hidden at setup).
     overlay: Option<OverlayWindow>,
+    /// Last on-screen overlay position (physical px), captured on
+    /// hide and restored on show; persisted in preferences.
+    overlay_position: Option<(i32, i32)>,
     /// Overlay hold-to-talk state (app-level, like intercom PTT):
     /// while held, published intents press the selected radio.
     overlay_ptt_held: bool,
@@ -417,8 +420,18 @@ impl App {
     fn set_overlay_visible(&mut self, on: bool) {
         if let Some(window) = &self.overlay {
             if on {
+                if let Some((x, y)) = self.overlay_position {
+                    window
+                        .window()
+                        .set_position(slint::WindowPosition::Physical(slint::PhysicalPosition {
+                            x,
+                            y,
+                        }));
+                }
                 let _ = window.show();
             } else {
+                let position = window.window().position();
+                self.overlay_position = Some((position.x, position.y));
                 let _ = window.hide();
             }
         }
@@ -561,6 +574,8 @@ impl App {
                 self.recording_base_dir.clone()
             },
             overlay_enabled: ui.get_overlay(),
+            overlay_x: self.overlay_position.map(|(x, _)| x),
+            overlay_y: self.overlay_position.map(|(_, y)| y),
             ambient_enabled: ui.get_ambient_enabled(),
             ambient_intercom_enabled: ui.get_ambient_intercom_enabled(),
             ambient_volume: self.ambient(ui).volume,
@@ -1667,6 +1682,10 @@ impl App {
                     };
                     ui.set_recording_dir_display(self.recording_base_dir.clone().into());
                     ui.set_overlay(prefs.overlay_enabled);
+                    self.overlay_position = match (prefs.overlay_x, prefs.overlay_y) {
+                        (Some(x), Some(y)) => Some((x, y)),
+                        _ => None,
+                    };
                     self.set_overlay_visible(prefs.overlay_enabled);
                     ui.set_ambient_enabled(prefs.ambient_enabled);
                     ui.set_ambient_intercom_enabled(prefs.ambient_intercom_enabled);
@@ -1958,6 +1977,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         intercom_held: false,
         intercom_generation: 0,
         overlay: None,
+        overlay_position: None,
         overlay_ptt_held: false,
         overlay_generation: 0,
         background: srs_input::Worker::spawn().ok(),
