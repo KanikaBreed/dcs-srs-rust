@@ -106,6 +106,7 @@ export component MainWindow inherits Window {
     in-out property<bool> recording-mixdown: false;
     in-out property<bool> recording-opus: false;
     in-out property<float> recording-bitrate: 64;
+    in-out property<bool> recording-per-speaker: false;
     in property<string> recording-status: "";
     in-out property<bool> ambient-enabled: false;
     in-out property<bool> ambient-intercom-enabled: false;
@@ -567,6 +568,7 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.recording-allow-me; checked <=> root.recording-allow-me; toggled => { root.recording-action(); } }
                 CheckBox { text: Strings.recording-tone; checked <=> root.recording-tone; toggled => { root.recording-action(); } }
                 CheckBox { text: Strings.recording-mixdown; checked <=> root.recording-mixdown; toggled => { root.recording-action(); } }
+                CheckBox { text: Strings.recording-per-speaker; checked <=> root.recording-per-speaker; enabled: !root.recording-mixdown; toggled => { root.recording-action(); } }
                 CheckBox { text: Strings.recording-opus; checked <=> root.recording-opus; toggled => { root.recording-action(); } }
                 if root.recording-opus: HorizontalLayout { spacing: 12px;
                     Label { text: Strings.recording-bitrate; vertical-alignment: center; }

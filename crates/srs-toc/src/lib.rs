@@ -338,6 +338,7 @@ impl Worker<'_> {
                     srs_audio::RECORDING_BITRATE_MIN_KBPS,
                     srs_audio::RECORDING_BITRATE_MAX_KBPS,
                 ),
+                settings.per_speaker,
             );
             self.stats.recording_dir = self
                 .recording_writer
@@ -350,7 +351,9 @@ impl Worker<'_> {
     /// transmissions need no consent check (upstream records the
     /// player stream unconditionally when recording is on).
     fn tap_own_tx(&mut self, samples: &[i16], slot: u8) {
+        let speaker = self.voice.as_ref().map(|voice| voice.id());
         if let Some(writer) = &self.recording_writer {
+            let Some(speaker) = speaker else { return };
             // Capture arrives at 16 kHz; recordings/mix run at the
             // 48 kHz output rate, so linearly upsample ×3 to keep the
             // per-radio file timeline consistent with received audio.
@@ -365,6 +368,7 @@ impl Worker<'_> {
             }
             match writer.try_send(recording::RecordFrame {
                 radio: slot,
+                speaker,
                 samples: converted,
             }) {
                 recording::SendOutcome::Sent => {}
@@ -903,11 +907,13 @@ impl Worker<'_> {
                             let frame = if self.recording_allowed.contains(&segment.speaker) {
                                 recording::RecordFrame {
                                     radio: segment.radio,
+                                    speaker: segment.speaker,
                                     samples: segment.samples.clone(),
                                 }
                             } else if recording_settings.disallowed_tone {
                                 recording::RecordFrame {
                                     radio: segment.radio,
+                                    speaker: segment.speaker,
                                     samples: recording::disallowed_tone(segment.samples.len()),
                                 }
                             } else {
