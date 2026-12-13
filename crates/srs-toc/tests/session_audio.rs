@@ -1178,3 +1178,68 @@ async fn recording_writes_consenting_audio_and_tone_for_others() {
     );
     let _ = std::fs::remove_dir_all(&base2);
 }
+
+#[tokio::test]
+async fn recording_captures_own_transmissions() {
+    let base = std::env::temp_dir().join(format!("srs-rec-own-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut h = Harness::new(false).await;
+    h.owner
+        .as_mut()
+        .unwrap()
+        .set_recording_settings(srs_toc::RecordingSettings {
+            enabled: true,
+            disallowed_tone: false,
+            base_dir: base.to_string_lossy().into_owned(),
+        });
+    timeout(Duration::from_secs(3), async {
+        loop {
+            if h.status.borrow().recording_dir.is_some() {
+                break;
+            }
+            h.status.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    // No remote audio at all: only our own transmitted mic frames.
+    h.press().await;
+    h.feed(6).await;
+    h.owner.as_mut().unwrap().release().unwrap();
+    h.phase(Phase::Receiving).await;
+    h.owner
+        .as_mut()
+        .unwrap()
+        .set_recording_settings(srs_toc::RecordingSettings::default());
+    timeout(Duration::from_secs(3), async {
+        loop {
+            if h.status.borrow().recording_dir.is_none() {
+                break;
+            }
+            h.status.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    h.stop().await;
+    let dir = std::fs::read_dir(&base)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let wav = dir.join("radio-1.wav");
+    let bytes = std::fs::read(&wav).expect("own TX recorded to radio-1.wav");
+    assert!(
+        bytes.len() > 44 + 960,
+        "own TX samples recorded: {}",
+        bytes.len()
+    );
+    let peak = bytes[44..]
+        .chunks_exact(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+        .max()
+        .unwrap();
+    assert!(peak > 3000, "mic level present in recording: {peak}");
+    let _ = std::fs::remove_dir_all(&base);
+}

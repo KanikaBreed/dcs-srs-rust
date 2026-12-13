@@ -296,6 +296,35 @@ impl Worker<'_> {
                 .map(|writer| writer.dir.clone());
         }
     }
+    /// Tap one transmitted frame (post gate/mic-gain, pre-encode) into
+    /// the recording writer as own audio on its radio stream. Own
+    /// transmissions need no consent check (upstream records the
+    /// player stream unconditionally when recording is on).
+    fn tap_own_tx(&mut self, samples: &[i16], slot: u8) {
+        if let Some(writer) = &self.recording_writer {
+            // Capture arrives at 16 kHz; recordings/mix run at the
+            // 48 kHz output rate, so linearly upsample ×3 to keep the
+            // per-radio file timeline consistent with received audio.
+            let mut converted = Vec::with_capacity(samples.len() * 3);
+            for (index, sample) in samples.iter().enumerate() {
+                let next = samples.get(index + 1).copied().unwrap_or(*sample);
+                for step in 0..3u32 {
+                    let frac = step as f32 / 3.0;
+                    let value = f32::from(*sample) * (1.0 - frac) + f32::from(next) * frac;
+                    converted.push(value.round() as i16);
+                }
+            }
+            match writer.try_send(recording::RecordFrame {
+                radio: slot,
+                samples: converted,
+            }) {
+                recording::SendOutcome::Sent => {}
+                recording::SendOutcome::Full | recording::SendOutcome::Closed => {
+                    self.stats.recording_dropped = self.stats.recording_dropped.saturating_add(1);
+                }
+            }
+        }
+    }
     fn stop_recording(&mut self) {
         if let Some(mut writer) = self.recording_writer.take() {
             writer.stop();
@@ -554,6 +583,8 @@ impl Worker<'_> {
                             &mut samples,
                             f64::from(master_levels.mic_percent) / 100.0 * gate,
                         );
+                        let tx_slot = self.stats.transmitting_radio.unwrap_or(selected as u8);
+                        self.tap_own_tx(&samples, tx_slot);
                         let n = encoder.encode(&samples, &mut encoded)?;
                         self.capture
                             .validate_frame(&frame, Instant::now().into_std())?;
@@ -636,6 +667,7 @@ impl Worker<'_> {
                         self.vox_permit = None;
                         self.permit = Some(self.capture.begin(now.into_std())?);
                         self.stats.transmitting_radio = Some(intent.selected as u8);
+                        self.tap_own_tx(&samples, intent.selected as u8);
                         self.vox_tx = true;
                         vox_until = now + Duration::from_millis(u64::from(vox_settings.hold_ms));
                         self.stats.phase = Phase::Transmitting;
