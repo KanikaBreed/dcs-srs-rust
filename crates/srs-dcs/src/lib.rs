@@ -25,6 +25,10 @@ pub const DCS_OUTGOING_PORT: u16 = 7080;
 pub const DCS_OUTGOING_OTHER_PORT: u16 = 7082;
 /// Upstream external command listener port (`CommandListenerUDP`).
 pub const DCS_COMMAND_PORT: u16 = 9040;
+/// Upstream Game GUI identity port (`DCSIncomingGameGUIUDP`).
+pub const DCS_GAME_GUI_PORT: u16 = 5068;
+/// Upstream auto-connect suggestion port (`DCSAutoConnectUDP`).
+pub const DCS_AUTO_CONNECT_PORT: u16 = 5069;
 /// Datagrams larger than this are dropped before parsing. Stock Lua
 /// radio-state JSON is a few KiB; 64 KiB is generous headroom that
 /// still bounds parse work per datagram.
@@ -517,6 +521,25 @@ pub fn parse_interface_command(bytes: &[u8]) -> Option<InterfaceCommand> {
     })
 }
 
+#[derive(Deserialize)]
+struct GameGuiIn {
+    #[serde(default)]
+    name: Option<String>,
+}
+/// Parse one Game GUI identity datagram (`DCSPlayerSideInfo` subset:
+/// only `name` is consumed — coalition is server-assigned at login
+/// and seat has no standalone wire equivalent, both ignored like
+/// upstream's name-only copy). Returns the raw name bounded to 256
+/// bytes; callers sanitize before applying.
+pub fn parse_game_gui_name(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > MAX_DATAGRAM_BYTES {
+        return None;
+    }
+    let parsed: GameGuiIn = serde_json::from_slice(bytes).ok()?;
+    let name = parsed.name?;
+    (name.len() <= 256).then_some(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,6 +750,17 @@ mod tests {
                 None
             );
         }
+    }
+    #[test]
+    fn game_gui_names_parse_bounded() {
+        assert_eq!(
+            parse_game_gui_name(br#"{"name":"Viper 1-1","side":2,"seat":0}"#),
+            Some("Viper 1-1".to_string())
+        );
+        assert_eq!(parse_game_gui_name(br#"{"side":2}"#), None);
+        assert_eq!(parse_game_gui_name(b"garbage"), None);
+        let long = format!(r#"{{"name":"{}"}}"#, "x".repeat(300));
+        assert_eq!(parse_game_gui_name(long.as_bytes()), None);
     }
     #[test]
     fn interface_commands_parse_case_insensitively_and_bound() {

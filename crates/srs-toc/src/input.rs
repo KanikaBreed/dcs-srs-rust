@@ -276,6 +276,7 @@ pub struct Controller {
     effects: watch::Sender<RadioEffectsSettings>,
     recording: watch::Sender<RecordingSettings>,
     record_allowed: watch::Sender<Vec<srs_protocol::voice::ClientId>>,
+    dcs_name: watch::Sender<Option<String>>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -289,6 +290,7 @@ pub struct InputEvents(
     pub(crate) watch::Receiver<RadioEffectsSettings>,
     pub(crate) watch::Receiver<RecordingSettings>,
     pub(crate) watch::Receiver<Vec<srs_protocol::voice::ClientId>>,
+    pub(crate) watch::Receiver<Option<String>>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -306,6 +308,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (effects, effects_settings) = watch::channel(RadioEffectsSettings::default());
     let (recording, recording_settings) = watch::channel(RecordingSettings::default());
     let (record_allowed, record_allowed_set) = watch::channel(Vec::new());
+    let (dcs_name, dcs_name_rx) = watch::channel(None);
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -321,6 +324,7 @@ pub fn controls() -> (Controller, InputEvents) {
             effects,
             recording,
             record_allowed,
+            dcs_name,
         },
         InputEvents(
             receiver,
@@ -334,6 +338,7 @@ pub fn controls() -> (Controller, InputEvents) {
             effects_settings,
             recording_settings,
             record_allowed_set,
+            dcs_name_rx,
         ),
     )
 }
@@ -388,6 +393,11 @@ impl Controller {
     /// Roster speakers who consent to being recorded (segment filter).
     pub fn set_record_allowed(&mut self, allowed: Vec<srs_protocol::voice::ClientId>) {
         self.record_allowed.send_replace(allowed);
+    }
+    /// Latest DCS Game GUI callsign suggestion (sanitized by the
+    /// caller; applied to the session identity by the pump).
+    pub fn set_dcs_name(&mut self, name: Option<String>) {
+        self.dcs_name.send_replace(name);
     }
     /// Sender clone for the desktop LOS exchange task, which owns
     /// publishing while the controller remains the session owner.

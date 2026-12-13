@@ -949,8 +949,16 @@ async fn pump(
     mut updates: srs_client::commands::RadioUpdates,
     radios: Option<watch::Sender<[srs_client::Radio; srs_client::RADIO_COUNT]>>,
     details: Option<watch::Sender<observation::SessionDetails>>,
+    mut names: watch::Receiver<Option<String>>,
 ) -> Result<(), Error> {
     loop {
+        if names.has_changed().unwrap_or(false)
+            && let Some(name) = names.borrow_and_update().clone()
+        {
+            // Invalid names are ignored; valid ones ride the next
+            // periodic client refresh (60 s) or radio update.
+            let _ = session.set_callsign(&name);
+        }
         let event = session
             .next_event_with_updates(&mut updates)
             .await
@@ -1054,10 +1062,11 @@ pub async fn run_with_views(
         effects,
         recording,
         record_allowed,
+        dcs_name,
     ) = inputs;
     tokio::select! {
         biased;
-        result = pump(session, sender, updates, radios, details) => { result?; Err(VoiceError::ControlDisconnected.into()) },
+        result = pump(session, sender, updates, radios, details, dcs_name) => { result?; Err(VoiceError::ControlDisconnected.into()) },
         result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed }) => result,
     }
 }

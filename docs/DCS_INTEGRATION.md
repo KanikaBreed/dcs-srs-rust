@@ -149,15 +149,18 @@ freshness — must be documented before enabling by default).
    `DISTANCE_ENABLED` settings (both default false upstream) and the
    DCS opt-in. Fake-Lua LOS exchange is covered by an in-process
    UDP integration test.
-5. **External commands (9040) — subset DONE; Game GUI/auto-connect
-   pending.** Implemented commands: frequency set/delta (MHz),
+5. **External commands (9040) subset + Game GUI/auto-connect —
+   DONE (subset).** Implemented commands: frequency set/delta (MHz),
    active-radio select, guard toggle/set, volume set, retransmit
    toggle/set — translated into ordinary validated session edits
    (volume rides the edit's monitor update). Ignored for now:
    channel up/down (no standalone channel-preset model), transponder
    (no IFF model), simultaneous transmission (single-TX engine),
-   intercom channel. Game GUI (5068 identity/seat updates) and
-   auto-connect (5069) remain unimplemented; VAICOM/LotATC-shaped
+   intercom channel. Game GUI (5068) applies sanitized callsign
+   updates (coalition stays server-assigned; seat ignored) that
+   propagate on the next periodic refresh; auto-connect (5069)
+   fills the server field with validated suggestions while
+   disconnected (never auto-connects). VAICOM/LotATC-shaped
    integrations are separate adapters, not this.
 
 Each phase is its own increment with tests first; phases 1–2 need no

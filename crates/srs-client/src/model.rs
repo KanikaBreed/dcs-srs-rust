@@ -46,6 +46,18 @@ impl Identity {
         }
     }
 
+    /// Replace the callsign (DCS Game GUI name updates). The new name
+    /// reaches peers on the next periodic client refresh (60 s) or
+    /// radio update, mirroring upstream's metadata republishing.
+    pub fn set_callsign(&mut self, name: &str) -> Result<(), Error> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+            return Err(Error::InvalidIdentity);
+        }
+        self.callsign = name.to_owned();
+        Ok(())
+    }
+
     pub(crate) fn validate(&self) -> Result<(), Error> {
         if self.callsign.trim().is_empty()
             || self.callsign.len() > 128
@@ -162,4 +174,27 @@ pub(crate) fn client_wire(
         "iff": {"control": 2, "mic": -1, "mode1": -1, "mode2": -1, "mode3": -1, "mode4": false, "status": 0},
     }));
     client
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Identity;
+    use srs_protocol::voice::ClientId;
+
+    #[test]
+    fn set_callsign_validates_like_identity() {
+        let mut identity = Identity::new(
+            ClientId::from_bytes(b"AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
+            "Old",
+        );
+        assert!(identity.set_callsign("  Viper 1-1  ").is_ok());
+        assert_eq!(identity.callsign, "Viper 1-1", "trimmed");
+        for invalid in ["", "   ", "bad\nname", &"x".repeat(129)] {
+            assert!(
+                identity.set_callsign(invalid).is_err(),
+                "rejected: {invalid:?}"
+            );
+            assert_eq!(identity.callsign, "Viper 1-1", "unchanged on rejection");
+        }
+    }
 }

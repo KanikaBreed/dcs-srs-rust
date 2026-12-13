@@ -309,6 +309,11 @@ impl Session {
     pub fn settings(&self) -> &BTreeMap<String, String> {
         &self.settings
     }
+    /// Update the advertised callsign (DCS Game GUI name). Takes
+    /// effect on the next periodic client refresh or radio update.
+    pub fn set_callsign(&mut self, name: &str) -> Result<(), Error> {
+        self.identity.set_callsign(name)
+    }
     /// Server-provided EAM radio preset (`SERVER_EAM_RADIO_PRESET` setting:
     /// a JSON string list of 11 `DCSRadioCustom` entries, upstream
     /// `Common/Network/Singletons/SyncedServerSettings.cs` decode and

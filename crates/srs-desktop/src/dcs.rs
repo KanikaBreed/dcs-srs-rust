@@ -447,6 +447,88 @@ pub async fn command_listener(
     }
 }
 
+/// Game GUI listener (loopback 5068): publishes sanitized callsign
+/// suggestions from the DCS in-game GUI script. Coalition/seat are
+/// not applied (coalition is server-assigned at login; seat has no
+/// standalone wire equivalent). Malformed/oversized/non-loopback
+/// datagrams are dropped.
+pub async fn game_gui_listener(
+    socket: UdpSocket,
+    mut stop: watch::Receiver<bool>,
+    name_tx: watch::Sender<Option<String>>,
+) {
+    let mut buffer = vec![0u8; srs_dcs::MAX_DATAGRAM_BYTES + 1024];
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.changed() => return,
+            received = socket.recv_from(&mut buffer) => {
+                let Ok((count, peer)) = received else { continue };
+                if !peer.ip().is_loopback() {
+                    continue;
+                }
+                let Some(raw) = srs_dcs::parse_game_gui_name(&buffer[..count]) else {
+                    continue;
+                };
+                let sanitized = srs_toc::observation::display_name(&raw);
+                if !sanitized.is_empty() && name_tx.borrow().as_ref() != Some(&sanitized) {
+                    name_tx.send_replace(Some(sanitized));
+                }
+            }
+        }
+    }
+}
+
+/// Parse one auto-connect suggestion datagram (`host` or
+/// `host:port` plain text, upstream default port 5002). Validated
+/// through the same endpoint parser as the server field; returns the
+/// normalized `host:port` string.
+fn parse_autoconnect(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > 256 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?.trim();
+    if text.is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    let candidate = if text.matches(':').count() == 0 {
+        format!("{text}:5002")
+    } else {
+        text.to_string()
+    };
+    crate::endpoint::Endpoint::parse(&candidate)
+        .ok()
+        .map(|endpoint| endpoint.to_string())
+}
+
+/// Auto-connect listener (loopback 5069): publishes validated server
+/// suggestions for the UI to fill (never auto-connects — the user
+/// still supplies the coalition password and presses Connect).
+pub async fn autoconnect_listener(
+    socket: UdpSocket,
+    mut stop: watch::Receiver<bool>,
+    suggestion_tx: watch::Sender<Option<String>>,
+) {
+    let mut buffer = vec![0u8; 1024];
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.changed() => return,
+            received = socket.recv_from(&mut buffer) => {
+                let Ok((count, peer)) = received else { continue };
+                if !peer.ip().is_loopback() {
+                    continue;
+                }
+                if let Some(suggestion) = parse_autoconnect(&buffer[..count])
+                    && suggestion_tx.borrow().as_ref() != Some(&suggestion)
+                {
+                    suggestion_tx.send_replace(Some(suggestion));
+                }
+            }
+        }
+    }
+}
+
 /// Build one outbound combined-state payload from the live session
 /// views. `selected` is the UI/Lua-selected slot; `unit_id` is the
 /// last Lua-reported cockpit unit id (0 before any datagram).
@@ -678,6 +760,75 @@ mod tests {
         .await;
         assert!(unlinked.is_ok(), "link should expire after silence");
         assert!(!*ptt_rx.borrow(), "stale cockpit is never held PTT");
+        stop_tx.send_replace(true);
+        let _ = timeout(Duration::from_secs(2), task).await;
+    }
+
+    #[tokio::test]
+    async fn game_gui_and_autoconnect_publish_validated_values() {
+        // Game GUI: sanitized name publishes; junk drops.
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (name_tx, mut name_rx) = watch::channel(None);
+        let task = tokio::spawn(game_gui_listener(socket, stop_rx, name_tx));
+        let payload =
+            serde_json::json!({"name": "Viper\u{1} 1-1", "side": 2, "seat": 1}).to_string();
+        sender.send_to(payload.as_bytes(), address).await.unwrap();
+        let got = timeout(Duration::from_secs(2), async {
+            loop {
+                if name_rx.borrow().is_some() {
+                    break name_rx.borrow().clone();
+                }
+                name_rx.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(got, Some("Viper 1-1".to_string()));
+        sender.send_to(b"not json", address).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(name_rx.borrow().clone(), Some("Viper 1-1".to_string()));
+        stop_tx.send_replace(true);
+        let _ = timeout(Duration::from_secs(2), task).await;
+        // Auto-connect: host without port gets 5002; junk drops.
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (sugg_tx, mut sugg_rx) = watch::channel(None);
+        let task = tokio::spawn(autoconnect_listener(socket, stop_rx, sugg_tx));
+        sender.send_to(b"10.0.0.5", address).await.unwrap();
+        let got = timeout(Duration::from_secs(2), async {
+            loop {
+                if sugg_rx.borrow().is_some() {
+                    break sugg_rx.borrow().clone();
+                }
+                sugg_rx.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(got, Some("10.0.0.5:5002".to_string()));
+        sender
+            .send_to(b"bad host with spaces", address)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(sugg_rx.borrow().clone(), Some("10.0.0.5:5002".to_string()));
+        // Explicit port passes through normalized.
+        sender.send_to(b"example.org:5010", address).await.unwrap();
+        let got = timeout(Duration::from_secs(2), async {
+            loop {
+                if sugg_rx.borrow().as_deref() == Some("example.org:5010") {
+                    break sugg_rx.borrow().clone();
+                }
+                sugg_rx.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(got, Some("example.org:5010".to_string()));
         stop_tx.send_replace(true);
         let _ = timeout(Duration::from_secs(2), task).await;
     }
