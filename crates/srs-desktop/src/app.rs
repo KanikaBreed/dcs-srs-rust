@@ -369,6 +369,20 @@ impl App {
             base_dir: self.recording_base_dir.clone(),
         }
     }
+    fn ambient(&self, ui: &MainWindow) -> srs_toc::AmbientNoise {
+        srs_toc::AmbientNoise::new(
+            ui.get_ambient_enabled(),
+            ui.get_ambient_intercom_enabled(),
+            ui.get_ambient_volume().round().clamp(0.0, 100.0) as u8,
+        )
+        .unwrap_or_default()
+    }
+    fn ambient_action(&mut self, ui: &MainWindow) {
+        if let Some(handle) = &self.handle {
+            handle.ambient.send_replace(self.ambient(ui));
+        }
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
     fn recording_action(&mut self, ui: &MainWindow) {
         if let Some(handle) = &self.handle {
             handle.recording.send_replace(self.recording(ui));
@@ -423,6 +437,9 @@ impl App {
             recording_enabled: ui.get_recording_enabled(),
             recording_allow_me: ui.get_recording_allow_me(),
             recording_disallowed_tone: ui.get_recording_tone(),
+            ambient_enabled: ui.get_ambient_enabled(),
+            ambient_intercom_enabled: ui.get_ambient_intercom_enabled(),
+            ambient_volume: self.ambient(ui).volume,
         }
     }
     fn stop_background(&mut self, ui: &MainWindow) {
@@ -927,6 +944,7 @@ impl App {
             config.recording_disallowed_tone = ui.get_recording_tone();
             config.record_allow_me = ui.get_recording_allow_me();
             config.recording_base_dir = self.recording_base_dir.clone();
+            config.ambient = self.ambient(ui);
             config.dcs_enabled = ui.get_dcs_enabled();
             config.allow_server_preset = ui.get_allow_server_preset();
             config.retry = ui.get_retry();
@@ -1262,12 +1280,16 @@ impl App {
                     ui.set_recording_enabled(prefs.recording_enabled);
                     ui.set_recording_allow_me(prefs.recording_allow_me);
                     ui.set_recording_tone(prefs.recording_disallowed_tone);
+                    ui.set_ambient_enabled(prefs.ambient_enabled);
+                    ui.set_ambient_intercom_enabled(prefs.ambient_intercom_enabled);
+                    ui.set_ambient_volume(f32::from(prefs.ambient_volume));
                     if let Some(handle) = &self.handle {
                         handle.master.send_replace(self.master_levels(ui));
                         handle.vox.send_replace(self.vox(ui));
                         handle.tones.send_replace(self.tones(ui));
                         handle.background.send_replace(self.background(ui));
                         handle.recording.send_replace(self.recording(ui));
+                        handle.ambient.send_replace(self.ambient(ui));
                     }
                     self.wanted_joystick = prefs.joystick_guid.clone();
                 }
@@ -1613,6 +1635,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_recording_action, |state, window| {
         state.recording_action(&window);
+    });
+    callback!(on_ambient_action, |state, window| {
+        state.ambient_action(&window);
     });
     callback!(on_radio_adjust, |state, window, code| {
         state.radio_button(&window, code);

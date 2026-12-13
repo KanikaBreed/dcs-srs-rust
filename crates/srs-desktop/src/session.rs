@@ -53,6 +53,7 @@ pub struct Config {
     pub tones: srs_toc::ToneSettings,
     pub background: srs_toc::BackgroundNoise,
     pub effects: srs_toc::RadioEffectsSettings,
+    pub ambient: srs_toc::AmbientNoise,
     /// Record received mixdown segments to WAV files (consent-filtered).
     pub recording_enabled: bool,
     pub recording_disallowed_tone: bool,
@@ -96,6 +97,7 @@ impl Config {
             tones: srs_toc::ToneSettings::default(),
             background: srs_toc::BackgroundNoise::default(),
             effects: srs_toc::RadioEffectsSettings::default(),
+            ambient: srs_toc::AmbientNoise::default(),
             recording_enabled: false,
             recording_disallowed_tone: false,
             record_allow_me: false,
@@ -218,6 +220,7 @@ pub struct Handle {
     pub tones: watch::Sender<srs_toc::ToneSettings>,
     pub background: watch::Sender<srs_toc::BackgroundNoise>,
     pub effects: watch::Sender<srs_toc::RadioEffectsSettings>,
+    pub ambient: watch::Sender<srs_toc::AmbientNoise>,
     pub recording: watch::Sender<srs_toc::RecordingSettings>,
     pub view: watch::Receiver<Snapshot>,
     thread: Option<JoinHandle<()>>,
@@ -232,6 +235,7 @@ impl Handle {
         let (tones, tone_settings) = watch::channel(config.tones);
         let (background, background_settings) = watch::channel(config.background);
         let (effects, effects_settings) = watch::channel(config.effects);
+        let (ambient, ambient_settings) = watch::channel(config.ambient);
         let (recording, recording_settings) = watch::channel(srs_toc::RecordingSettings {
             enabled: config.recording_enabled,
             disallowed_tone: config.recording_disallowed_tone,
@@ -326,7 +330,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -349,6 +353,7 @@ impl Handle {
             tones,
             background,
             effects,
+            ambient,
             recording,
             view: receiver,
             thread: Some(thread),
@@ -424,6 +429,7 @@ struct Watches {
     dcs_suggestion: watch::Receiver<Option<String>>,
     background: watch::Receiver<srs_toc::BackgroundNoise>,
     effects: watch::Receiver<srs_toc::RadioEffectsSettings>,
+    ambient: watch::Receiver<srs_toc::AmbientNoise>,
     recording: watch::Receiver<srs_toc::RecordingSettings>,
     edit_tx: mpsc::Sender<Edit>,
     dcs_selected_tx: watch::Sender<Option<usize>>,
@@ -529,6 +535,7 @@ async fn connected(
         dcs_suggestion: mut dcs_suggestion_w,
         mut background,
         mut effects,
+        mut ambient,
         mut recording,
         edit_tx,
         dcs_selected_tx,
@@ -613,6 +620,7 @@ async fn connected(
     controller.set_tones(*tones.borrow_and_update());
     controller.set_background_noise(*background.borrow_and_update());
     controller.set_radio_effects(*effects.borrow_and_update());
+    controller.set_ambient_noise(*ambient.borrow_and_update());
     controller.set_recording_settings(recording.borrow_and_update().clone());
     let mut current_monitor = config.monitor;
     let (status_tx, status) = srs_toc::status_channel();
@@ -696,6 +704,7 @@ async fn connected(
     let drive = async {
         let mut last_selected = usize::MAX;
         let mut last_record_allowed: Vec<ClientId> = Vec::new();
+        let mut last_ambient_speakers: Vec<(ClientId, f32)> = Vec::new();
         let mut dcs_generation = DCS_GENERATION_BASE;
         let mut dcs_ptt_prev = false;
         let mut lease = Lease::default();
@@ -722,6 +731,9 @@ async fn connected(
             }
             if effects.has_changed().unwrap_or(false) {
                 controller.set_radio_effects(*effects.borrow_and_update());
+            }
+            if ambient.has_changed().unwrap_or(false) {
+                controller.set_ambient_noise(*ambient.borrow_and_update());
             }
             if recording.has_changed().unwrap_or(false) {
                 controller.set_recording_settings(recording.borrow_and_update().clone());
@@ -791,6 +803,20 @@ async fn connected(
                 last_record_allowed = allowed_now.clone();
                 controller.set_record_allowed(allowed_now);
             }
+            let ambient_now: Vec<(ClientId, f32)> = details
+                .borrow()
+                .ambient_vols
+                .iter()
+                .filter_map(|(id, vol)| {
+                    ClientId::from_bytes(id.as_bytes())
+                        .ok()
+                        .map(|cid| (cid, *vol))
+                })
+                .collect();
+            if ambient_now != last_ambient_speakers {
+                last_ambient_speakers = ambient_now.clone();
+                controller.set_ambient_speakers(ambient_now);
+            }
             view.send_modify(|snapshot| {
                 snapshot.status = current;
                 snapshot.monitor = current_monitor;
@@ -810,6 +836,7 @@ async fn connected(
                 _ = tones.changed() => { controller.set_tones(*tones.borrow_and_update()); },
                 _ = background.changed() => { controller.set_background_noise(*background.borrow_and_update()); },
                 _ = effects.changed() => { controller.set_radio_effects(*effects.borrow_and_update()); },
+                _ = ambient.changed() => { controller.set_ambient_noise(*ambient.borrow_and_update()); },
                 _ = recording.changed() => { controller.set_recording_settings(recording.borrow_and_update().clone()); },
                 _ = dcs_linked.changed() => { current_dcs_linked = *dcs_linked.borrow_and_update(); },
                 _ = dcs_selected_w.changed() => { current_dcs_selected = *dcs_selected_w.borrow_and_update(); },
@@ -911,6 +938,7 @@ mod tests {
         let (_tones, tones) = watch::channel(srs_toc::ToneSettings::default());
         let (_background, background_rx) = watch::channel(srs_toc::BackgroundNoise::default());
         let (_effects, effects_rx) = watch::channel(srs_toc::RadioEffectsSettings::default());
+        let (_ambient, ambient_rx) = watch::channel(srs_toc::AmbientNoise::default());
         let (_recording, recording_rx) = watch::channel(srs_toc::RecordingSettings::default());
         let (edit_tx_test, _edit_rx_test) = mpsc::channel(1);
         let (dcs_selected_tx_test, _dcs_selected_tx_rx) = watch::channel(None);
@@ -943,6 +971,7 @@ mod tests {
                     dcs_suggestion: dcs_suggestion_rx,
                     background: background_rx,
                     effects: effects_rx,
+                    ambient: ambient_rx,
                     recording: recording_rx,
                     edit_tx: edit_tx_test,
                     dcs_selected_tx: dcs_selected_tx_test,
@@ -985,6 +1014,7 @@ mod tests {
         let (_tones, tones) = watch::channel(srs_toc::ToneSettings::default());
         let (_background, background_rx) = watch::channel(srs_toc::BackgroundNoise::default());
         let (_effects, effects_rx) = watch::channel(srs_toc::RadioEffectsSettings::default());
+        let (_ambient, ambient_rx) = watch::channel(srs_toc::AmbientNoise::default());
         let (_recording, recording_rx) = watch::channel(srs_toc::RecordingSettings::default());
         let (edit_tx_test, _edit_rx_test) = mpsc::channel(1);
         let (dcs_selected_tx_test, _dcs_selected_tx_rx) = watch::channel(None);
@@ -1016,6 +1046,7 @@ mod tests {
                     dcs_suggestion: dcs_suggestion_rx,
                     background: background_rx,
                     effects: effects_rx,
+                    ambient: ambient_rx,
                     recording: recording_rx,
                     edit_tx: edit_tx_test,
                     dcs_selected_tx: dcs_selected_tx_test,

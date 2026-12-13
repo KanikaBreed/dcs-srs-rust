@@ -109,7 +109,12 @@ export global Strings {
     out property<string> recording-enabled: @tr("audio.recording-enabled" => "Record received audio (per-radio WAV files)");
     out property<string> recording-allow-me: @tr("audio.recording-allow-me" => "Allow others to record my transmissions");
     out property<string> recording-tone: @tr("audio.recording-tone" => "Tone in place of non-consenting speakers");
-    out property<string> recording-help: @tr("audio.recording-help" => "Writes per-radio WAV files under the config folder's recordings directory while connected. Only speakers who opted in to being recorded are captured; others are excluded (or replaced by a tone when that option is on). Your own transmissions are not recorded yet. Recording applies live; the consent flags persist with Save controls and the allow-me flag takes effect on connect.");
+    out property<string> recording-help: @tr("audio.recording-help" => "Writes per-radio WAV files under the config folder's recordings directory while connected. Only speakers who opted in to being recorded are captured; others are excluded (or replaced by a tone when that option is on). Your own transmissions are also recorded. Recording applies live; the consent flags persist with Save controls and the allow-me flag takes effect on connect.");
+    out property<string> ambient: @tr("audio.ambient" => "Cockpit ambient noise");
+    out property<string> ambient-enabled: @tr("audio.ambient-enabled" => "Ambient noise under reception");
+    out property<string> ambient-intercom: @tr("audio.ambient-intercom" => "Also on intercom receptions");
+    out property<string> ambient-volume: @tr("audio.ambient-volume" => "Ambient volume");
+    out property<string> ambient-help: @tr("audio.ambient-help" => "Synthesized brown-noise cockpit ambience under received audio at each sender's reported ambient volume (from their DCS/Lua metadata when linked). Original synthesis in upstream's ambient role, not per-aircraft recordings. Off by default here (upstream defaults the main toggle on); changes apply live and persist with Save controls.");
     out property<string> unavailable: @tr("desktop.unavailable" => "PTT UNAVAILABLE • Connect and tune a radio");
     out property<string> ptt-help: @tr("desktop.ptt-help" => "Foreground only • 5 second hold limit • Release and press again after interruption");
     out property<string> privacy: @tr("desktop.privacy" => "Connect opens the chosen microphone and output. Passwords are not saved. Use headphones.");

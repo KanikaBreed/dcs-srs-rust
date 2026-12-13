@@ -102,6 +102,9 @@ export component MainWindow inherits Window {
     in-out property<bool> recording-allow-me: false;
     in-out property<bool> recording-tone: false;
     in property<string> recording-status: "";
+    in-out property<bool> ambient-enabled: false;
+    in-out property<bool> ambient-intercom-enabled: false;
+    in-out property<float> ambient-volume: 100;
     in property<[string]> joysticks;
     in property<bool> background-enabled;
     in property<int> background-state;
@@ -113,6 +116,7 @@ export component MainWindow inherits Window {
     callback noise-action();
     callback effects-action();
     callback recording-action();
+    callback ambient-action();
     callback radio-adjust(int);
     in property<bool> diagnostic-active;
     in property<int> diagnostic-mode;
@@ -551,6 +555,17 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.recording-tone; checked <=> root.recording-tone; toggled => { root.recording-action(); } }
                 if root.recording-status != "": Label { text: root.recording-status; wrap: word-wrap; }
                 Label { text: Strings.recording-help; wrap: word-wrap; }
+                Text { text: Strings.ambient; color: Theme.accent; font-weight: 700; }
+                CheckBox { text: Strings.ambient-enabled; checked <=> root.ambient-enabled; toggled => { root.ambient-action(); } }
+                CheckBox { text: Strings.ambient-intercom; checked <=> root.ambient-intercom-enabled; toggled => { root.ambient-action(); } }
+                if root.ambient-enabled: HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.ambient-volume; vertical-alignment: center; }
+                    Slider { minimum: 0; maximum: 100; step: 1; value <=> root.ambient-volume; accessible-label: Strings.ambient-volume;
+                        changed(value) => { root.ambient-action(); }
+                    }
+                    Label { text: Strings.percent(round(root.ambient-volume)); vertical-alignment: center; }
+                }
+                Label { text: Strings.ambient-help; wrap: word-wrap; }
                 Label { text: root.storage-status == 0 ? (root.controls-saved ? Strings.controls-saved : Strings.controls-unsaved) : Strings.storage(root.storage-status); wrap: word-wrap; }
             } }
         }
