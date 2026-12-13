@@ -300,6 +300,8 @@ struct DriveWatches {
     ambient_speakers: watch::Receiver<Vec<(srs_protocol::voice::ClientId, f32)>>,
     hot_mic: watch::Receiver<bool>,
     simultaneous: watch::Receiver<bool>,
+    sender_models:
+        watch::Receiver<Vec<(srs_protocol::voice::ClientId, Vec<observation::SenderRadio>)>>,
 }
 
 struct Worker<'a> {
@@ -423,6 +425,7 @@ impl Worker<'_> {
             mut ambient_speakers,
             mut hot_mic,
             mut simultaneous,
+            mut sender_models,
         } = watches;
         let capture_signal = self.capture.stop_signal();
         let playback_signal = self.playback.stop_signal();
@@ -465,6 +468,26 @@ impl Worker<'_> {
         voice.set_recording_enabled(recording_settings.enabled);
         voice.set_ambient_noise(ambient_settings.to_client());
         voice.set_ambient_speakers(ambient_speakers_current.clone());
+        voice.set_sender_models(
+            sender_models
+                .borrow_and_update()
+                .clone()
+                .into_iter()
+                .map(|(speaker, radios)| {
+                    (
+                        speaker,
+                        radios
+                            .into_iter()
+                            .map(|radio| srs_client::receive::SenderRadio {
+                                frequency_hz: radio.frequency_hz,
+                                modulation: radio.modulation,
+                                model: radio.model,
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+        );
         voice.set_los_state(client_los(&los_current));
         let mut vox_until = Instant::now();
         let mut agc_gain_db = 0.0f64;
@@ -569,6 +592,30 @@ impl Worker<'_> {
                     .as_mut()
                     .ok_or(VoiceError::NotReady)?
                     .set_ambient_speakers(ambient_speakers_current.clone());
+            }
+            if sender_models.has_changed().unwrap_or(false) {
+                let models: Vec<_> = sender_models
+                    .borrow_and_update()
+                    .clone()
+                    .into_iter()
+                    .map(|(speaker, radios)| {
+                        (
+                            speaker,
+                            radios
+                                .into_iter()
+                                .map(|radio| srs_client::receive::SenderRadio {
+                                    frequency_hz: radio.frequency_hz,
+                                    modulation: radio.modulation,
+                                    model: radio.model,
+                                })
+                                .collect(),
+                        )
+                    })
+                    .collect();
+                self.voice
+                    .as_mut()
+                    .ok_or(VoiceError::NotReady)?
+                    .set_sender_models(models);
             }
             let revision = self
                 .voice
@@ -1213,11 +1260,12 @@ pub async fn run_with_views(
         hot_mic,
         own_ambient,
         simultaneous,
+        sender_models,
     ) = inputs;
     tokio::select! {
         biased;
         result = pump(session, sender, updates, radios, details, dcs_name, own_ambient) => { result?; Err(VoiceError::ControlDisconnected.into()) },
-        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed, ambient, ambient_speakers, hot_mic, simultaneous }) => result,
+        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed, ambient, ambient_speakers, hot_mic, simultaneous, sender_models }) => result,
     }
 }
 

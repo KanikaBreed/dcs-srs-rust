@@ -335,6 +335,12 @@ pub struct Controller {
     hot_mic: watch::Sender<bool>,
     own_ambient: watch::Sender<Option<srs_client::AmbientState>>,
     simultaneous: watch::Sender<bool>,
+    sender_models: watch::Sender<
+        Vec<(
+            srs_protocol::voice::ClientId,
+            Vec<crate::observation::SenderRadio>,
+        )>,
+    >,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -354,6 +360,12 @@ pub struct InputEvents(
     pub(crate) watch::Receiver<bool>,
     pub(crate) watch::Receiver<Option<srs_client::AmbientState>>,
     pub(crate) watch::Receiver<bool>,
+    pub(crate)  watch::Receiver<
+        Vec<(
+            srs_protocol::voice::ClientId,
+            Vec<crate::observation::SenderRadio>,
+        )>,
+    >,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -377,6 +389,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (hot_mic, hot_mic_rx) = watch::channel(false);
     let (own_ambient, own_ambient_rx) = watch::channel(None);
     let (simultaneous, simultaneous_rx) = watch::channel(false);
+    let (sender_models, sender_models_rx) = watch::channel(Vec::new());
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -398,6 +411,7 @@ pub fn controls() -> (Controller, InputEvents) {
             hot_mic,
             own_ambient,
             simultaneous,
+            sender_models,
         },
         InputEvents(
             receiver,
@@ -417,6 +431,7 @@ pub fn controls() -> (Controller, InputEvents) {
             hot_mic_rx,
             own_ambient_rx,
             simultaneous_rx,
+            sender_models_rx,
         ),
     )
 }
@@ -467,6 +482,19 @@ impl Controller {
     /// `VoiceConnection::transmit_slots`).
     pub fn set_simultaneous(&mut self, on: bool) {
         self.simultaneous.send_replace(on);
+    }
+
+    /// Latest per-speaker advertised radios (frequency, modulation,
+    /// model) for sender-model effects preset selection. Bounded
+    /// again at the voice connection.
+    pub fn set_sender_models(
+        &mut self,
+        models: Vec<(
+            srs_protocol::voice::ClientId,
+            Vec<crate::observation::SenderRadio>,
+        )>,
+    ) {
+        self.sender_models.send_replace(models);
     }
 
     /// Latest local cue-tone settings. Receive-only: never retunes,
