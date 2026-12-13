@@ -770,6 +770,10 @@ export component OverlayWindow inherits Window {
     callback remove-preset(int);
     callback import-presets();
     callback export-presets();
+    in property<bool> instructor-allowed;
+    in property<bool> instructor-active;
+    in-out property<string> instructor-unit;
+    callback instructor-toggle(int, string);
     callback ptt-changed(bool);
     VerticalLayout {
         padding: 8px; spacing: 4px;
@@ -867,6 +871,15 @@ export component OverlayWindow inherits Window {
             Button { text: Strings.save; enabled: root.preset-name != ""; clicked => { root.save-preset(root.preset-name); } }
             Button { text: Strings.import-presets; clicked => { root.import-presets(); } }
             Button { text: Strings.export-presets; enabled: root.presets.length > 0; clicked => { root.export-presets(); } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            LineEdit { text <=> root.instructor-unit; placeholder-text: Strings.instructor-unit; accessible-label: Strings.instructor-unit; horizontal-stretch: 1; }
+            Button {
+                text: root.instructor-active ? Strings.instructor-stop : Strings.instructor-start;
+                enabled: root.instructor-active || root.instructor-allowed;
+                clicked => { root.instructor-toggle(root.selected, root.instructor-unit); }
+            }
         }
         Label { text: Strings.overlay-help; wrap: word-wrap; }
     }

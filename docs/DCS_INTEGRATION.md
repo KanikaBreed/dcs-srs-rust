@@ -140,7 +140,7 @@ freshness — must be documented before enabling by default).
    own airframe detection) open transmission on the intercom radio
    while no PTT intent is held and another radio is selected; the
    capability is forced off when the cockpit link goes stale.
-   Simultaneous multi-radio transmission is implemented: the Lua `simultaneousTransmissionControl` (0 = external, the default) derives the global toggle from any `simul`-flagged radio and copies simul flags; internal control (1) drops Lua simul flags and keeps the toggle off (no AWACS panel is modeled standalone). One PTT press then sends a single packet on the selected radio plus all simul members (upstream `PTTPressed` membership, receive-only excluded).
+   Instructor linking is implemented in the overlay: with the server's `ALLOW_INSTRUCTOR_MODE` on, entering a student unit id replaces the selected slot with an intercom clone targeted at that unit (upstream `InstructorModeViewModel` transform, `_previousRadio` restored on stop/disconnect); without the policy the control stays disabled. Simultaneous multi-radio transmission is implemented: the Lua `simultaneousTransmissionControl` (0 = external, the default) derives the global toggle from any `simul`-flagged radio and copies simul flags; internal control (1) drops Lua simul flags and keeps the toggle off (no AWACS panel is modeled standalone). One PTT press then sends a single packet on the selected radio plus all simul members (upstream `PTTPressed` membership, receive-only excluded).
 4. **LOS + receiving-power scaling — DONE.** 9086 requests (chunked
    by 10, 250 ms cadence) for roster peers from internally retained
    positions, 9085 results merged into a bounded cache, published to
