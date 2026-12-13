@@ -48,6 +48,13 @@ struct App {
     /// and restored after preferences load; persisted likewise.
     main_position: Option<(i32, i32)>,
     main_size: Option<(u32, u32)>,
+    /// Active instructor link: (slot, radio snapshot to restore on
+    /// stop). Upstream replaces the AWACS radio with an intercom
+    /// clone of the student's unit; ours does the same on the
+    /// selected slot, gated by ALLOW_INSTRUCTOR_MODE.
+    instructor_active: Option<(usize, Radio)>,
+    /// Server ALLOW_INSTRUCTOR_MODE mirrored from roster policy.
+    instructor_allowed: bool,
     /// Last main-window preset index mirrored into the overlay
     /// picker (-2 = never synced): local overlay selections are
     /// not overwritten by the tick sync while the main index is
@@ -250,6 +257,25 @@ fn restored_device(
     });
     (Rc::new(VecModel::from(labels)).into(), index)
 }
+/// Instructor-link radio clone (upstream InstructorModeViewModel
+/// transform at d01f540c): intercom modulation on the student's
+/// unit id, fixed 10 kHz carrier, no encryption/retransmit/simul,
+/// named INTERCOM. Pure transform for testing.
+fn instructor_clone(radio: &Radio, unit_id: u32) -> Radio {
+    let mut clone = radio.clone();
+    clone.modulation = Modulation::INTERCOM;
+    clone.frequency_hz = 10000.0;
+    clone.guard_hz = 1.0;
+    clone.encryption_key = None;
+    clone.retransmit = false;
+    clone.simul = false;
+    clone.rx_only = false;
+    clone.intercom_unit_id = unit_id;
+    clone.name = "INTERCOM".into();
+    clone.model = "INTERCOM".into();
+    clone
+}
+
 fn names(values: impl Iterator<Item = String>) -> ModelRc<SharedString> {
     Rc::new(VecModel::from(
         values.map(SharedString::from).collect::<Vec<_>>(),
@@ -1585,6 +1611,38 @@ impl App {
         self.store_command(ui, Command::Save(data));
         Ok(())
     }
+    /// Start an instructor link on `slot` targeted at a student
+    /// aircraft intercom unit, or stop the active one. Starting
+    /// stores the slot's current radio for restore (upstream
+    /// `_previousRadio` semantics).
+    fn toggle_instructor(
+        &mut self,
+        ui: &MainWindow,
+        slot: usize,
+        unit_text: &str,
+    ) -> Result<(), Problem> {
+        if let Some((active_slot, previous)) = self.instructor_active.take() {
+            let mut radios = self.radios.clone();
+            radios[active_slot] = previous;
+            self.apply_edit(ui, RadioEdit::Replace(Box::new(radios)), None, None)?;
+            return Ok(());
+        }
+        if !self.instructor_allowed {
+            return Err(Problem::Session);
+        }
+        let unit_id: u32 = unit_text
+            .trim()
+            .parse()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or(Problem::Radio)?;
+        let previous = self.radios.get(slot).ok_or(Problem::Radio)?.clone();
+        let mut radios = self.radios.clone();
+        radios[slot] = instructor_clone(&previous, unit_id);
+        self.apply_edit(ui, RadioEdit::Replace(Box::new(radios)), None, None)?;
+        self.instructor_active = Some((slot, previous));
+        Ok(())
+    }
     fn profile_change(&mut self, ui: &MainWindow, action: i32) -> Result<(), Problem> {
         let mut data = self.profiles.clone();
         let server_index = usize::try_from(ui.get_server_index()).map_err(|_| Problem::Profile);
@@ -1801,10 +1859,17 @@ impl App {
         let background = self.poll_background(ui);
         let Some(handle) = &self.handle else {
             self.ptt.invalidate(now);
+            self.instructor_active = None;
             return;
         };
         let snapshot = handle.view.borrow().clone();
         let finished = handle.finished();
+        self.instructor_allowed = srs_toc::observation::POLICY_KEYS
+            .iter()
+            .position(|key| *key == "ALLOW_INSTRUCTOR_MODE")
+            .and_then(|index| snapshot.details.policy.get(index).copied())
+            .flatten()
+            == Some(true);
         self.publish_details(ui, snapshot.details.clone());
         ui.set_retry_attempt(snapshot.retry_attempt as i32);
         ui.set_rejected(snapshot.status.rejected_packets.to_string().into());
@@ -1955,6 +2020,8 @@ impl App {
                 self.overlay_preset_synced = ui.get_preset_index();
                 overlay.set_preset_index(self.overlay_preset_synced);
             }
+            overlay.set_instructor_allowed(self.instructor_allowed);
+            overlay.set_instructor_active(self.instructor_active.is_some());
         }
         ui.set_sent(snapshot.status.sent_frames.to_string().into());
         ui.set_received(snapshot.status.mixed_frames.to_string().into());
@@ -2048,6 +2115,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         main_position: None,
         main_size: None,
         overlay_preset_synced: -2,
+        instructor_active: None,
+        instructor_allowed: false,
         overlay_ptt_held: false,
         overlay_generation: 0,
         background: srs_input::Worker::spawn().ok(),
@@ -2212,6 +2281,16 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_remove_preset(move |index| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     let result = state.remove_preset_by_index(&main, index as usize);
+                    main.set_problem(result.err().unwrap_or(Problem::None) as i32);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_instructor_toggle(move |slot, unit| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    let result = state.toggle_instructor(&main, slot as usize, &unit);
                     main.set_problem(result.err().unwrap_or(Problem::None) as i32);
                 }
             });
@@ -3191,6 +3270,33 @@ mod pure_tests {
             "Alt+F8"
         );
         assert_eq!(binding_text(chord(BindingKey::ArrowUp)), "Ctrl+ArrowUp");
+    }
+
+    #[test]
+    fn instructor_clone_matches_upstream_transform() {
+        use srs_protocol::voice::Modulation;
+        let source = srs_client::Radio {
+            frequency_hz: 251e6,
+            guard_hz: 243e6,
+            modulation: Modulation::AM,
+            encryption_key: Some(7),
+            retransmit: true,
+            simul: true,
+            rx_only: true,
+            intercom_unit_id: 0,
+            name: "VHF".into(),
+            model: "arc210".into(),
+        };
+        let clone = super::instructor_clone(&source, 100_000_042);
+        assert_eq!(clone.modulation, Modulation::INTERCOM);
+        assert_eq!(clone.frequency_hz, 10000.0);
+        assert_eq!(clone.guard_hz, 1.0);
+        assert_eq!(clone.encryption_key, None);
+        assert!(!clone.retransmit && !clone.simul && !clone.rx_only);
+        assert_eq!(clone.intercom_unit_id, 100_000_042);
+        assert_eq!(clone.name, "INTERCOM");
+        assert_eq!(clone.model, "INTERCOM");
+        assert_eq!(source.frequency_hz, 251e6, "source untouched");
     }
 
     #[test]
