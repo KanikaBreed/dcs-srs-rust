@@ -101,6 +101,7 @@ export component MainWindow inherits Window {
     in-out property<bool> recording-enabled: false;
     in-out property<bool> recording-allow-me: false;
     in-out property<bool> recording-tone: false;
+    in-out property<bool> recording-mixdown: false;
     in property<string> recording-status: "";
     in-out property<bool> ambient-enabled: false;
     in-out property<bool> ambient-intercom-enabled: false;
@@ -553,6 +554,7 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.recording-enabled; checked <=> root.recording-enabled; toggled => { root.recording-action(); } }
                 CheckBox { text: Strings.recording-allow-me; checked <=> root.recording-allow-me; toggled => { root.recording-action(); } }
                 CheckBox { text: Strings.recording-tone; checked <=> root.recording-tone; toggled => { root.recording-action(); } }
+                CheckBox { text: Strings.recording-mixdown; checked <=> root.recording-mixdown; toggled => { root.recording-action(); } }
                 if root.recording-status != "": Label { text: root.recording-status; wrap: word-wrap; }
                 Label { text: Strings.recording-help; wrap: word-wrap; }
                 Text { text: Strings.ambient; color: Theme.accent; font-weight: 700; }
