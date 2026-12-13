@@ -62,6 +62,41 @@ impl Encoder {
     }
 }
 
+/// 48 kHz mono encoder for recorded output files (upstream's
+/// `AudioRecordingOpusWriter` role, Concentus at 48 kHz mono).
+/// Bitrate is fixed at 64 kbit/s mono speech; upstream applies its
+/// recording-quality setting only to its MP3 writer, so there is no
+/// quality knob to mirror here yet.
+pub struct RecordingEncoder(opus::Encoder);
+impl RecordingEncoder {
+    pub fn new() -> Result<Self, CodecError> {
+        let mut encoder =
+            opus::Encoder::new(OUTPUT_RATE, opus::Channels::Mono, opus::Application::Voip)
+                .map_err(|_| CodecError::CodecFailure)?;
+        encoder
+            .set_bitrate(opus::Bitrate::Bits(64_000))
+            .map_err(|_| CodecError::CodecFailure)?;
+        encoder
+            .set_inband_fec(false)
+            .map_err(|_| CodecError::CodecFailure)?;
+        Ok(Self(encoder))
+    }
+    /// Encode one 40 ms frame, appending the packet to `out`.
+    pub fn encode_frame(
+        &mut self,
+        pcm: &[i16; OUTPUT_SAMPLES],
+        out: &mut Vec<u8>,
+    ) -> Result<(), CodecError> {
+        let mut packet = [0u8; MAX_OPUS_BYTES];
+        let len = self
+            .0
+            .encode(pcm, &mut packet)
+            .map_err(|_| CodecError::CodecFailure)?;
+        out.extend_from_slice(&packet[..len]);
+        Ok(())
+    }
+}
+
 pub struct Decoder(opus::Decoder);
 impl Decoder {
     pub fn new() -> Result<Self, CodecError> {
