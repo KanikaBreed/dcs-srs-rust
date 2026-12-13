@@ -1429,6 +1429,25 @@ impl App {
         let result = self.profile_change(ui, action);
         ui.set_problem(result.err().unwrap_or(Problem::None) as i32);
     }
+    /// Apply one saved preset through the validated edit path
+    /// (shared by the main window and the overlay picker).
+    fn apply_preset_by_index(&mut self, ui: &MainWindow, index: usize) -> Result<(), Problem> {
+        let preset = self
+            .profiles
+            .presets
+            .get(index)
+            .ok_or(Problem::Profile)?
+            .clone();
+        self.apply_edit(
+            ui,
+            RadioEdit::Replace(Box::new(preset.radios())),
+            Some(preset.selected),
+            Some(preset.monitor()?),
+        )?;
+        ui.set_preset_name(preset.name.as_str().into());
+        ui.set_preset_index(index as i32);
+        Ok(())
+    }
     fn profile_change(&mut self, ui: &MainWindow, action: i32) -> Result<(), Problem> {
         let mut data = self.profiles.clone();
         let server_index = usize::try_from(ui.get_server_index()).map_err(|_| Problem::Profile);
@@ -1473,17 +1492,7 @@ impl App {
                 &self.radios,
                 &self.monitor,
             )?)?,
-            4 => {
-                let preset = data.presets.get(preset_index?).ok_or(Problem::Profile)?;
-                self.apply_edit(
-                    ui,
-                    RadioEdit::Replace(Box::new(preset.radios())),
-                    Some(preset.selected),
-                    Some(preset.monitor()?),
-                )?;
-                ui.set_preset_name(preset.name.as_str().into());
-                return Ok(());
-            }
+            4 => return self.apply_preset_by_index(ui, preset_index?),
             5 => {
                 let index = preset_index?;
                 if index >= data.presets.len() {
@@ -1765,6 +1774,8 @@ impl App {
             overlay.set_phase(phase_value);
             overlay.set_selected(ui.get_selected());
             overlay.set_radios(rows(&self.radios, &self.monitor, &self.rx_active));
+            overlay.set_presets(names(self.profiles.presets.iter().map(|p| p.name.clone())));
+            overlay.set_preset_index(ui.get_preset_index());
         }
         ui.set_sent(snapshot.status.sent_frames.to_string().into());
         ui.set_received(snapshot.status.mixed_frames.to_string().into());
@@ -1960,6 +1971,16 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_tune(move |code| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.radio_button(&main, code);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_load_preset(move |index| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    let result = state.apply_preset_by_index(&main, index as usize);
+                    main.set_problem(result.err().unwrap_or(Problem::None) as i32);
                 }
             });
         }
