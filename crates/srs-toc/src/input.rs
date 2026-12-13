@@ -267,6 +267,9 @@ pub struct RecordingSettings {
     /// Opus bitrate in kbit/s (16..=256, default 64); the worker
     /// clamps before spawning the writer. Ignored for WAV.
     pub bitrate_kbps: u16,
+    /// Separate output file per speaker on each radio
+    /// (`radio-<n>-<speaker>.<ext>`). Ignored in mixdown mode.
+    pub per_speaker: bool,
     pub base_dir: String,
 }
 impl Default for RecordingSettings {
@@ -277,6 +280,7 @@ impl Default for RecordingSettings {
             mixdown: false,
             format: crate::recording::RecordingFormat::Wav,
             bitrate_kbps: srs_audio::RECORDING_BITRATE_DEFAULT_KBPS,
+            per_speaker: false,
             base_dir: String::new(),
         }
     }

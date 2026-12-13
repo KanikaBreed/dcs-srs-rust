@@ -19,6 +19,9 @@ use std::thread::JoinHandle;
 
 pub struct RecordFrame {
     pub radio: u8,
+    /// Original speaker (own id for own transmissions); used for
+    /// per-speaker file separation, ignored in mixdown mode.
+    pub speaker: srs_protocol::voice::ClientId,
     pub samples: Vec<i16>,
 }
 
@@ -303,8 +306,9 @@ fn run_writer(
     mixdown: bool,
     format: RecordingFormat,
     bitrate_kbps: u16,
+    per_speaker: bool,
 ) {
-    let mut files: HashMap<u8, RadioFile> = HashMap::new();
+    let mut files: HashMap<(u8, String), RadioFile> = HashMap::new();
     // Mixdown state: per-radio samples accumulated for the current
     // tick, flushed on each Tick barrier.
     let mut tick_buffers: HashMap<u8, Vec<i16>> = HashMap::new();
@@ -327,17 +331,31 @@ fn run_writer(
                     }
                     mixdown_frame_len = mixdown_frame_len.max(frame.samples.len());
                 } else {
-                    if !files.contains_key(&frame.radio)
+                    // Per-speaker files separate each consenting
+                    // speaker's audio on the radio
+                    // (`radio-<n>-<speaker-id>.<ext>`; ClientId bytes
+                    // are filename-safe ASCII). Mixdown ignores this.
+                    let speaker_key = if per_speaker {
+                        String::from_utf8_lossy(frame.speaker.as_bytes()).into_owned()
+                    } else {
+                        String::new()
+                    };
+                    let key = (frame.radio, speaker_key);
+                    if !files.contains_key(&key)
                         && let Some(file) = RadioFile::create(
-                            &dir.join(format!("radio-{}.{}", frame.radio, format.extension())),
+                            &dir.join(if key.1.is_empty() {
+                                format!("radio-{}.{}", frame.radio, format.extension())
+                            } else {
+                                format!("radio-{}-{}.{}", frame.radio, key.1, format.extension())
+                            }),
                             format,
                             frame.radio,
                             bitrate_kbps,
                         )
                     {
-                        files.insert(frame.radio, file);
+                        files.insert(key.clone(), file);
                     }
-                    if let Some(radio) = files.get_mut(&frame.radio) {
+                    if let Some(radio) = files.get_mut(&key) {
                         radio.append(&frame.samples);
                     }
                 }
@@ -395,6 +413,7 @@ impl RecordingWriter {
         mixdown: bool,
         format: RecordingFormat,
         bitrate_kbps: u16,
+        per_speaker: bool,
     ) -> Option<Self> {
         if base_dir.is_empty() {
             return None;
@@ -409,7 +428,7 @@ impl RecordingWriter {
         let thread_dir = dir.clone();
         let handle = std::thread::Builder::new()
             .name("srs-recording".into())
-            .spawn(move || run_writer(rx, thread_dir, mixdown, format, bitrate_kbps))
+            .spawn(move || run_writer(rx, thread_dir, mixdown, format, bitrate_kbps, per_speaker))
             .ok()?;
         Some(Self {
             tx: Some(tx),
@@ -465,6 +484,13 @@ pub fn disallowed_tone(samples: usize) -> Vec<i16> {
 mod tests {
     use super::*;
 
+    fn speaker_a() -> srs_protocol::voice::ClientId {
+        srs_protocol::voice::ClientId::from_bytes(b"AAAAAAAAAAAAAAAAAAAAAA").unwrap()
+    }
+    fn speaker_b() -> srs_protocol::voice::ClientId {
+        srs_protocol::voice::ClientId::from_bytes(b"BBBBBBBBBBBBBBBBBBBBBB").unwrap()
+    }
+
     fn temp_base(tag: &str) -> std::path::PathBuf {
         let dir =
             std::env::temp_dir().join(format!("srs-recording-test-{tag}-{}", std::process::id()));
@@ -480,6 +506,7 @@ mod tests {
             false,
             RecordingFormat::Wav,
             srs_audio::RECORDING_BITRATE_DEFAULT_KBPS,
+            false,
         )
         .unwrap();
         let dir = writer.dir.clone();
@@ -488,6 +515,7 @@ mod tests {
                 assert!(matches!(
                     writer.try_send(RecordFrame {
                         radio,
+                        speaker: speaker_a(),
                         samples: vec![(1000 * (frame + 1)) as i16; 480],
                     }),
                     SendOutcome::Sent
@@ -522,12 +550,14 @@ mod tests {
             false,
             RecordingFormat::Wav,
             srs_audio::RECORDING_BITRATE_DEFAULT_KBPS,
+            false,
         )
         .unwrap();
         let mut sent = 0;
         for _ in 0..10000 {
             match writer.try_send(RecordFrame {
                 radio: 1,
+                speaker: speaker_a(),
                 samples: vec![1; 1920],
             }) {
                 SendOutcome::Sent => sent += 1,
@@ -549,6 +579,7 @@ mod tests {
             true,
             RecordingFormat::Wav,
             srs_audio::RECORDING_BITRATE_DEFAULT_KBPS,
+            false,
         )
         .unwrap();
         let dir = writer.dir.clone();
@@ -556,6 +587,7 @@ mod tests {
         assert!(matches!(
             writer.try_send(RecordFrame {
                 radio: 1,
+                speaker: speaker_a(),
                 samples: vec![10000; 480],
             }),
             SendOutcome::Sent
@@ -563,6 +595,7 @@ mod tests {
         assert!(matches!(
             writer.try_send(RecordFrame {
                 radio: 2,
+                speaker: speaker_a(),
                 samples: vec![10000; 480],
             }),
             SendOutcome::Sent
@@ -574,6 +607,7 @@ mod tests {
         assert!(matches!(
             writer.try_send(RecordFrame {
                 radio: 1,
+                speaker: speaker_a(),
                 samples: vec![8000; 480],
             }),
             SendOutcome::Sent
@@ -601,6 +635,7 @@ mod tests {
             false,
             RecordingFormat::Opus,
             srs_audio::RECORDING_BITRATE_DEFAULT_KBPS,
+            false,
         )
         .unwrap();
         let dir = writer.dir.clone();
@@ -615,6 +650,7 @@ mod tests {
             assert!(matches!(
                 writer.try_send(RecordFrame {
                     radio: 1,
+                    speaker: speaker_a(),
                     samples: sine(1920),
                 }),
                 SendOutcome::Sent
@@ -624,6 +660,7 @@ mod tests {
         assert!(matches!(
             writer.try_send(RecordFrame {
                 radio: 1,
+                speaker: speaker_a(),
                 samples: sine(480),
             }),
             SendOutcome::Sent
@@ -703,9 +740,14 @@ mod tests {
     #[test]
     fn opus_mode_at_low_bitrate_still_decodes() {
         let base = temp_base("opus-low");
-        let mut writer =
-            RecordingWriter::spawn(base.to_str().unwrap(), false, RecordingFormat::Opus, 32)
-                .unwrap();
+        let mut writer = RecordingWriter::spawn(
+            base.to_str().unwrap(),
+            false,
+            RecordingFormat::Opus,
+            32,
+            false,
+        )
+        .unwrap();
         let dir = writer.dir.clone();
         let sine = |n: usize| {
             (0..n)
@@ -718,6 +760,7 @@ mod tests {
             assert!(matches!(
                 writer.try_send(RecordFrame {
                     radio: 3,
+                    speaker: speaker_a(),
                     samples: sine(1920),
                 }),
                 SendOutcome::Sent
@@ -752,6 +795,43 @@ mod tests {
             let rms = (pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / 1920.0).sqrt();
             assert!(rms > 2000.0, "32 kbit/s tone still audible: rms {rms}");
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn per_speaker_mode_writes_one_file_per_speaker_and_radio() {
+        let base = temp_base("perspeaker");
+        let mut writer = RecordingWriter::spawn(
+            base.to_str().unwrap(),
+            false,
+            RecordingFormat::Wav,
+            srs_audio::RECORDING_BITRATE_DEFAULT_KBPS,
+            true,
+        )
+        .unwrap();
+        let dir = writer.dir.clone();
+        for (speaker, level) in [(speaker_a(), 1000i16), (speaker_b(), 2000i16)] {
+            assert!(matches!(
+                writer.try_send(RecordFrame {
+                    radio: 1,
+                    speaker,
+                    samples: vec![level; 480],
+                }),
+                SendOutcome::Sent
+            ));
+        }
+        writer.stop();
+        let dir = std::path::Path::new(&dir);
+        let a = std::fs::read(dir.join("radio-1-AAAAAAAAAAAAAAAAAAAAAA.wav")).unwrap();
+        let b = std::fs::read(dir.join("radio-1-BBBBBBBBBBBBBBBBBBBBBB.wav")).unwrap();
+        assert_eq!(a.len(), 44 + 480 * 2, "speaker A file has only A frames");
+        assert_eq!(b.len(), 44 + 480 * 2, "speaker B file has only B frames");
+        assert_eq!(i16::from_le_bytes(a[44..46].try_into().unwrap()), 1000);
+        assert_eq!(i16::from_le_bytes(b[44..46].try_into().unwrap()), 2000);
+        assert!(
+            !dir.join("radio-1.wav").exists(),
+            "no shared per-radio file"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
