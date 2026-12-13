@@ -49,6 +49,7 @@ fn independent_upstream_matcher_cases() {
             encrypted: u(&case["key"]) != 0,
             los_loss: 0.0,
             power_strength: 0.0,
+            no_audio_effects: false,
         });
         if case["name"] == "guard-fallback-inherited-key" {
             assert!(

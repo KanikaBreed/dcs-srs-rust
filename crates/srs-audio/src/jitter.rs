@@ -44,7 +44,7 @@ struct Packet<T> {
     metadata: T,
 }
 
-pub struct JitterBuffer<T: Copy> {
+pub struct JitterBuffer<T: Clone> {
     decoder: Decoder,
     packets: BTreeMap<u64, Packet<T>>,
     next: Option<u64>,
@@ -58,7 +58,7 @@ pub struct JitterBuffer<T: Copy> {
     metadata: Option<T>,
     statistics: Statistics,
 }
-impl<T: Copy> JitterBuffer<T> {
+impl<T: Clone> JitterBuffer<T> {
     pub fn new() -> Result<Self, CodecError> {
         Ok(Self {
             decoder: Decoder::new()?,
@@ -225,7 +225,7 @@ impl<T: Copy> JitterBuffer<T> {
         }
         let (metadata, kind, result) = if let Some(packet) = self.packets.remove(&sequence) {
             self.missing = 0;
-            self.metadata = Some(packet.metadata);
+            self.metadata = Some(packet.metadata.clone());
             (
                 packet.metadata,
                 FrameKind::Decoded,
@@ -234,7 +234,7 @@ impl<T: Copy> JitterBuffer<T> {
         } else if self.missing < MAX_CONCEALMENT && self.metadata.is_some() {
             self.missing += 1;
             // Metadata exists in this branch, but keep the external path fallible.
-            let Some(metadata) = self.metadata else {
+            let Some(metadata) = self.metadata.clone() else {
                 return Ok(None);
             };
             (metadata, FrameKind::Concealed, self.decoder.conceal(output))

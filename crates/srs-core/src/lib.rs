@@ -46,6 +46,11 @@ pub struct Reception {
     /// Receiving-power loss ratio stamped at routing time
     /// (distance / Friis maximum range for the segment frequency).
     pub power_strength: f32,
+    /// Upstream `NoAudioEffects` stamp: set at routing time when the
+    /// server's RADIO_EFFECT_OVERRIDE is on and the segment frequency
+    /// is a global lobby frequency. Such segments skip the radio
+    /// effects chain and are exempt from FM capture (see srs-client).
+    pub no_audio_effects: bool,
 }
 
 /// Standalone SRS exposes 11 radio slots. `match_radio` scans at most this
@@ -86,6 +91,7 @@ pub fn match_radio(
             encrypted: incoming.encryption != 0,
             los_loss: 0.0,
             power_strength: 0.0,
+            no_audio_effects: false,
         };
         if radio.modulation == Modulation::INTERCOM && incoming.modulation == Modulation::INTERCOM {
             if sender_unit > 0

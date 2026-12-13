@@ -81,6 +81,14 @@ pub(crate) struct Policy {
     pub(crate) global: Vec<f64>,
     pub(crate) los_enabled: bool,
     pub(crate) distance_enabled: bool,
+    /// Server `IRL_RADIO_RX_INTERFERENCE`: queue every matched segment
+    /// of a packet (not just the priority winner) so losing segments
+    /// also play, with FM capture collapsing FM segments in the mix.
+    pub(crate) irl_rx_interference: bool,
+    /// Server `RADIO_EFFECT_OVERRIDE`: global-frequency segments get
+    /// `no_audio_effects` stamped (upstream leaves their flag unset
+    /// otherwise, even for global frequencies).
+    pub(crate) radio_effect_override: bool,
 }
 
 /// One roster speaker's LOS inputs: validated position when known and
@@ -146,6 +154,12 @@ impl Session {
             global,
             los_enabled: Self::setting_bool_in(settings, "LOS_ENABLED", false)?,
             distance_enabled: Self::setting_bool_in(settings, "DISTANCE_ENABLED", false)?,
+            irl_rx_interference: Self::setting_bool_in(
+                settings,
+                "IRL_RADIO_RX_INTERFERENCE",
+                false,
+            )?,
+            radio_effect_override: Self::setting_bool_in(settings, "RADIO_EFFECT_OVERRIDE", false)?,
         }))
     }
 }
@@ -209,15 +223,21 @@ impl Policy {
         }
         true
     }
-    fn route(
+    /// Every eligible reception for one packet, best priority first
+    /// (stable: packet order breaks score ties, as upstream's
+    /// unstable sort leaves equal scores unspecified). Global
+    /// segments are stamped `no_audio_effects` when
+    /// RADIO_EFFECT_OVERRIDE is on, matching upstream's
+    /// `UDPClientAudioProcessor` audio construction.
+    fn route_all(
         &self,
         packet: &ReceivedVoice,
         blocked: u16,
         selected: usize,
         monitor: &Monitor,
         los: &LosView<'_>,
-    ) -> Option<Reception> {
-        let mut best: Option<(u8, Reception)> = None;
+    ) -> Vec<Reception> {
+        let mut scored: Vec<(u8, Reception)> = Vec::new();
         for incoming in &packet.frequencies {
             let global = self.global.contains(&incoming.hz); // desktop uses exact equality
             let mut incoming = *incoming;
@@ -232,6 +252,9 @@ impl Policy {
                 self.strict,
                 blocked,
             ) {
+                if global && self.radio_effect_override {
+                    route.no_audio_effects = true;
+                }
                 let modulation = self.radios[route.radio].modulation;
                 if (blocked & (1 << route.radio) == 0
                     || modulation == Modulation::INTERCOM
@@ -253,13 +276,12 @@ impl Policy {
                     if monitor[route.radio].gain() > 0 {
                         score += 4;
                     }
-                    if best.is_none_or(|(best_score, _)| score > best_score) {
-                        best = Some((score, route));
-                    }
+                    scored.push((score, route));
                 }
             }
         }
-        best.map(|(_, route)| route)
+        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        scored.into_iter().map(|(_, route)| route).collect()
     }
 }
 
@@ -354,7 +376,10 @@ impl Default for RadioEffects {
 struct Stream {
     speaker: ClientId,
     last_received: Instant,
-    buffer: JitterBuffer<Reception>,
+    /// One entry per packet sequence; metadata is every queued
+    /// reception for that packet (priority winner only unless the
+    /// server enables IRL interference duplication).
+    buffer: JitterBuffer<Vec<Reception>>,
     /// Active wet-chain preset/state for this speaker (rebuilt when
     /// the receiving radio's model/modulation/encryption selection
     /// changes) plus a reusable wet scratch buffer.
@@ -384,6 +409,42 @@ fn noise_sample(state: &mut u64) -> i16 {
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^= z >> 31;
     (((z >> 40) & 0x1FFF) as i32 - 4096) as i16
+}
+/// Indices of the receptions that actually contribute to a mix tick,
+/// upstream `ClientEffectsPipeline.ProcessSegments` at `d01f540c`
+/// (GPLv3): with IRL interference on, FM segments without
+/// `no_audio_effects` collapse to the single captured segment —
+/// the one with the highest `ReceivingPower`. Upstream stores the
+/// receiving-power *loss* ratio in that field, so the comparison
+/// faithfully keeps the weakest FM segment; with distance disabled
+/// every power is 0 and the first FM segment in priority order is
+/// captured. All other segments mix. Without a receive policy the
+/// segment modulations are unknown and every route contributes
+/// (buffered frames only outlive their policy across a revocation
+/// boundary that normally clears the streams).
+fn contributors(routes: &[Reception], policy: Option<&Policy>, interference: bool) -> Vec<usize> {
+    if !interference || routes.len() <= 1 {
+        return (0..routes.len()).collect();
+    }
+    let modulation = |route: &Reception| policy.map(|p| p.radios[route.radio].modulation);
+    let mut captured: Option<usize> = None;
+    for (index, route) in routes.iter().enumerate() {
+        if modulation(route) == Some(Modulation::FM)
+            && !route.no_audio_effects
+            && captured.is_none_or(|c| routes[c].power_strength < route.power_strength)
+        {
+            captured = Some(index);
+        }
+    }
+    routes
+        .iter()
+        .enumerate()
+        .filter(|(index, route)| {
+            !(modulation(route) == Some(Modulation::FM) && !route.no_audio_effects)
+                || Some(*index) == captured
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 /// Upstream `AdjustVolumeForLoss` factors for one frame: receiving
 /// power only attenuates past 85% loss, LOS attenuates linearly;
@@ -775,121 +836,133 @@ impl VoiceConnection {
                 .poll(now, &mut decoded)
                 .map_err(VoiceError::Codec)?
             {
-                let radio_info = policy.as_ref().map(|policy| {
-                    let radio = &policy.radios[frame.metadata.radio];
-                    let hz = if frame.metadata.secondary && radio.guard_hz > 10_000.0 {
-                        radio.guard_hz
-                    } else {
-                        radio.frequency_hz
-                    };
-                    (radio.modulation, hz, radio.model.as_str())
-                });
-                if let Some((modulation, _, _)) = radio_info {
-                    let factor = loss_scale(&frame.metadata, modulation);
-                    if factor != 1.0 {
-                        for sample in decoded.iter_mut() {
-                            *sample = (*sample as f32 * factor) as i16;
-                        }
-                    }
-                }
-                if !frame.metadata.decryptable {
-                    // Matched on this radio but failed simulated
-                    // encryption: emit static at upstream's noise level
-                    // instead of the decoded speech (which stays sealed
-                    // to key holders), for decoded and concealed frames
-                    // alike. The frame still counts as speaker/RX
-                    // activity on this radio, as upstream's receiving
-                    // state does.
-                    for sample in decoded.iter_mut() {
-                        *sample = noise_sample(&mut stream.noise_state);
-                    }
-                }
-                if self.receive.recording_enabled {
-                    mix.segments.push(RecordSegment {
-                        speaker: stream.speaker,
-                        radio: frame.metadata.radio as u8,
-                        samples: decoded.to_vec(),
-                    });
-                }
-                if let Some((modulation, hz, model)) = radio_info {
-                    // Wet effects before background noise, matching
-                    // upstream's pipeline order (effects chain wraps
-                    // the noise/tone mixers).
-                    apply_effects(
-                        stream,
-                        &mut decoded,
-                        model,
-                        modulation,
-                        frame.metadata.encrypted,
-                        self.receive.effects,
-                    );
-                    add_background_noise(
-                        stream,
-                        &mut decoded,
-                        hz,
-                        modulation,
-                        self.receive.background,
-                    );
-                    let amb_vol = self
-                        .receive
-                        .ambient_speakers
-                        .get(&stream.speaker)
-                        .copied()
-                        .unwrap_or(0.0);
-                    add_ambient_noise(
-                        stream,
-                        &mut decoded,
-                        amb_vol,
-                        modulation,
-                        self.receive.ambient,
-                    );
-                }
+                // Every queued reception for this packet contributes
+                // (winner only unless interference duplication queued
+                // more; FM capture may still collapse FM segments).
+                // Each contribution starts from the same decoded base
+                // and applies its own radio's loss/noise/effects/gain.
+                let interference = policy
+                    .as_ref()
+                    .is_some_and(|policy| policy.irl_rx_interference);
+                let chosen = contributors(&frame.metadata, policy.as_deref(), interference);
                 mix.speakers += 1;
-                let level = self.receive.monitor[frame.metadata.radio];
-                let gain = level.gain();
-                mix.audible_speakers += usize::from(gain > 0);
-                if frame.kind == FrameKind::Decoded {
-                    mix.received_radios |= 1 << frame.metadata.radio;
-                    if frame.metadata.secondary {
-                        mix.last_secondary |= 1 << frame.metadata.radio;
-                    } else {
-                        mix.last_secondary &= !(1 << frame.metadata.radio);
-                    }
-                    if frame.metadata.encrypted {
-                        mix.received_encrypted |= 1 << frame.metadata.radio;
-                    }
-                    if let Some(policy) = &policy {
-                        let radio = &policy.radios[frame.metadata.radio];
-                        let frequency_hz = if frame.metadata.secondary && radio.guard_hz > 10_000.0
-                        {
+                for index in chosen {
+                    let route = frame.metadata[index];
+                    let mut samples = decoded;
+                    let radio_info = policy.as_ref().map(|policy| {
+                        let radio = &policy.radios[route.radio];
+                        let hz = if route.secondary && radio.guard_hz > 10_000.0 {
                             radio.guard_hz
                         } else {
                             radio.frequency_hz
                         };
-                        mix.last_speaker = Some(SpeakerTransmission {
+                        (radio.modulation, hz, radio.model.as_str())
+                    });
+                    if let Some((modulation, _, _)) = radio_info {
+                        let factor = loss_scale(&route, modulation);
+                        if factor != 1.0 {
+                            for sample in samples.iter_mut() {
+                                *sample = (*sample as f32 * factor) as i16;
+                            }
+                        }
+                    }
+                    if !route.decryptable {
+                        // Matched on this radio but failed simulated
+                        // encryption: emit static at upstream's noise level
+                        // instead of the decoded speech (which stays sealed
+                        // to key holders), for decoded and concealed frames
+                        // alike. The frame still counts as speaker/RX
+                        // activity on this radio, as upstream's receiving
+                        // state does.
+                        for sample in samples.iter_mut() {
+                            *sample = noise_sample(&mut stream.noise_state);
+                        }
+                    }
+                    if self.receive.recording_enabled {
+                        mix.segments.push(RecordSegment {
                             speaker: stream.speaker,
-                            radio: frame.metadata.radio,
-                            frequency_hz,
+                            radio: route.radio as u8,
+                            samples: samples.to_vec(),
                         });
                     }
-                }
-                let applied = smoothed[frame.metadata.radio];
-                for (channel, sum) in sum.iter_mut().enumerate() {
-                    // Mono ignores pan (full gain); stereo tapers per pan.
-                    // Gain is percent and taper a fraction; the final /100
-                    // below applies the percent scale once.
-                    let taper = if CHANNELS == 1 {
-                        1.0
-                    } else if channel == 0 && applied.pan > 0.0 {
-                        1.0 - applied.pan / 100.0
-                    } else if channel == 1 && applied.pan < 0.0 {
-                        1.0 + applied.pan / 100.0
-                    } else {
-                        1.0
-                    };
-                    if taper > 0.0 && applied.gain > 0.0 {
-                        for (total, sample) in sum.iter_mut().zip(decoded) {
-                            *total += (f32::from(sample) * applied.gain * taper) as i32;
+                    if let Some((modulation, hz, model)) = radio_info {
+                        // Wet effects before background noise, matching
+                        // upstream's pipeline order (effects chain wraps
+                        // the noise/tone mixers).
+                        apply_effects(
+                            stream,
+                            &mut samples,
+                            model,
+                            modulation,
+                            route.encrypted,
+                            self.receive.effects,
+                        );
+                        add_background_noise(
+                            stream,
+                            &mut samples,
+                            hz,
+                            modulation,
+                            self.receive.background,
+                        );
+                        let amb_vol = self
+                            .receive
+                            .ambient_speakers
+                            .get(&stream.speaker)
+                            .copied()
+                            .unwrap_or(0.0);
+                        add_ambient_noise(
+                            stream,
+                            &mut samples,
+                            amb_vol,
+                            modulation,
+                            self.receive.ambient,
+                        );
+                    }
+                    let level = self.receive.monitor[route.radio];
+                    let gain = level.gain();
+                    mix.audible_speakers += usize::from(gain > 0);
+                    if frame.kind == FrameKind::Decoded {
+                        mix.received_radios |= 1 << route.radio;
+                        if route.secondary {
+                            mix.last_secondary |= 1 << route.radio;
+                        } else {
+                            mix.last_secondary &= !(1 << route.radio);
+                        }
+                        if route.encrypted {
+                            mix.received_encrypted |= 1 << route.radio;
+                        }
+                        if let Some(policy) = &policy {
+                            let radio = &policy.radios[route.radio];
+                            let frequency_hz = if route.secondary && radio.guard_hz > 10_000.0 {
+                                radio.guard_hz
+                            } else {
+                                radio.frequency_hz
+                            };
+                            mix.last_speaker = Some(SpeakerTransmission {
+                                speaker: stream.speaker,
+                                radio: route.radio,
+                                frequency_hz,
+                            });
+                        }
+                    }
+                    let applied = smoothed[route.radio];
+                    for (channel, sum) in sum.iter_mut().enumerate() {
+                        // Mono ignores pan (full gain); stereo tapers per pan.
+                        // Gain is percent and taper a fraction; the final /100
+                        // below applies the percent scale once.
+                        let taper = if CHANNELS == 1 {
+                            1.0
+                        } else if channel == 0 && applied.pan > 0.0 {
+                            1.0 - applied.pan / 100.0
+                        } else if channel == 1 && applied.pan < 0.0 {
+                            1.0 + applied.pan / 100.0
+                        } else {
+                            1.0
+                        };
+                        if taper > 0.0 && applied.gain > 0.0 {
+                            for (total, sample) in sum.iter_mut().zip(samples) {
+                                *total += (f32::from(sample) * applied.gain * taper) as i32;
+                            }
                         }
                     }
                 }
@@ -961,9 +1034,16 @@ impl VoiceConnection {
             own: self.receive.los_own,
             speakers: &self.receive.los_speakers,
         };
-        let Some(route) = policy.route(packet, blocked, selected, &monitor, &los) else {
+        let mut routes = policy.route_all(packet, blocked, selected, &monitor, &los);
+        if routes.is_empty() {
             return Ok(QueueOutcome::Ineligible);
-        };
+        }
+        // Upstream queues only the priority winner unless
+        // IRL_RADIO_RX_INTERFERENCE duplicates the packet onto every
+        // matched radio (`UDPClientAudioProcessor` at d01f540c).
+        if !policy.irl_rx_interference {
+            routes.truncate(1);
+        }
         srs_audio::validate_packet(&packet.audio).map_err(VoiceError::Codec)?;
         let position = self
             .receive
@@ -1007,7 +1087,7 @@ impl VoiceConnection {
             .push(
                 packet.packet_number,
                 &packet.audio,
-                route,
+                routes,
                 now.duration_since(self.receive.origin),
             )
             .map_err(VoiceError::Codec)?;
@@ -1060,9 +1140,18 @@ impl VoiceConnection {
             .poll(now, pcm)
             .map_err(VoiceError::Codec)?
             .map(|frame| {
+                // Single-frame path returns one frame by design: with
+                // interference duplication queued, play the FM-capture
+                // winner (or the priority winner when no FM segment is
+                // in the capture pool) with that radio's processing.
+                let interference = policy
+                    .as_ref()
+                    .is_some_and(|policy| policy.irl_rx_interference);
+                let chosen = contributors(&frame.metadata, policy.as_deref(), interference);
+                let route = frame.metadata[chosen.first().copied().unwrap_or(0)];
                 let radio_info = policy.as_ref().map(|policy| {
-                    let radio = &policy.radios[frame.metadata.radio];
-                    let hz = if frame.metadata.secondary && radio.guard_hz > 10_000.0 {
+                    let radio = &policy.radios[route.radio];
+                    let hz = if route.secondary && radio.guard_hz > 10_000.0 {
                         radio.guard_hz
                     } else {
                         radio.frequency_hz
@@ -1070,14 +1159,14 @@ impl VoiceConnection {
                     (radio.modulation, hz, radio.model.as_str())
                 });
                 if let Some((modulation, _, _)) = radio_info {
-                    let factor = loss_scale(&frame.metadata, modulation);
+                    let factor = loss_scale(&route, modulation);
                     if factor != 1.0 {
                         for sample in pcm.iter_mut() {
                             *sample = (*sample as f32 * factor) as i16;
                         }
                     }
                 }
-                if !frame.metadata.decryptable {
+                if !route.decryptable {
                     // Same encryption-failure static as the mix path.
                     for sample in pcm.iter_mut() {
                         *sample = noise_sample(&mut stream.noise_state);
@@ -1089,7 +1178,7 @@ impl VoiceConnection {
                         &mut pcm[..],
                         model,
                         modulation,
-                        frame.metadata.encrypted,
+                        route.encrypted,
                         self.receive.effects,
                     );
                     add_background_noise(
@@ -1113,14 +1202,14 @@ impl VoiceConnection {
                         self.receive.ambient,
                     );
                 }
-                let gain = smoothed[frame.metadata.radio].gain;
+                let gain = smoothed[route.radio].gain;
                 for sample in pcm {
                     *sample = (f32::from(*sample) * gain / 100.0) as i16;
                 }
                 Playout {
                     speaker: stream.speaker,
-                    radio: frame.metadata.radio,
-                    secondary: frame.metadata.secondary,
+                    radio: route.radio,
+                    secondary: route.secondary,
                     packet_number: frame.sequence,
                     kind: frame.kind,
                 }
