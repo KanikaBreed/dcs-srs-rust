@@ -737,6 +737,39 @@ pub(crate) struct ReceiveState {
     /// `buffer_voice`, drained via `take_relay`); cleared with the
     /// streams on authorization-epoch boundaries.
     pending_relay: Option<Vec<u8>>,
+    /// Per-speaker advertised radios for sender-model effects
+    /// preset selection (roster-derived; survives stream clears).
+    sender_models: std::collections::HashMap<ClientId, Vec<SenderRadio>>,
+}
+
+/// One peer-advertised radio used for sender-model effects
+/// selection (frequency/modulation matched against the incoming
+/// segment, model name fed to preset resolution).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SenderRadio {
+    pub frequency_hz: f64,
+    pub modulation: Modulation,
+    pub model: String,
+}
+
+/// Sender model for one reception: the model of the sender's
+/// advertised radio matching the segment (even when empty, like
+/// upstream's sender-model lookup), else the receiving radio's
+/// model as fallback.
+fn sender_model_for<'a>(
+    advertised: Option<&'a [SenderRadio]>,
+    route: &Reception,
+    fallback: &'a str,
+) -> &'a str {
+    advertised
+        .and_then(|radios| {
+            radios.iter().find(|radio| {
+                radio.modulation == route.modulation
+                    && srs_core::frequency_matches(radio.frequency_hz, route.frequency_hz)
+            })
+        })
+        .map(|radio| radio.model.as_str())
+        .unwrap_or(fallback)
 }
 impl Default for ReceiveState {
     fn default() -> Self {
@@ -755,6 +788,7 @@ impl Default for ReceiveState {
             effects: RadioEffects::default(),
             smoothed: None,
             pending_relay: None,
+            sender_models: std::collections::HashMap::new(),
         }
     }
 }
@@ -797,6 +831,22 @@ impl VoiceConnection {
     }
     /// Per-speaker ambient volumes from roster metadata (0..1,
     /// clamped; unknown speakers are silent). Bounded at 256 ids.
+    /// Replace the per-speaker advertised-radio map used for
+    /// sender-model effects selection. Bounded at application:
+    /// first 256 speakers, 11 radios each, non-finite frequencies
+    /// dropped (roster-derived data is peer-controlled).
+    pub fn set_sender_models(&mut self, models: Vec<(ClientId, Vec<SenderRadio>)>) {
+        self.receive.sender_models = models
+            .into_iter()
+            .take(256)
+            .map(|(speaker, mut radios)| {
+                radios.retain(|radio| radio.frequency_hz.is_finite() && radio.frequency_hz > 0.0);
+                radios.truncate(11);
+                (speaker, radios)
+            })
+            .collect();
+    }
+
     pub fn set_ambient_speakers(&mut self, speakers: Vec<(ClientId, f32)>) {
         self.receive.ambient_speakers = speakers
             .into_iter()
@@ -982,6 +1032,17 @@ impl VoiceConnection {
                         });
                     }
                     if let Some((modulation, hz, model)) = radio_info {
+                        // Sender-model preset selection (upstream
+                        // role): the sender's advertised radio model
+                        // wins when it matches this segment.
+                        let model = sender_model_for(
+                            self.receive
+                                .sender_models
+                                .get(&stream.speaker)
+                                .map(|radios| radios.as_slice()),
+                            &route,
+                            model,
+                        );
                         // Wet effects before background noise, matching
                         // upstream's pipeline order (effects chain wraps
                         // the noise/tone mixers).
@@ -1283,6 +1344,14 @@ impl VoiceConnection {
                     }
                 }
                 if let Some((modulation, hz, model)) = radio_info {
+                    let model = sender_model_for(
+                        self.receive
+                            .sender_models
+                            .get(&stream.speaker)
+                            .map(|radios| radios.as_slice()),
+                        &route,
+                        model,
+                    );
                     apply_effects(
                         stream,
                         &mut pcm[..],
@@ -1330,7 +1399,8 @@ impl VoiceConnection {
 #[cfg(test)]
 mod tests {
     use super::{
-        BackgroundNoise, add_background_noise, background_gain_db, noise_sample, noise_seed,
+        BackgroundNoise, Reception, add_background_noise, background_gain_db, noise_sample,
+        noise_seed,
     };
     use srs_protocol::voice::ClientId;
 
@@ -1354,6 +1424,63 @@ mod tests {
             "uniform +/-4096 rms {rms} near 2365"
         );
     }
+    #[test]
+    fn sender_model_resolution_matches_segment_and_falls_back() {
+        use srs_protocol::voice::Modulation;
+        let route = Reception {
+            radio: 1,
+            secondary: false,
+            decryptable: true,
+            encrypted: false,
+            los_loss: 0.0,
+            power_strength: 0.0,
+            no_audio_effects: false,
+            frequency_hz: 251_000_000.0,
+            modulation: Modulation::AM,
+        };
+        let advertised = vec![
+            super::SenderRadio {
+                frequency_hz: 252_000_000.0,
+                modulation: Modulation::AM,
+                model: "other".into(),
+            },
+            super::SenderRadio {
+                frequency_hz: 251_000_300.0,
+                modulation: Modulation::AM,
+                model: "arc210".into(),
+            },
+            super::SenderRadio {
+                frequency_hz: 251_000_000.0,
+                modulation: Modulation::FM,
+                model: "wrongmod".into(),
+            },
+        ];
+        assert_eq!(
+            super::sender_model_for(Some(&advertised), &route, "receiving"),
+            "arc210",
+            "within-tolerance freq + modulation match wins"
+        );
+        assert_eq!(
+            super::sender_model_for(None, &route, "receiving"),
+            "receiving"
+        );
+        assert_eq!(
+            super::sender_model_for(Some(&[]), &route, "receiving"),
+            "receiving"
+        );
+        // A matching entry with an empty model still wins over the
+        // receiving fallback (upstream sender-model lookup).
+        let empty = vec![super::SenderRadio {
+            frequency_hz: 251_000_000.0,
+            modulation: Modulation::AM,
+            model: String::new(),
+        }];
+        assert_eq!(
+            super::sender_model_for(Some(&empty), &route, "receiving"),
+            ""
+        );
+    }
+
     fn test_stream() -> super::Stream {
         let speaker = ClientId::from_bytes(b"BBBBBBBBBBBBBBBBBBBBBB").unwrap();
         super::Stream {
