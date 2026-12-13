@@ -120,6 +120,34 @@ impl Publisher {
         self.sender
             .send_modify(|s| s.trigger = crate::clean(trigger));
     }
+    /// Sample with modifier state (joystick intercom routing).
+    /// Sequence bumps on level or intercom edges alike.
+    pub fn sample_intercom(&mut self, level: Level, intercom: bool) {
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        let stalled = now.saturating_duration_since(self.previous) >= FRESHNESS
+            || !wall
+                .duration_since(self.wall)
+                .is_ok_and(|age| age < FRESHNESS);
+        self.sender.send_modify(|s| {
+            if stalled {
+                s.epoch += 1;
+            }
+            if s.level != level || s.intercom != intercom {
+                s.sequence += 1;
+            }
+            s.level = level;
+            s.intercom = intercom;
+            s.state = State::Ready;
+            s.at = now;
+            s.wall = wall;
+        });
+        self.previous = now;
+        self.wall = wall;
+    }
+    // Used by the Linux portal and Windows keyboard adapters;
+    // macOS has no keyboard background adapter yet.
+    #[allow(dead_code)]
     pub fn sample(&mut self, level: Level) {
         let now = Instant::now();
         let wall = SystemTime::now();
@@ -159,9 +187,11 @@ async fn run(
             publisher.state(State::Off);
             Ok(())
         }
-        Mode::Joystick { instance, button } => {
-            crate::joystick::run(joysticks, instance, button, publisher).await
-        }
+        Mode::Joystick {
+            instance,
+            button,
+            modifier,
+        } => crate::joystick::run(joysticks, instance, button, modifier, publisher).await,
         Mode::Keyboard {
             key,
             modifiers,

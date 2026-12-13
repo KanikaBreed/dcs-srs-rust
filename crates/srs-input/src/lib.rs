@@ -34,6 +34,10 @@ pub enum Mode {
     Joystick {
         instance: u32,
         button: u32,
+        /// Optional modifier button: while it is held together
+        /// with `button`, the press routes to the intercom radio
+        /// (upstream modifier-binding role, e.g. ModifierIntercomPTT).
+        modifier: Option<u32>,
     },
 }
 impl Mode {
@@ -49,7 +53,12 @@ impl Mode {
                     && !description.is_empty()
                     && description.len() <= 512
             }
-            Self::Joystick { button, .. } => *button < 128,
+            Self::Joystick {
+                button, modifier, ..
+            } => {
+                *button < 128
+                    && modifier.is_none_or(|modifier| modifier < 128 && modifier != *button)
+            }
             _ => true,
         }
     }
@@ -90,6 +99,9 @@ pub struct Snapshot {
     pub wall: SystemTime,
     pub devices: Vec<Device>,
     pub trigger: String,
+    /// Joystick modifier currently held with the PTT button
+    /// (intercom routing); adapters without modifiers report false.
+    pub intercom: bool,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -103,6 +115,7 @@ impl Default for Snapshot {
             wall: SystemTime::now(),
             devices: vec![],
             trigger: String::new(),
+            intercom: false,
         }
     }
 }
