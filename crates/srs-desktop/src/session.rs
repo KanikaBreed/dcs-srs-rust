@@ -57,6 +57,7 @@ pub struct Config {
     /// Record received mixdown segments to WAV files (consent-filtered).
     pub recording_enabled: bool,
     pub recording_disallowed_tone: bool,
+    pub recording_mixdown: bool,
     /// Advertise recording consent for our own transmissions.
     pub record_allow_me: bool,
     /// Parent directory under which timestamped recording folders go.
@@ -100,6 +101,7 @@ impl Config {
             ambient: srs_toc::AmbientNoise::default(),
             recording_enabled: false,
             recording_disallowed_tone: false,
+            recording_mixdown: false,
             record_allow_me: false,
             recording_base_dir: String::new(),
             allow_server_preset: true,
@@ -239,6 +241,7 @@ impl Handle {
         let (recording, recording_settings) = watch::channel(srs_toc::RecordingSettings {
             enabled: config.recording_enabled,
             disallowed_tone: config.recording_disallowed_tone,
+            mixdown: config.recording_mixdown,
             base_dir: config.recording_base_dir.clone(),
         });
         let (edits, requests) = mpsc::channel(1);
