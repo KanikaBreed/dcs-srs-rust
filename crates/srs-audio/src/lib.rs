@@ -64,17 +64,26 @@ impl Encoder {
 
 /// 48 kHz mono encoder for recorded output files (upstream's
 /// `AudioRecordingOpusWriter` role, Concentus at 48 kHz mono).
-/// Bitrate is fixed at 64 kbit/s mono speech; upstream applies its
-/// recording-quality setting only to its MP3 writer, so there is no
-/// quality knob to mirror here yet.
+///
+/// Recording bitrate bounds/default in kbit/s. Upstream's
+/// recording-quality setting drives only its MP3 writer; this is
+/// our Opus equivalent (mono speech), defaulting to the 64 kbit/s
+/// the writer historically used.
+pub const RECORDING_BITRATE_MIN_KBPS: u16 = 16;
+pub const RECORDING_BITRATE_MAX_KBPS: u16 = 256;
+pub const RECORDING_BITRATE_DEFAULT_KBPS: u16 = 64;
+
 pub struct RecordingEncoder(opus::Encoder);
 impl RecordingEncoder {
-    pub fn new() -> Result<Self, CodecError> {
+    pub fn new(bitrate_kbps: u16) -> Result<Self, CodecError> {
+        if !(RECORDING_BITRATE_MIN_KBPS..=RECORDING_BITRATE_MAX_KBPS).contains(&bitrate_kbps) {
+            return Err(CodecError::CodecFailure);
+        }
         let mut encoder =
             opus::Encoder::new(OUTPUT_RATE, opus::Channels::Mono, opus::Application::Voip)
                 .map_err(|_| CodecError::CodecFailure)?;
         encoder
-            .set_bitrate(opus::Bitrate::Bits(64_000))
+            .set_bitrate(opus::Bitrate::Bits(i32::from(bitrate_kbps) * 1000))
             .map_err(|_| CodecError::CodecFailure)?;
         encoder
             .set_inband_fec(false)
