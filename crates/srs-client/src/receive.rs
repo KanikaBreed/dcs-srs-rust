@@ -137,6 +137,7 @@ impl Session {
                     modulation: radio.modulation,
                     encryption_key: radio.encryption_key,
                     intercom_unit_id: radio.intercom_unit_id,
+                    model: radio.model.clone(),
                 }
             }),
             unit: self.identity.unit_id,
@@ -321,10 +322,33 @@ impl BackgroundNoise {
     pub const MIN_DB: i8 = -40;
     pub const MAX_DB: i8 = 20;
 }
+/// Per-model radio effects settings: wet/dry amount (0 = bypass,
+/// upstream `RadioEffectsRatio` equivalent, default 0 here vs 1.0
+/// upstream so upgrades keep their current sound) and whether
+/// encrypted receptions use the CVSD chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RadioEffects {
+    pub amount: u8,
+    pub encryption: bool,
+}
+impl Default for RadioEffects {
+    fn default() -> Self {
+        Self {
+            amount: 0,
+            encryption: true,
+        }
+    }
+}
 struct Stream {
     speaker: ClientId,
     last_received: Instant,
     buffer: JitterBuffer<Reception>,
+    /// Active wet-chain preset/state for this speaker (rebuilt when
+    /// the receiving radio's model/modulation/encryption selection
+    /// changes) plus a reusable wet scratch buffer.
+    fx_preset: Option<crate::effects::PresetId>,
+    fx_state: Option<Box<crate::effects::EffectState>>,
+    fx_scratch: Vec<i16>,
     /// Deterministic splitmix64 state for encryption-failure noise,
     /// seeded from the speaker identity so replays are reproducible.
     /// Advances only while noise is actually emitted for this stream.
@@ -433,6 +457,35 @@ fn add_background_noise(
         *sample = (*sample as f32 + noise).clamp(i16::MIN as f32, i16::MAX as f32) as i16;
     }
 }
+/// Run the wet effects chain for one frame and blend it with the dry
+/// signal at the configured amount. No-op when amount is 0.
+fn apply_effects(
+    stream: &mut Stream,
+    samples: &mut [i16],
+    model: &str,
+    modulation: Modulation,
+    encrypted: bool,
+    settings: RadioEffects,
+) {
+    if settings.amount == 0 {
+        return;
+    }
+    let preset = crate::effects::preset_for(model, modulation, encrypted, settings.encryption);
+    if stream.fx_preset != Some(preset) {
+        stream.fx_state = Some(Box::new(crate::effects::EffectState::new(preset)));
+        stream.fx_preset = Some(preset);
+    }
+    let wet_amount = f32::from(settings.amount.min(100)) / 100.0;
+    stream.fx_scratch.clear();
+    stream.fx_scratch.extend_from_slice(samples);
+    if let Some(state) = stream.fx_state.as_mut() {
+        state.process(&mut stream.fx_scratch);
+    }
+    for (dry, wet) in samples.iter_mut().zip(&stream.fx_scratch) {
+        let blended = f32::from(*dry) * (1.0 - wet_amount) + f32::from(*wet) * wet_amount;
+        *dry = blended.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+    }
+}
 fn noise_seed(speaker: &ClientId) -> u64 {
     let bytes = speaker.as_bytes();
     let mut seed = 0x243F_6A88_85A3_08D3u64;
@@ -469,6 +522,7 @@ pub(crate) struct ReceiveState {
     /// Latest LOS snapshot (own position + per-speaker entries).
     los_own: Option<[f64; 3]>,
     los_speakers: std::collections::HashMap<ClientId, LosEntry>,
+    effects: RadioEffects,
     smoothed: Option<[SmoothedLevel; RADIO_COUNT]>,
 }
 impl Default for ReceiveState {
@@ -482,6 +536,7 @@ impl Default for ReceiveState {
             background: BackgroundNoise::default(),
             los_own: None,
             los_speakers: std::collections::HashMap::new(),
+            effects: RadioEffects::default(),
             smoothed: None,
         }
     }
@@ -504,6 +559,14 @@ impl VoiceConnection {
 
     /// Local background-noise settings (synthesized, never sent).
     /// Offsets clamp to [-40, 20] dB so playout levels stay sane.
+    /// Per-model radio effects settings (wet amount + CVSD toggle).
+    /// Amount clamps to 100; existing per-stream filter state is kept
+    /// (preset rebuilds only on model/modulation/encryption change).
+    pub fn set_radio_effects(&mut self, mut settings: RadioEffects) {
+        settings.amount = settings.amount.min(100);
+        self.receive.effects = settings;
+    }
+
     pub fn set_background_noise(&mut self, mut settings: BackgroundNoise) {
         settings.gain_db = settings
             .gain_db
@@ -628,9 +691,9 @@ impl VoiceConnection {
                     } else {
                         radio.frequency_hz
                     };
-                    (radio.modulation, hz)
+                    (radio.modulation, hz, radio.model.as_str())
                 });
-                if let Some((modulation, _)) = radio_info {
+                if let Some((modulation, _, _)) = radio_info {
                     let factor = loss_scale(&frame.metadata, modulation);
                     if factor != 1.0 {
                         for sample in decoded.iter_mut() {
@@ -650,7 +713,18 @@ impl VoiceConnection {
                         *sample = noise_sample(&mut stream.noise_state);
                     }
                 }
-                if let Some((modulation, hz)) = radio_info {
+                if let Some((modulation, hz, model)) = radio_info {
+                    // Wet effects before background noise, matching
+                    // upstream's pipeline order (effects chain wraps
+                    // the noise/tone mixers).
+                    apply_effects(
+                        stream,
+                        &mut decoded,
+                        model,
+                        modulation,
+                        frame.metadata.encrypted,
+                        self.receive.effects,
+                    );
                     add_background_noise(
                         stream,
                         &mut decoded,
@@ -808,6 +882,9 @@ impl VoiceConnection {
                 bg_state: noise_seed(&packet.original_client_id) ^ 0xA076_1D64_78BD_642F,
                 bg_pink: [0.0; 3],
                 bg_lowpass: 0.0,
+                fx_preset: None,
+                fx_state: None,
+                fx_scratch: Vec::new(),
             });
             self.receive.streams.len() - 1
         };
@@ -877,9 +954,9 @@ impl VoiceConnection {
                     } else {
                         radio.frequency_hz
                     };
-                    (radio.modulation, hz)
+                    (radio.modulation, hz, radio.model.as_str())
                 });
-                if let Some((modulation, _)) = radio_info {
+                if let Some((modulation, _, _)) = radio_info {
                     let factor = loss_scale(&frame.metadata, modulation);
                     if factor != 1.0 {
                         for sample in pcm.iter_mut() {
@@ -893,7 +970,15 @@ impl VoiceConnection {
                         *sample = noise_sample(&mut stream.noise_state);
                     }
                 }
-                if let Some((modulation, hz)) = radio_info {
+                if let Some((modulation, hz, model)) = radio_info {
+                    apply_effects(
+                        stream,
+                        &mut pcm[..],
+                        model,
+                        modulation,
+                        frame.metadata.encrypted,
+                        self.receive.effects,
+                    );
                     add_background_noise(
                         stream,
                         &mut pcm[..],
@@ -954,6 +1039,9 @@ mod tests {
             bg_state: noise_seed(&speaker) ^ 0xA076_1D64_78BD_642F,
             bg_pink: [0.0; 3],
             bg_lowpass: 0.0,
+            fx_preset: None,
+            fx_state: None,
+            fx_scratch: Vec::new(),
         }
     }
     fn rms(samples: &[i16]) -> f64 {

@@ -5,13 +5,16 @@
 
 use srs_protocol::voice::{Frequency, Modulation};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReceiveRadio {
     pub frequency_hz: f64,
     pub guard_hz: f64,
     pub modulation: Modulation,
     pub encryption_key: Option<u8>,
     pub intercom_unit_id: u32,
+    /// Cockpit model name (effects preset selection only; never sent
+    /// on the voice wire by this struct's consumer).
+    pub model: String,
 }
 
 impl Default for ReceiveRadio {
@@ -22,6 +25,7 @@ impl Default for ReceiveRadio {
             modulation: Modulation::DISABLED,
             encryption_key: None,
             intercom_unit_id: 0,
+            model: String::new(),
         }
     }
 }

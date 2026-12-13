@@ -11,6 +11,7 @@
 //! previous voice connection, fail-closed).
 
 pub mod commands;
+mod effects;
 mod model;
 pub mod receive;
 mod transport;

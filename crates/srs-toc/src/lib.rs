@@ -5,8 +5,8 @@ mod input;
 pub mod observation;
 mod tones;
 pub use input::{
-    BackgroundNoise, Controller, INPUT_LEASE, InputEvents, LosState, MasterLevels, ToneSettings,
-    VoxSettings, controls,
+    BackgroundNoise, Controller, INPUT_LEASE, InputEvents, LosState, MasterLevels,
+    RadioEffectsSettings, ToneSettings, VoxSettings, controls,
 };
 use srs_audio::{Encoder, MAX_OPUS_BYTES, OUTPUT_SAMPLES};
 use srs_client::{
@@ -256,6 +256,7 @@ struct DriveWatches {
     tones: watch::Receiver<input::ToneSettings>,
     los: watch::Receiver<input::LosState>,
     background: watch::Receiver<input::BackgroundNoise>,
+    effects: watch::Receiver<input::RadioEffectsSettings>,
 }
 
 struct Worker<'a> {
@@ -313,6 +314,7 @@ impl Worker<'_> {
             mut tones,
             mut los,
             mut background,
+            mut effects,
         } = watches;
         let capture_signal = self.capture.stop_signal();
         let playback_signal = self.playback.stop_signal();
@@ -341,8 +343,10 @@ impl Worker<'_> {
         self.tone_engine.set_settings(tone_settings);
         let mut los_current = los.borrow_and_update().clone();
         let mut background_settings = *background.borrow_and_update();
+        let mut effects_settings = *effects.borrow_and_update();
         let voice = self.voice.as_mut().ok_or(VoiceError::NotReady)?;
         voice.set_background_noise(background_settings.to_client());
+        voice.set_radio_effects(effects_settings.to_client());
         voice.set_los_state(client_los(&los_current));
         let mut vox_until = Instant::now();
         let mut agc_gain_db = 0.0f64;
@@ -408,6 +412,13 @@ impl Worker<'_> {
                     .as_mut()
                     .ok_or(VoiceError::NotReady)?
                     .set_background_noise(background_settings.to_client());
+            }
+            if effects.has_changed().unwrap_or(false) {
+                effects_settings = *effects.borrow_and_update();
+                self.voice
+                    .as_mut()
+                    .ok_or(VoiceError::NotReady)?
+                    .set_radio_effects(effects_settings.to_client());
             }
             let revision = self
                 .voice
@@ -922,11 +933,12 @@ pub async fn run_with_views(
     worker.playback.flush()?;
     worker.voice = Some(session.open_voice().await?);
     let (sender, receiver) = mpsc::channel(32);
-    let InputEvents(intent_rx, updates, monitor, master, vox, tones, los, background) = inputs;
+    let InputEvents(intent_rx, updates, monitor, master, vox, tones, los, background, effects) =
+        inputs;
     tokio::select! {
         biased;
         result = pump(session, sender, updates, radios, details) => { result?; Err(VoiceError::ControlDisconnected.into()) },
-        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background }) => result,
+        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects }) => result,
     }
 }
 

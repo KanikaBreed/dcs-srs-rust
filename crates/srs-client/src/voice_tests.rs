@@ -16,7 +16,7 @@ fn authorization() -> Authorization {
         },
         unit_id: 100_000_001,
     });
-    let mut radios = [srs_core::ReceiveRadio::default(); 11];
+    let mut radios = std::array::from_fn(|_| srs_core::ReceiveRadio::default());
     radios[1] = srs_core::ReceiveRadio {
         frequency_hz: 251_000_000.0,
         encryption_key: Some(7),
@@ -626,6 +626,57 @@ async fn los_and_distance_gate_and_scale_matched_audio() {
 }
 
 #[tokio::test]
+async fn radio_effects_wet_chain_and_cvsd_change_playout() {
+    use crate::receive::{QueueOutcome, RadioEffects};
+    let (mut voice, _server, _peer, _auth, _live) = registered().await;
+    tokio::time::pause();
+    let mut pcm = [0; srs_audio::OUTPUT_SAMPLES];
+    // Dry reference frame.
+    voice.buffer_voice(&audio_packet(&voice, 1)).unwrap();
+    tokio::time::advance(Duration::from_millis(80)).await;
+    voice.poll_audio(&mut pcm).unwrap();
+    let dry = pcm.to_vec();
+    // Full wet amount with the Default preset alters samples.
+    voice.set_radio_effects(RadioEffects {
+        amount: 100,
+        encryption: true,
+    });
+    voice.buffer_voice(&audio_packet(&voice, 2)).unwrap();
+    tokio::time::advance(Duration::from_millis(80)).await;
+    voice.poll_audio(&mut pcm).unwrap();
+    assert_ne!(pcm.to_vec(), dry, "wet chain must alter playout");
+    let wet_rms =
+        (pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / pcm.len() as f64).sqrt();
+    assert!((3000.0..16000.0).contains(&wet_rms), "wet rms {wet_rms}");
+    let wet = pcm.to_vec();
+    // Encrypted frame (key 7 matches the tuned radio) engages CVSD
+    // instead of the model chain: still clearly tracks (loud).
+    let packet = audio_packet(&voice, 3);
+    assert!(matches!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Queued | QueueOutcome::Resynchronized
+    ));
+    tokio::time::advance(Duration::from_millis(80)).await;
+    voice.poll_audio(&mut pcm).unwrap();
+    let cvsd_rms =
+        (pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / pcm.len() as f64).sqrt();
+    assert!(cvsd_rms > 3000.0, "CVSD track loud enough: {cvsd_rms}");
+    assert_ne!(pcm.to_vec(), wet, "CVSD chain differs from model chain");
+    // Amount 0 bypasses again (decoder state evolves per frame, so
+    // compare loudness/shape rather than exact samples).
+    voice.set_radio_effects(RadioEffects::default());
+    voice.buffer_voice(&audio_packet(&voice, 4)).unwrap();
+    tokio::time::advance(Duration::from_millis(80)).await;
+    voice.poll_audio(&mut pcm).unwrap();
+    let bypass_rms =
+        (pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / pcm.len() as f64).sqrt();
+    assert!(
+        (6000.0..10000.0).contains(&bypass_rms),
+        "dry voice rms {bypass_rms} near the 700 Hz sine level"
+    );
+}
+
+#[tokio::test]
 async fn tune_and_control_revocation_clear_queued_audio_before_playout() {
     let (mut voice, _server, _peer, auth, live) = registered().await;
     tokio::time::pause();
@@ -828,7 +879,7 @@ async fn receive_levels_scale_each_radio_and_mute_keeps_decoders_and_rx_current(
     let (mut voice, _server, _, auth, _live) = registered().await;
     tokio::time::pause();
     update_policy(&auth, |p| {
-        p.radios[2] = p.radios[1];
+        p.radios[2] = p.radios[1].clone();
         p.radios[2].frequency_hz = 252e6;
     });
     let mut levels = DEFAULT_MONITOR;
@@ -941,7 +992,7 @@ async fn stereo_routes_once_per_speaker_and_mono_preserves_all_radios() {
     let (mut voice, _server, _, auth, _live) = registered().await;
     tokio::time::pause();
     update_policy(&auth, |p| {
-        p.radios[2] = p.radios[1];
+        p.radios[2] = p.radios[1].clone();
         p.radios[2].frequency_hz = 252e6;
     });
     let mut decoder = srs_audio::Decoder::new().unwrap();

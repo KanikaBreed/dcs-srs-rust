@@ -225,6 +225,34 @@ impl BackgroundNoise {
         }
     }
 }
+/// Per-model radio effects settings: wet/dry amount (0 = bypass;
+/// upstream `RadioEffectsRatio` equivalent, default 0 here vs 1.0
+/// upstream so upgrades keep their current sound) and whether
+/// encrypted receptions use the CVSD chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RadioEffectsSettings {
+    pub amount: u8,
+    pub encryption: bool,
+}
+impl Default for RadioEffectsSettings {
+    fn default() -> Self {
+        Self {
+            amount: 0,
+            encryption: true,
+        }
+    }
+}
+impl RadioEffectsSettings {
+    pub fn new(amount: u8, encryption: bool) -> Option<Self> {
+        (amount <= 100).then_some(Self { amount, encryption })
+    }
+    pub(crate) fn to_client(self) -> srs_client::receive::RadioEffects {
+        srs_client::receive::RadioEffects {
+            amount: self.amount,
+            encryption: self.encryption,
+        }
+    }
+}
 /// Not cloneable: dropping the sole owner shuts down its session.
 pub struct Controller {
     sender: watch::Sender<Intent>,
@@ -236,6 +264,7 @@ pub struct Controller {
     tones: watch::Sender<ToneSettings>,
     los: watch::Sender<LosState>,
     background: watch::Sender<BackgroundNoise>,
+    effects: watch::Sender<RadioEffectsSettings>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -246,6 +275,7 @@ pub struct InputEvents(
     pub(crate) watch::Receiver<ToneSettings>,
     pub(crate) watch::Receiver<LosState>,
     pub(crate) watch::Receiver<BackgroundNoise>,
+    pub(crate) watch::Receiver<RadioEffectsSettings>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -260,6 +290,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (tones, tone_settings) = watch::channel(ToneSettings::default());
     let (los, los_state) = watch::channel(LosState::default());
     let (background, background_settings) = watch::channel(BackgroundNoise::default());
+    let (effects, effects_settings) = watch::channel(RadioEffectsSettings::default());
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -272,6 +303,7 @@ pub fn controls() -> (Controller, InputEvents) {
             tones,
             los,
             background,
+            effects,
         },
         InputEvents(
             receiver,
@@ -282,6 +314,7 @@ pub fn controls() -> (Controller, InputEvents) {
             tone_settings,
             los_state,
             background_settings,
+            effects_settings,
         ),
     )
 }
@@ -322,6 +355,11 @@ impl Controller {
     /// Latest synthesized background-noise settings. Receive-only.
     pub fn set_background_noise(&mut self, settings: BackgroundNoise) {
         self.background.send_replace(settings);
+    }
+
+    /// Latest per-model radio effects settings. Receive-only.
+    pub fn set_radio_effects(&mut self, settings: RadioEffectsSettings) {
+        self.effects.send_replace(settings);
     }
     /// Sender clone for the desktop LOS exchange task, which owns
     /// publishing while the controller remains the session owner.
