@@ -46,6 +46,9 @@ pub struct CockpitState {
     /// transmitting radio is the cockpit-selected one (upstream
     /// semantics); hot-mic intercom is not interpreted in phase 3.
     pub ptt: bool,
+    /// Own cockpit position `[lat, lng, alt]`, only when Lua reports
+    /// a valid one (upstream `IsValid`: both coordinates nonzero).
+    pub position: Option<[f64; 3]>,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +61,17 @@ struct PlayerRadioInfo {
     unit_id: Option<i64>,
     #[serde(default)]
     ptt: bool,
+    #[serde(default, rename = "latLng")]
+    lat_lng: Option<LatLng>,
+}
+#[derive(Deserialize)]
+struct LatLng {
+    #[serde(default)]
+    lat: Option<f64>,
+    #[serde(default)]
+    lng: Option<f64>,
+    #[serde(default)]
+    alt: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -156,11 +170,16 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
         .unit_id
         .and_then(|value| u32::try_from(value).ok())
         .filter(|id| *id > 0);
+    let position = info.lat_lng.and_then(|lat_lng| {
+        let candidate = [lat_lng.lat?, lat_lng.lng?, lat_lng.alt.unwrap_or(0.0)];
+        srs_core::position_valid(candidate).then_some(candidate)
+    });
     Some(CockpitState {
         radios,
         selected,
         unit_id,
         ptt: info.ptt,
+        position,
     })
 }
 
@@ -318,6 +337,80 @@ pub fn serialize_combined(input: &CombinedInput<'_>) -> String {
     payload
 }
 
+/// Upstream client→Lua LOS request port (`DCSLOSOutgoingUDP`).
+pub const DCS_LOS_REQUEST_PORT: u16 = 9086;
+/// Upstream Lua→client LOS result port (`DCSLOSIncomingUDP`).
+pub const DCS_LOS_RESULT_PORT: u16 = 9085;
+/// Maximum peers per LOS request datagram (upstream chunks at 10 to
+/// stay below UDP size limits).
+pub const LOS_REQUEST_CHUNK: usize = 10;
+/// Maximum accepted LOS result entries per datagram.
+pub const MAX_LOS_RESULTS: usize = 512;
+
+/// One peer to check line-of-sight against: roster id plus validated
+/// `[lat, lng, alt]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LosPeer {
+    pub id: String,
+    pub position: [f64; 3],
+}
+#[derive(Serialize)]
+struct LosRequestOut<'a> {
+    id: &'a str,
+    lat: f64,
+    lng: f64,
+    alt: f64,
+}
+/// Serialize LOS requests as upstream-shaped JSON arrays (≤10 peers
+/// each, newline-terminated), one string per datagram.
+pub fn serialize_los_requests(peers: &[LosPeer]) -> Vec<String> {
+    peers
+        .chunks(LOS_REQUEST_CHUNK)
+        .map(|chunk| {
+            let requests: Vec<LosRequestOut<'_>> = chunk
+                .iter()
+                .map(|peer| LosRequestOut {
+                    id: &peer.id,
+                    lat: peer.position[0],
+                    lng: peer.position[1],
+                    alt: peer.position[2],
+                })
+                .collect();
+            let mut payload = serde_json::to_string(&requests).unwrap_or_default();
+            payload.push('\n');
+            payload
+        })
+        .collect()
+}
+#[derive(Deserialize)]
+struct LosResultIn {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    los: Option<f32>,
+}
+/// Parse one LOS result datagram (`[{id, los}, ...]`). Entries with
+/// missing/non-finite loss are dropped; finite loss is clamped to
+/// 0.0..=1.0. Returns `(id, clamped_loss)` pairs, bounded.
+pub fn parse_los_results(bytes: &[u8]) -> Vec<(String, f32)> {
+    if bytes.is_empty() || bytes.len() > MAX_DATAGRAM_BYTES {
+        return Vec::new();
+    }
+    let results: Vec<LosResultIn> = match serde_json::from_slice(bytes) {
+        Ok(results) => results,
+        Err(_) => return Vec::new(),
+    };
+    results
+        .into_iter()
+        .take(MAX_LOS_RESULTS)
+        .filter_map(|entry| {
+            let id = entry.id?;
+            let los = entry.los.filter(|value| value.is_finite())?;
+            Some((id, los.clamp(0.0, 1.0)))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,6 +433,7 @@ mod tests {
             "unitId": 100000001,
             "ptt": true,
             "capabilities": {"dcsPtt": true, "dcsRadioSwitch": true},
+            "latLng": {"lat": 51.5, "lng": -0.12, "alt": 300},
             "name": "Pilot"
         })
         .to_string()
@@ -351,6 +445,7 @@ mod tests {
         assert_eq!(state.selected, Some(2));
         assert_eq!(state.unit_id, Some(100_000_001));
         assert!(state.ptt, "cockpit mic switch reported pressed");
+        assert_eq!(state.position, Some([51.5, -0.12, 300.0]));
         // Slot 0 freq 1 Hz is below the usable band: disabled.
         assert_eq!(state.radios[0].modulation, Modulation::DISABLED);
         let radio = &state.radios[1];
@@ -478,6 +573,54 @@ mod tests {
         assert_eq!(value["RadioSendingState"]["SendingOn"], -1);
         assert_eq!(value["RadioSendingState"]["IsEncrypted"], 0);
         assert_eq!(value["RadioReceivingState"][1]["IsReceiving"], false);
+    }
+    #[test]
+    fn los_schemas_chunk_clamp_and_bound() {
+        let peers: Vec<LosPeer> = (0..23)
+            .map(|i| LosPeer {
+                id: format!("peer-{i}"),
+                position: [51.0 + i as f64, 0.5, 100.0],
+            })
+            .collect();
+        let chunks = serialize_los_requests(&peers);
+        assert_eq!(chunks.len(), 3);
+        assert!(chunks.iter().all(|chunk| chunk.ends_with('\n')));
+        let first: serde_json::Value = serde_json::from_str(&chunks[0]).unwrap();
+        assert_eq!(first.as_array().unwrap().len(), 10);
+        assert_eq!(first[0]["id"], "peer-0");
+        assert_eq!(first[0]["lat"], 51.0);
+        assert_eq!(first[0]["lng"], 0.5);
+        assert_eq!(first[0]["alt"], 100.0);
+        assert_eq!(serialize_los_requests(&[]).len(), 0);
+        // Results: finite values clamp, junk entries drop, bound holds.
+        let results = parse_los_results(
+            br#"[{"id":"a","los":0.25},{"id":"b","los":1.7},{"id":"c","los":-0.5},{"id":"d"},{"los":0.5},{"id":"e","los":null}]"#,
+        );
+        assert_eq!(
+            results,
+            vec![
+                ("a".to_string(), 0.25),
+                ("b".to_string(), 1.0),
+                ("c".to_string(), 0.0)
+            ]
+        );
+        assert!(parse_los_results(b"not json").is_empty());
+        assert!(parse_los_results(&[]).is_empty());
+        let oversized = vec![b'x'; MAX_DATAGRAM_BYTES + 1];
+        assert!(parse_los_results(&oversized).is_empty());
+        // Invalid own positions never parse as Some.
+        for payload in [
+            r#"{"radios":[],"latLng":{"lat":0,"lng":1,"alt":0}}"#,
+            r#"{"radios":[],"latLng":{"lat":51.5}}"#,
+            r#"{"radios":[]}"#,
+        ] {
+            assert_eq!(
+                parse_player_radio_info(payload.as_bytes())
+                    .unwrap()
+                    .position,
+                None
+            );
+        }
     }
     #[test]
     fn sanitizes_labels_and_key_zero() {

@@ -9,6 +9,7 @@ description = "DCS World Lua Export loopback schemas and radio conversion for SR
 
 [dependencies]
 srs-client = { path = "../srs-client" }
+srs-core = { path = "../srs-core" }
 srs-protocol = { path = "../srs-protocol" }
 serde.workspace = true
 serde_json.workspace = true

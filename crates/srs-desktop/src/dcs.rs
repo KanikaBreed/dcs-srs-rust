@@ -66,6 +66,7 @@ pub struct ListenerSinks {
     pub selected: watch::Sender<Option<usize>>,
     pub unit_id: watch::Sender<Option<u32>>,
     pub ptt: watch::Sender<bool>,
+    pub position: watch::Sender<Option<[f64; 3]>>,
 }
 
 pub async fn listener(
@@ -80,6 +81,7 @@ pub async fn listener(
         selected,
         unit_id,
         ptt,
+        position,
     } = sinks;
     let mut buffer = vec![0u8; MAX_DATAGRAM_BYTES];
     let mut last_sent: Option<[Radio; srs_client::RADIO_COUNT]> = None;
@@ -111,6 +113,9 @@ pub async fn listener(
                                 }
                                 if *ptt.borrow() != state.ptt {
                                     ptt.send_replace(state.ptt);
+                                }
+                                if *position.borrow() != state.position {
+                                    position.send_replace(state.position);
                                 }
                                 let unchanged = last_sent
                                     .as_ref()
@@ -157,6 +162,105 @@ pub async fn listener(
                     pending = Some(state);
                 }
             }
+        }
+    }
+}
+
+/// LOS exchange loop: request terrain line-of-sight for every roster
+/// peer with a valid position (chunked, upstream cadence shape),
+/// collect Lua results on the listen socket, and publish the merged
+/// snapshot for routing. Only runs while the DCS opt-in session is
+/// connected; the caller aborts it with the attempt. Requests are
+/// sent only when the server enables LOS and our own cockpit
+/// position is known; results are accepted loopback-only.
+/// LOS exchange sockets plus the Lua request destination port.
+pub struct LosEndpoints {
+    pub listen: UdpSocket,
+    pub send: UdpSocket,
+    pub request_port: u16,
+}
+
+pub async fn los_task(
+    endpoints: LosEndpoints,
+    mut stop: watch::Receiver<bool>,
+    details: watch::Receiver<srs_toc::observation::SessionDetails>,
+    own: watch::Receiver<Option<[f64; 3]>>,
+    los_tx: watch::Sender<srs_toc::LosState>,
+    tick: Duration,
+) {
+    let LosEndpoints {
+        listen,
+        send,
+        request_port,
+    } = endpoints;
+    let mut cache: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
+    let mut last_published: Option<srs_toc::LosState> = None;
+    let mut buffer = vec![0u8; srs_dcs::MAX_DATAGRAM_BYTES + 1024];
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.changed() => return,
+            result = tokio::time::timeout(tick, listen.recv_from(&mut buffer)) => {
+                if let Ok(Ok((count, peer))) = result
+                    && peer.ip().is_loopback()
+                {
+                    for (id, loss) in srs_dcs::parse_los_results(&buffer[..count]) {
+                        if cache.len() >= 512 && !cache.contains_key(&id) {
+                            cache.clear();
+                        }
+                        cache.insert(id, loss);
+                    }
+                }
+            }
+        }
+        // Clone the snapshot into owned data so no watch Ref is held
+        // across the sends below (keeps the task Send).
+        let details = details.borrow().clone();
+        let own_position = *own.borrow();
+        let los_enabled = srs_toc::observation::POLICY_KEYS
+            .iter()
+            .position(|key| *key == "LOS_ENABLED")
+            .and_then(|index| details.policy.get(index).copied())
+            .flatten()
+            == Some(true);
+        if los_enabled && own_position.is_some() {
+            let peers: Vec<srs_dcs::LosPeer> = details
+                .peer_positions
+                .iter()
+                .filter_map(|peer| {
+                    peer.position.map(|position| srs_dcs::LosPeer {
+                        id: peer.id.clone(),
+                        position,
+                    })
+                })
+                .collect();
+            for payload in srs_dcs::serialize_los_requests(&peers) {
+                let _ = send
+                    .send_to(payload.as_bytes(), ("127.0.0.1", request_port))
+                    .await;
+            }
+        }
+        let state = srs_toc::LosState {
+            own: own_position,
+            speakers: details
+                .peer_positions
+                .iter()
+                .filter_map(|peer| {
+                    srs_protocol::voice::ClientId::from_bytes(peer.id.as_bytes())
+                        .ok()
+                        .map(|id| {
+                            (
+                                id,
+                                peer.position,
+                                cache.get(&peer.id).copied().unwrap_or(0.0),
+                            )
+                        })
+                })
+                .collect(),
+        };
+        if last_published.as_ref() != Some(&state) {
+            los_tx.send_replace(state.clone());
+            last_published = Some(state);
         }
     }
 }
@@ -266,7 +370,8 @@ mod tests {
                 {"freq": freq, "modulation": 0, "secFreq": 243000000, "enc": true, "encKey": 7}
             ],
             "selected": 1,
-            "ptt": true
+            "ptt": true,
+            "latLng": {"lat": 51.5, "lng": -0.12, "alt": 300}
         })
         .to_string()
     }
@@ -282,6 +387,7 @@ mod tests {
         let (selected_tx, mut selected_rx) = watch::channel(None);
         let (unit_tx, _unit_rx) = watch::channel(None);
         let (ptt_tx, mut ptt_rx) = watch::channel(false);
+        let (position_tx, position_rx) = watch::channel(None);
         let task = tokio::spawn(listener(
             socket,
             stop_rx,
@@ -291,6 +397,7 @@ mod tests {
                 selected: selected_tx,
                 unit_id: unit_tx,
                 ptt: ptt_tx,
+                position: position_tx,
             },
             Timing {
                 tick: Duration::from_millis(20),
@@ -371,6 +478,11 @@ mod tests {
         })
         .await;
         assert!(pressed.is_ok(), "cockpit PTT should publish");
+        assert_eq!(
+            *position_rx.borrow(),
+            Some([51.5, -0.12, 300.0]),
+            "cockpit position publishes with the datagram"
+        );
         // Silence past freshness unlinks (state stays applied) and
         // drops cockpit PTT with it.
         let unlinked = timeout(Duration::from_secs(2), async {
@@ -422,5 +534,94 @@ mod tests {
         assert_eq!(value["RadioReceivingState"][2]["IsReceiving"], true);
         assert_eq!(value["TunedClients"][2], 5);
         assert_eq!(value["ClientCountConnected"], 7);
+    }
+
+    #[tokio::test]
+    async fn los_task_requests_and_merges_results() {
+        use srs_toc::observation::{POLICY_KEYS, PeerPosition, SessionDetails};
+        let peer_id = "BBBBBBBBBBBBBBBBBBBBBB".to_string();
+        let listen = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let listen_addr = listen.local_addr().unwrap();
+        let send = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        // Fake Lua request endpoint.
+        let lua = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let lua_port = lua.local_addr().unwrap().port();
+        let los_enabled_index = POLICY_KEYS
+            .iter()
+            .position(|key| *key == "LOS_ENABLED")
+            .unwrap();
+        let details = SessionDetails {
+            policy: std::array::from_fn(|index| {
+                if index == los_enabled_index {
+                    Some(true)
+                } else {
+                    None
+                }
+            }),
+            peer_positions: vec![
+                PeerPosition {
+                    id: peer_id.clone(),
+                    position: Some([51.001, 0.002, 100.0]),
+                },
+                PeerPosition {
+                    id: "CCCCCCCCCCCCCCCCCCCCCC".to_string(),
+                    position: None,
+                },
+            ],
+            ..SessionDetails::default()
+        };
+        let (details_tx, details_rx) = watch::channel(details);
+        let (own_tx, own_rx) = watch::channel(Some([51.0, 0.001, 0.0]));
+        let (los_tx, mut los_rx) = watch::channel(srs_toc::LosState::default());
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(los_task(
+            LosEndpoints {
+                listen,
+                send,
+                request_port: lua_port,
+            },
+            stop_rx,
+            details_rx,
+            own_rx,
+            los_tx,
+            Duration::from_millis(20),
+        ));
+        drop(details_tx);
+        drop(own_tx);
+        // The task asks Lua about the positioned peer only.
+        let mut buffer = [0u8; 8192];
+        let (count, _) = timeout(Duration::from_secs(2), lua.recv_from(&mut buffer))
+            .await
+            .unwrap()
+            .unwrap();
+        let request: serde_json::Value = serde_json::from_slice(&buffer[..count]).unwrap();
+        assert_eq!(request.as_array().unwrap().len(), 1);
+        assert_eq!(request[0]["id"], peer_id);
+        assert_eq!(request[0]["lat"], 51.001);
+        // Lua answers with half loss; the merged snapshot carries it.
+        let responder = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        responder
+            .send_to(
+                br#"[{"id":"BBBBBBBBBBBBBBBBBBBBBB","los":0.5}]"#,
+                listen_addr,
+            )
+            .await
+            .unwrap();
+        let merged = timeout(Duration::from_secs(2), async {
+            loop {
+                let state = los_rx.borrow().clone();
+                if state.speakers.iter().any(|(_, _, loss)| *loss == 0.5) {
+                    break state;
+                }
+                los_rx.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(merged.own, Some([51.0, 0.001, 0.0]));
+        assert_eq!(merged.speakers.len(), 2, "positionless peer still listed");
+        assert!(merged.speakers.iter().any(|(_, pos, _)| pos.is_none()));
+        stop_tx.send_replace(true);
+        let _ = timeout(Duration::from_secs(2), task).await;
     }
 }
