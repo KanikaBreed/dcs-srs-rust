@@ -10,9 +10,11 @@ description = "Owned SRS session, audio worker, and explicit desktop TOC console
 [dependencies]
 crossterm = { version = "0.29.0", default-features = false, features = ["events", "windows", "bracketed-paste"] }
 srs-audio = { path = "../srs-audio" }
+srs-core = { path = "../srs-core" }
 srs-client = { path = "../srs-client" }
 srs-device = { path = "../srs-device" }
 srs-protocol = { path = "../srs-protocol" }
+serde_json.workspace = true
 zeroize.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
 

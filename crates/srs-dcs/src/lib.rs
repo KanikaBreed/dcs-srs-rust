@@ -12,12 +12,17 @@
 //! whole, and per-slot nonsense degrades that slot to disabled rather
 //! than poisoning the rest of the snapshot. No sockets live here.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use srs_client::{RADIO_COUNT, Radio};
 use srs_protocol::voice::Modulation;
 
 /// Upstream default Lua→client radio-state port (`DCSIncomingUDP`).
 pub const DCS_INCOMING_PORT: u16 = 9084;
+/// Upstream client→Lua combined-state port (`OutgoingDCSUDPInfo`).
+pub const DCS_OUTGOING_PORT: u16 = 7080;
+/// Upstream client→flight-panels port (`OutgoingDCSUDPOther`); the
+/// same payload is sent to both destinations.
+pub const DCS_OUTGOING_OTHER_PORT: u16 = 7082;
 /// Datagrams larger than this are dropped before parsing. Stock Lua
 /// radio-state JSON is a few KiB; 64 KiB is generous headroom that
 /// still bounds parse work per datagram.
@@ -34,6 +39,9 @@ pub struct CockpitState {
     /// Selected slot as last reported by the cockpit (1..=10), when the
     /// cockpit reports a usable selection.
     pub selected: Option<usize>,
+    /// Cockpit unit id as reported by Lua (`unitId`), echoed back in
+    /// outbound combined state like upstream.
+    pub unit_id: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +50,8 @@ struct PlayerRadioInfo {
     radios: Vec<CockpitRadio>,
     #[serde(default)]
     selected: Option<i64>,
+    #[serde(default, rename = "unitId")]
+    unit_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -136,7 +146,169 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
         .selected
         .and_then(|value| usize::try_from(value).ok())
         .filter(|slot| (1..RADIO_COUNT).contains(slot));
-    Some(CockpitState { radios, selected })
+    let unit_id = info
+        .unit_id
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|id| *id > 0);
+    Some(CockpitState {
+        radios,
+        selected,
+        unit_id,
+    })
+}
+
+/// One radio's last decoded reception (Unix-epoch millis; 0 = never).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReceivingMark {
+    pub at_ms: u64,
+    pub secondary: bool,
+}
+
+/// Inputs for one outbound combined-state payload.
+pub struct CombinedInput<'a> {
+    pub radios: &'a [Radio; RADIO_COUNT],
+    pub selected: Option<usize>,
+    pub unit_id: u32,
+    /// Currently transmitting `(slot, encrypted)`.
+    pub sending: Option<(usize, bool)>,
+    pub receiving: &'a [ReceivingMark; RADIO_COUNT],
+    pub tuned_counts: [i32; RADIO_COUNT],
+    pub client_count: i32,
+    pub now_ms: u64,
+}
+
+#[derive(Serialize)]
+struct CombinedStateOut {
+    #[serde(rename = "RadioInfo")]
+    radio_info: RadioInfoOut,
+    #[serde(rename = "RadioSendingState")]
+    sending: SendingOut,
+    #[serde(rename = "RadioReceivingState")]
+    receiving: Vec<ReceivingOut>,
+    #[serde(rename = "ClientCountConnected")]
+    client_count: i32,
+    #[serde(rename = "TunedClients")]
+    tuned_clients: [i32; RADIO_COUNT],
+}
+#[derive(Serialize)]
+struct RadioInfoOut {
+    radios: Vec<RadioOut>,
+    selected: i32,
+    #[serde(rename = "unitId")]
+    unit_id: u32,
+}
+#[derive(Serialize)]
+struct RadioOut {
+    freq: f64,
+    #[serde(rename = "secFreq")]
+    sec_freq: f64,
+    modulation: u8,
+    enc: bool,
+    #[serde(rename = "encKey")]
+    enc_key: u8,
+    retransmit: bool,
+    #[serde(rename = "IntercomUnitId")]
+    intercom_unit_id: u32,
+    name: String,
+    model: String,
+}
+#[derive(Serialize)]
+struct SendingOut {
+    #[serde(rename = "IsSending")]
+    is_sending: bool,
+    #[serde(rename = "SendingOn")]
+    sending_on: i32,
+    #[serde(rename = "IsEncrypted")]
+    is_encrypted: i32,
+}
+#[derive(Serialize)]
+struct ReceivingOut {
+    #[serde(rename = "LastReceivedAt")]
+    last_received_at: u64,
+    #[serde(rename = "IsSecondary")]
+    is_secondary: bool,
+    #[serde(rename = "IsSimultaneous")]
+    is_simultaneous: bool,
+    #[serde(rename = "ReceivedOn")]
+    received_on: i32,
+    #[serde(rename = "SentBy")]
+    sent_by: String,
+    #[serde(rename = "PlayedEndOfTransmission")]
+    played_end: bool,
+    #[serde(rename = "IsReceiving")]
+    is_receiving: bool,
+}
+
+/// Serialize one upstream-shaped `CombinedRadioState` JSON line
+/// (trailing newline included, as upstream sends). Field names match
+/// desktop `UDPClientAudioProcessor`/Lua expectations at `d01f540c`.
+/// Approximations vs upstream, documented: `IsSimultaneous` marks
+/// radios sharing the latest reception tick (upstream sets it per
+/// multi-priority packet), `PlayedEndOfTransmission` is always false
+/// (our synthesized tones are not tracked here), `SentBy` is empty
+/// (transmitter-name policy projection happens in the desktop layer,
+/// not in this phase), and timestamps are Unix millis rather than
+/// .NET ticks (Lua treats them opaquely apart from `IsReceiving`,
+/// which we compute with upstream's 350 ms window).
+pub fn serialize_combined(input: &CombinedInput<'_>) -> String {
+    let latest = input
+        .receiving
+        .iter()
+        .map(|mark| mark.at_ms)
+        .max()
+        .unwrap_or(0);
+    let simultaneous = latest > 0
+        && input
+            .receiving
+            .iter()
+            .filter(|mark| mark.at_ms == latest)
+            .count()
+            > 1;
+    let state = CombinedStateOut {
+        radio_info: RadioInfoOut {
+            radios: input
+                .radios
+                .iter()
+                .map(|radio| RadioOut {
+                    freq: radio.frequency_hz,
+                    sec_freq: radio.guard_hz,
+                    modulation: radio.modulation.0,
+                    enc: radio.encryption_key.is_some(),
+                    enc_key: radio.encryption_key.unwrap_or(0),
+                    retransmit: radio.retransmit,
+                    intercom_unit_id: radio.intercom_unit_id,
+                    name: radio.name.clone(),
+                    model: radio.model.clone(),
+                })
+                .collect(),
+            selected: input.selected.map_or(-1, |slot| slot as i32),
+            unit_id: input.unit_id,
+        },
+        sending: SendingOut {
+            is_sending: input.sending.is_some(),
+            sending_on: input.sending.map_or(-1, |(slot, _)| slot as i32),
+            is_encrypted: i32::from(input.sending.is_some_and(|(_, encrypted)| encrypted)),
+        },
+        receiving: input
+            .receiving
+            .iter()
+            .enumerate()
+            .map(|(slot, mark)| ReceivingOut {
+                last_received_at: mark.at_ms,
+                is_secondary: mark.secondary,
+                is_simultaneous: simultaneous && mark.at_ms == latest && latest > 0,
+                received_on: slot as i32,
+                sent_by: String::new(),
+                played_end: false,
+                is_receiving: mark.at_ms > 0 && input.now_ms.saturating_sub(mark.at_ms) < 350,
+            })
+            .collect(),
+        client_count: input.client_count,
+        tuned_clients: input.tuned_counts,
+    };
+    let mut payload = serde_json::to_string(&state).unwrap_or_default();
+    payload.push('\n');
+    payload
 }
 
 #[cfg(test)]
@@ -169,6 +341,7 @@ mod tests {
     fn parses_and_converts_stock_shape() {
         let state = parse_player_radio_info(canned().as_bytes()).unwrap();
         assert_eq!(state.selected, Some(2));
+        assert_eq!(state.unit_id, Some(100_000_001));
         // Slot 0 freq 1 Hz is below the usable band: disabled.
         assert_eq!(state.radios[0].modulation, Modulation::DISABLED);
         let radio = &state.radios[1];
@@ -214,6 +387,89 @@ mod tests {
         assert_eq!(state.selected, None);
     }
 
+    #[test]
+    fn serializes_combined_state_with_upstream_field_names() {
+        let mut radios = srs_client::disabled_radios();
+        radios[1] = Radio {
+            frequency_hz: 251_000_000.0,
+            encryption_key: Some(7),
+            name: "VHF".into(),
+            ..Radio::default()
+        };
+        radios[1].modulation = Modulation::AM;
+        let mut receiving = [ReceivingMark::default(); RADIO_COUNT];
+        receiving[1] = ReceivingMark {
+            at_ms: 10_000,
+            secondary: true,
+        };
+        receiving[2] = ReceivingMark {
+            at_ms: 10_000,
+            secondary: false,
+        };
+        receiving[3] = ReceivingMark {
+            at_ms: 9_000,
+            secondary: false,
+        };
+        let payload = serialize_combined(&CombinedInput {
+            radios: &radios,
+            selected: Some(1),
+            unit_id: 100_000_009,
+            sending: Some((1, true)),
+            receiving: &receiving,
+            tuned_counts: [0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            client_count: 4,
+            now_ms: 10_200,
+        });
+        assert!(payload.ends_with('\n'));
+        let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        let info = &value["RadioInfo"];
+        assert_eq!(info["selected"], 1);
+        assert_eq!(info["unitId"], 100_000_009);
+        assert_eq!(info["radios"][1]["freq"], 251_000_000.0);
+        assert_eq!(info["radios"][1]["modulation"], 0);
+        assert_eq!(info["radios"][1]["enc"], true);
+        assert_eq!(info["radios"][1]["encKey"], 7);
+        assert_eq!(info["radios"][1]["name"], "VHF");
+        let sending = &value["RadioSendingState"];
+        assert_eq!(sending["IsSending"], true);
+        assert_eq!(sending["SendingOn"], 1);
+        assert_eq!(sending["IsEncrypted"], 1);
+        let receiving_json = value["RadioReceivingState"].as_array().unwrap();
+        assert_eq!(receiving.len(), RADIO_COUNT);
+        assert_eq!(receiving_json[1]["LastReceivedAt"], 10_000);
+        assert_eq!(receiving_json[1]["IsSecondary"], true);
+        assert_eq!(
+            receiving_json[1]["IsReceiving"], true,
+            "200 ms ago is within 350 ms"
+        );
+        assert_eq!(
+            receiving_json[1]["IsSimultaneous"], true,
+            "slots 1+2 share the latest tick"
+        );
+        assert_eq!(
+            receiving_json[3]["IsReceiving"], false,
+            "1200 ms ago is stale"
+        );
+        assert_eq!(receiving_json[3]["IsSimultaneous"], false);
+        assert_eq!(value["TunedClients"][1], 3);
+        assert_eq!(value["ClientCountConnected"], 4);
+        // Idle sending state serializes as -1/0.
+        let idle = serialize_combined(&CombinedInput {
+            radios: &radios,
+            selected: None,
+            unit_id: 0,
+            sending: None,
+            receiving: &receiving,
+            tuned_counts: [0; RADIO_COUNT],
+            client_count: 0,
+            now_ms: 20_000,
+        });
+        let value: serde_json::Value = serde_json::from_str(&idle).unwrap();
+        assert_eq!(value["RadioSendingState"]["IsSending"], false);
+        assert_eq!(value["RadioSendingState"]["SendingOn"], -1);
+        assert_eq!(value["RadioSendingState"]["IsEncrypted"], 0);
+        assert_eq!(value["RadioReceivingState"][1]["IsReceiving"], false);
+    }
     #[test]
     fn sanitizes_labels_and_key_zero() {
         let payload = serde_json::json!({

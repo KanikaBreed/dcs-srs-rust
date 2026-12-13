@@ -4509,6 +4509,7 @@ dependencies = [
  "serde_json",
  "srs-audio",
  "srs-client",
+ "srs-core",
  "srs-device",
  "srs-protocol",
  "tokio",

@@ -1,8 +1,9 @@
 # DCS integration scoping
 
-Status: **phase 1 implemented** (opt-in loopback listener applying
-cockpit radio state/selection when the Settings opt-in is on; see
-TASKS U30). Phases 2–5 below remain unimplemented. This document
+Status: **phases 1–2 implemented** (opt-in loopback listener applying
+cockpit radio state/selection, plus outbound combined state to
+7080/7082 when the Settings opt-in is on; see TASKS U30/U31).
+Phases 3–5 below remain unimplemented. This document
 scopes a DCS World adapter for the standalone TOC client (TASKS D01),
 based on the pinned upstream reference
 `d01f540ce5e363e9ac841775c8f7e2253138cd81` (inspected read-only via
@@ -111,9 +112,16 @@ freshness — must be documented before enabling by default).
    drop, apply, dedupe, change, freshness unlink). A python fake-Lua
    end-to-end harness against the desktop binary remains future work.
    No DCS needed.
-2. **Outbound state to DCS (7080).** `CombinedRadioState` on change +
-   ping; tuned-client counts from roster radios. Fake-Lua harness
-   asserts shape and cadence.
+2. **Outbound state to DCS (7080 + panels 7082) — DONE.**
+   `CombinedRadioState` (radio info, sending/receiving state,
+   tuned-client counts gated by `SHOW_TUNED_COUNT`, client count)
+   sent on change with a 60 s forced resend, only while connected
+   and opted in. Sending/receiving state comes from new TOC `Status`
+   fields (transmitting slot; per-radio receive marks with
+   secondary flags). Serializer/shape unit tests plus payload
+   mapping tests cover the format; a fake-Lua receive-side harness
+   remains future work (phase 1's listener test covers the inbound
+   direction over real UDP).
 3. **Cockpit PTT source.** Lua-reported PTT/hot-mic becomes an input
    source with existing lease/invalidate semantics; conflicts with
    foreground/background sources resolved by the current arbiter

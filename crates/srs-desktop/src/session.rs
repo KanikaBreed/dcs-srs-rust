@@ -210,8 +210,10 @@ impl Handle {
         let (edits, requests) = mpsc::channel(1);
         let (dcs_linked_tx, dcs_linked) = watch::channel(false);
         let (dcs_selected_tx, dcs_selected) = watch::channel(None);
+        let (dcs_unit_tx, dcs_unit) = watch::channel(None);
         let dcs_edits = edits.clone();
         let dcs_stop = stopped.clone();
+        let stopped_for_watches = stopped.clone();
         let (view, receiver) = watch::channel(Snapshot {
             radios: config.radios.clone(),
             monitor: config.monitor,
@@ -237,6 +239,7 @@ impl Handle {
                                         dcs_edits,
                                         dcs_linked_tx,
                                         dcs_selected_tx,
+                                        dcs_unit_tx,
                                         crate::dcs::Timing::PRODUCTION,
                                     )
                                     .await;
@@ -246,7 +249,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -317,6 +320,14 @@ fn session_problem(error: srs_toc::Error) -> Problem {
         _ => Problem::Session,
     }
 }
+/// Aborts the wrapped task when the owning session attempt ends.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// Live-applied session setting watches shared across reconnect attempts.
 #[derive(Clone)]
 struct Watches {
@@ -326,6 +337,8 @@ struct Watches {
     tones: watch::Receiver<srs_toc::ToneSettings>,
     dcs_linked: watch::Receiver<bool>,
     dcs_selected: watch::Receiver<Option<usize>>,
+    dcs_unit: watch::Receiver<Option<u32>>,
+    stop: watch::Receiver<bool>,
 }
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -391,6 +404,8 @@ async fn connected(
         mut tones,
         mut dcs_linked,
         dcs_selected: mut dcs_selected_w,
+        dcs_unit,
+        stop,
     } = watches;
     let mut current_dcs_linked = *dcs_linked.borrow_and_update();
     let mut current_dcs_selected = *dcs_selected_w.borrow_and_update();
@@ -472,6 +487,26 @@ async fn connected(
     let (radios_tx, radios) = watch::channel(session.radios().clone());
     let (details_tx, details) =
         watch::channel(srs_toc::observation::SessionDetails::read(&session));
+    // Outbound DCS combined state (7080 + 7082) for this attempt only;
+    // aborted when connected() returns via any path.
+    let _dcs_sender = if config.dcs_enabled {
+        tokio::net::UdpSocket::bind("127.0.0.1:0")
+            .await
+            .ok()
+            .map(|socket| {
+                AbortOnDrop(tokio::spawn(crate::dcs::sender(
+                    socket,
+                    stop.clone(),
+                    status.clone(),
+                    radios.clone(),
+                    details.clone(),
+                    inputs.clone(),
+                    dcs_unit.clone(),
+                )))
+            })
+    } else {
+        None
+    };
     let run = srs_toc::run_with_views(
         session,
         capture.reader(),
@@ -650,6 +685,8 @@ mod tests {
         let (_tones, tones) = watch::channel(srs_toc::ToneSettings::default());
         let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
+        let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
+        let (_stop_tx, stop_rx) = watch::channel(false);
         let (view, _) = watch::channel(Snapshot::default());
         let began = Instant::now();
         assert_eq!(
@@ -664,6 +701,8 @@ mod tests {
                     tones,
                     dcs_linked: dcs_linked_rx,
                     dcs_selected: dcs_selected_rx,
+                    dcs_unit: dcs_unit_rx,
+                    stop: stop_rx,
                 },
                 &view,
             )
@@ -702,6 +741,8 @@ mod tests {
         let (_tones, tones) = watch::channel(srs_toc::ToneSettings::default());
         let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
+        let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
+        let (_stop_tx, stop_rx) = watch::channel(false);
         let (view, _) = watch::channel(Snapshot::default());
         assert_eq!(
             reconnecting(
@@ -715,6 +756,8 @@ mod tests {
                     tones,
                     dcs_linked: dcs_linked_rx,
                     dcs_selected: dcs_selected_rx,
+                    dcs_unit: dcs_unit_rx,
+                    stop: stop_rx,
                 },
                 &view,
             )
