@@ -260,6 +260,8 @@ impl RadioEffectsSettings {
 pub struct RecordingSettings {
     pub enabled: bool,
     pub disallowed_tone: bool,
+    /// Single-file mixdown instead of per-radio files.
+    pub mixdown: bool,
     pub base_dir: String,
 }
 /// Synthesized cockpit ambient-noise settings mixed under reception
