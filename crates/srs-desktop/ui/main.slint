@@ -767,6 +767,8 @@ export component OverlayWindow inherits Window {
     in property<[string]> presets;
     in-out property<int> preset-index: -1;
     callback load-preset(int);
+    callback import-presets();
+    callback export-presets();
     callback ptt-changed(bool);
     VerticalLayout {
         padding: 8px; spacing: 4px;
@@ -782,7 +784,8 @@ export component OverlayWindow inherits Window {
             background: idx + 1 == root.selected ? Theme.panel : transparent;
             HorizontalLayout {
                 padding-left: 6px; padding-right: 6px; spacing: 6px;
-                Label { text: "" + (idx + 1) + " " + (radio.enabled ? radio.frequency + " " + radio.mode : Strings.overlay-off); color: radio.enabled ? Theme.text : Theme.muted; vertical-alignment: center; }
+                Label { text: (radio.name != "" ? radio.name + " " : "" + (idx + 1) + " ") + (radio.enabled ? radio.frequency + " " + radio.mode : Strings.overlay-off); color: radio.enabled ? Theme.text : Theme.muted; vertical-alignment: center; }
+                if idx + 1 == root.selected && root.phase == 3: Label { text: Strings.overlay-tx; color: Theme.tx; font-weight: 700; vertical-alignment: center; }
                 if radio.guard != "": Label { text: "G"; color: Theme.accent; font-weight: 700; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
                 if radio.enabled: HorizontalLayout {
@@ -860,6 +863,8 @@ export component OverlayWindow inherits Window {
             spacing: 6px;
             LineEdit { text <=> root.preset-name; placeholder-text: Strings.profile-name; accessible-label: Strings.preset-name; horizontal-stretch: 1; }
             Button { text: Strings.save; enabled: root.preset-name != ""; clicked => { root.save-preset(root.preset-name); } }
+            Button { text: Strings.import-presets; clicked => { root.import-presets(); } }
+            Button { text: Strings.export-presets; enabled: root.presets.length > 0; clicked => { root.export-presets(); } }
         }
         Label { text: Strings.overlay-help; wrap: word-wrap; }
     }

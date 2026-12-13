@@ -2101,6 +2101,24 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         {
             let state = app.clone();
             let main = ui.as_weak();
+            overlay.on_import_presets(move || {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.profile_action(&main, 8);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_export_presets(move || {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.profile_action(&main, 9);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
             overlay.on_load_preset(move |index| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     let result = state.apply_preset_by_index(&main, index as usize);
