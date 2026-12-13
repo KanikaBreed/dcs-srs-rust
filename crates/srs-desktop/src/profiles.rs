@@ -176,6 +176,8 @@ pub struct Preferences {
     /// Optional joystick axis PTT trigger (255 = none): held
     /// while the axis exceeds +0.5, ORed with the button.
     pub joystick_axis: u8,
+    /// Show the compact always-on-top radio overlay window.
+    pub overlay_enabled: bool,
     /// Master microphone gain percent (100 = unity, max 200).
     pub mic_gain: u16,
     /// Master output gain percent (100 = unity, max 200).
@@ -335,6 +337,7 @@ impl Default for Preferences {
             joystick_button: 0,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: 100,
             output_gain: 100,
             balance: 0,
@@ -378,7 +381,7 @@ pub struct Data {
 impl Default for Data {
     fn default() -> Self {
         Self {
-            version: 26,
+            version: 27,
             servers: vec![],
             presets: vec![],
             preferences: Preferences::default(),
@@ -523,7 +526,7 @@ impl Data {
             let mut seen = std::collections::HashSet::new();
             names.into_iter().all(|name| seen.insert(name))
         }
-        self.version == 26
+        self.version == 27
             && self.preferences.ambient_volume <= 100
             && self.preferences.effects_amount <= 100
             && self.preferences.ptt_key <= 12
@@ -742,6 +745,7 @@ impl From<LegacyV5Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             ..Self::default()
         }
     }
@@ -778,6 +782,7 @@ impl From<LegacyV6Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -820,6 +825,7 @@ impl From<LegacyV7Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -869,6 +875,7 @@ impl From<LegacyV8Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -922,6 +929,7 @@ impl From<LegacyV9Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -976,6 +984,7 @@ impl From<LegacyV10Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1032,6 +1041,7 @@ impl From<LegacyV11Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1090,6 +1100,7 @@ impl From<LegacyV12Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1164,6 +1175,7 @@ impl From<LegacyV13Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1239,6 +1251,7 @@ impl From<LegacyV14Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1317,6 +1330,7 @@ impl From<LegacyV15Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1397,6 +1411,7 @@ impl From<LegacyV16Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1480,6 +1495,7 @@ impl From<LegacyV17Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1566,6 +1582,7 @@ impl From<LegacyV18Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1653,6 +1670,7 @@ impl From<LegacyV19Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1741,6 +1759,7 @@ impl From<LegacyV20Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1829,6 +1848,7 @@ impl From<LegacyV21Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -1917,6 +1937,7 @@ impl From<LegacyV22Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -2006,6 +2027,7 @@ impl From<LegacyV23Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -2096,6 +2118,7 @@ impl From<LegacyV24Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: 255,
             joystick_axis: 255,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -2187,6 +2210,100 @@ impl From<LegacyV25Preferences> for Preferences {
             joystick_button: old.joystick_button,
             joystick_modifier_button: old.joystick_modifier_button,
             joystick_axis: 255,
+            overlay_enabled: false,
+            mic_gain: old.mic_gain,
+            output_gain: old.output_gain,
+            balance: old.balance,
+            vox_enabled: old.vox_enabled,
+            vox_threshold_db: old.vox_threshold_db,
+            vox_hold_ms: old.vox_hold_ms,
+            rx_agc_enabled: old.rx_agc_enabled,
+            agc_target_db: old.agc_target_db,
+            denoise_enabled: old.denoise_enabled,
+            denoise_attenuation_db: old.denoise_attenuation_db,
+            allow_server_eam_preset: old.allow_server_eam_preset,
+            bindings: pad_bindings(old.bindings),
+            tone_effects: old.tone_effects,
+            dcs_enabled: old.dcs_enabled,
+            background_noise_enabled: old.background_noise_enabled,
+            noise_gain_db: old.noise_gain_db,
+            hf_noise_gain_db: old.hf_noise_gain_db,
+            effects_amount: old.effects_amount,
+            effects_encryption: old.effects_encryption,
+            recording_enabled: old.recording_enabled,
+            recording_allow_me: old.recording_allow_me,
+            recording_disallowed_tone: old.recording_disallowed_tone,
+            ambient_enabled: old.ambient_enabled,
+            ambient_intercom_enabled: old.ambient_intercom_enabled,
+            ambient_volume: old.ambient_volume,
+            recording_mixdown: old.recording_mixdown,
+            recording_opus: old.recording_opus,
+            recording_bitrate_kbps: old.recording_bitrate_kbps,
+            recording_per_speaker: old.recording_per_speaker,
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV26 {
+    version: u32,
+    servers: Vec<Server>,
+    presets: Vec<Preset>,
+    preferences: LegacyV26Preferences,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV26Preferences {
+    ptt_key: u8,
+    background_mode: u8,
+    background_key: u8,
+    background_modifiers: u8,
+    joystick_guid: String,
+    joystick_button: u8,
+    joystick_modifier_button: u8,
+    joystick_axis: u8,
+    mic_gain: u16,
+    output_gain: u16,
+    balance: i16,
+    vox_enabled: bool,
+    vox_threshold_db: i8,
+    vox_hold_ms: u16,
+    rx_agc_enabled: bool,
+    agc_target_db: i8,
+    denoise_enabled: bool,
+    denoise_attenuation_db: i8,
+    allow_server_eam_preset: bool,
+    bindings: [Option<KeyBinding>; 19],
+    tone_effects: u8,
+    dcs_enabled: bool,
+    background_noise_enabled: bool,
+    noise_gain_db: i8,
+    hf_noise_gain_db: i8,
+    effects_amount: u8,
+    effects_encryption: bool,
+    recording_enabled: bool,
+    recording_allow_me: bool,
+    recording_disallowed_tone: bool,
+    ambient_enabled: bool,
+    ambient_intercom_enabled: bool,
+    ambient_volume: u8,
+    recording_mixdown: bool,
+    recording_opus: bool,
+    recording_bitrate_kbps: u16,
+    recording_per_speaker: bool,
+}
+impl From<LegacyV26Preferences> for Preferences {
+    fn from(old: LegacyV26Preferences) -> Self {
+        Self {
+            ptt_key: old.ptt_key,
+            background_mode: old.background_mode,
+            background_key: old.background_key,
+            background_modifiers: old.background_modifiers,
+            joystick_guid: old.joystick_guid,
+            joystick_button: old.joystick_button,
+            joystick_modifier_button: old.joystick_modifier_button,
+            joystick_axis: old.joystick_axis,
+            overlay_enabled: false,
             mic_gain: old.mic_gain,
             output_gain: old.output_gain,
             balance: old.balance,
@@ -2241,7 +2358,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 preferences: Preferences::default(),
                 servers: old.servers,
                 presets: old
@@ -2272,7 +2389,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: Preferences::default(),
@@ -2284,7 +2401,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -2296,7 +2413,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -2308,7 +2425,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -2320,7 +2437,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -2332,7 +2449,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -2344,7 +2461,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -2356,7 +2473,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -2368,7 +2485,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2380,7 +2497,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2392,7 +2509,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2404,7 +2521,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2416,7 +2533,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2428,7 +2545,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2440,7 +2557,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2452,7 +2569,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2464,7 +2581,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2476,7 +2593,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2488,7 +2605,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2500,7 +2617,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2512,7 +2629,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2524,7 +2641,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2536,7 +2653,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -2548,13 +2665,25 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 26,
+                version: 27,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
             }
         }
-        26 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
+        26 => {
+            let old: LegacyV26 = serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?;
+            if old.version != 26 {
+                return Err(StoreError::Invalid);
+            }
+            Data {
+                version: 27,
+                servers: old.servers,
+                presets: old.presets,
+                preferences: old.preferences.into(),
+            }
+        }
+        27 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
         _ => return Err(StoreError::Invalid),
     };
     if !data.valid() {
@@ -2613,12 +2742,12 @@ impl Store {
         if read(&self.path)? != self.expected {
             return Err(StoreError::Conflict);
         }
-        // One-time backup of a legacy file before its first v26 rewrite, so a
+        // One-time backup of a legacy file before its first v27 rewrite, so a
         // future migration mis-decode can be recovered from the original
         // bytes. Written create-new: never overwrites an earlier backup.
         if let Some(old) = &self.expected
             && let Some(version) = file_version(old)
-            && version < 26
+            && version < 27
         {
             let backup = self.path.with_extension(format!("json.v{version}.bak"));
             let mut options = OpenOptions::new();
@@ -3297,7 +3426,7 @@ mod tests {
             .unwrap();
         s.save(data).unwrap();
         let data = store(path.clone()).load().unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -3385,8 +3514,9 @@ mod tests {
         prefs.remove("recording_per_speaker");
         prefs.remove("joystick_modifier_button");
         prefs.remove("joystick_axis");
+        prefs.remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -3445,10 +3575,11 @@ mod tests {
         prefs.remove("recording_per_speaker");
         prefs.remove("joystick_modifier_button");
         prefs.remove("joystick_axis");
+        prefs.remove("overlay_enabled");
         prefs.insert("mic_gain".into(), 150.into());
         prefs.insert("balance".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(
             (
                 data.preferences.vox_enabled,
@@ -3507,10 +3638,11 @@ mod tests {
         prefs.remove("recording_per_speaker");
         prefs.remove("joystick_modifier_button");
         prefs.remove("joystick_axis");
+        prefs.remove("overlay_enabled");
         prefs.insert("vox_enabled".into(), true.into());
         prefs.insert("vox_threshold_db".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(
             (
                 data.preferences.rx_agc_enabled,
@@ -3570,10 +3702,11 @@ mod tests {
         prefs.remove("recording_per_speaker");
         prefs.remove("joystick_modifier_button");
         prefs.remove("joystick_axis");
+        prefs.remove("overlay_enabled");
         prefs.insert("denoise_enabled".into(), true.into());
         prefs.insert("agc_target_db".into(), (-12).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert!(
             data.preferences.allow_server_eam_preset,
             "upstream default true"
@@ -3695,10 +3828,14 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         old["presets"][0]["radios"][0]["routing"] = "left".into();
         old["presets"][0]["radios"][1]["routing"] = "right".into();
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         let monitor = data.presets[0].monitor().unwrap();
         assert_eq!(monitor[1].pan(), -100);
         assert_eq!(monitor[2].pan(), 100);
@@ -3792,8 +3929,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(data.preferences.bindings, default_bindings());
         assert_eq!(data.preferences.tone_effects, 0);
         assert!(data.preferences.allow_server_eam_preset);
@@ -3893,8 +4034,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(data.preferences.bindings, custom.preferences.bindings);
         assert_eq!(data.preferences.tone_effects, 0, "tones default off");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -3989,9 +4134,13 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         old["preferences"]["tone_effects"] = 0b1100_0101.into();
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(data.preferences.tone_effects, 0b1100_0101);
         assert!(!data.preferences.dcs_enabled);
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -4075,8 +4224,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert!(!data.preferences.dcs_enabled, "v13 files link off");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
         // The flag itself roundtrips at v14.
@@ -4110,6 +4263,7 @@ mod tests {
             "recording_per_speaker",
             "joystick_modifier_button",
             "joystick_axis",
+            "overlay_enabled",
             "ambient_enabled",
             "ambient_intercom_enabled",
             "ambient_volume",
@@ -4117,7 +4271,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert!(data.preferences.dcs_enabled, "v14 flag preserved");
         assert!(!data.preferences.background_noise_enabled);
         assert_eq!(data.preferences.noise_gain_db, 0);
@@ -4156,6 +4310,7 @@ mod tests {
             "recording_per_speaker",
             "joystick_modifier_button",
             "joystick_axis",
+            "overlay_enabled",
             "ambient_enabled",
             "ambient_intercom_enabled",
             "ambient_volume",
@@ -4163,7 +4318,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert!(data.preferences.background_noise_enabled);
         assert_eq!(data.preferences.noise_gain_db, -12);
         assert_eq!(data.preferences.effects_amount, 0, "effects default off");
@@ -4202,6 +4357,7 @@ mod tests {
             "recording_per_speaker",
             "joystick_modifier_button",
             "joystick_axis",
+            "overlay_enabled",
             "ambient_enabled",
             "ambient_intercom_enabled",
             "ambient_volume",
@@ -4209,7 +4365,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(data.preferences.effects_amount, 55);
         assert!(
             !data.preferences.recording_enabled,
@@ -4244,11 +4400,12 @@ mod tests {
             "recording_per_speaker",
             "joystick_modifier_button",
             "joystick_axis",
+            "overlay_enabled",
         ] {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert!(data.preferences.recording_enabled, "v17 flag preserved");
         assert!(!data.preferences.ambient_enabled, "ambient defaults off");
         assert_eq!(data.preferences.ambient_volume, 100);
@@ -4301,8 +4458,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert!(data.preferences.ambient_enabled, "v18 flag preserved");
         assert_eq!(data.preferences.ambient_volume, 40);
         assert!(
@@ -4342,8 +4503,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert!(data.preferences.recording_mixdown, "v19 flag preserved");
         assert!(
             !data.preferences.recording_opus,
@@ -4378,8 +4543,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(data.preferences.bindings.len(), BINDING_COUNT);
         assert_eq!(
             &data.preferences.bindings[..16],
@@ -4425,8 +4594,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(data.preferences.bindings.len(), BINDING_COUNT);
         assert_eq!(&data.preferences.bindings[..18], &default_bindings()[..18]);
         assert_eq!(
@@ -4461,8 +4634,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert!(data.preferences.recording_opus, "v22 flag preserved");
         assert_eq!(
             data.preferences.recording_bitrate_kbps, 64,
@@ -4494,8 +4671,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(data.preferences.recording_bitrate_kbps, 192);
         assert!(
             !data.preferences.recording_per_speaker,
@@ -4519,8 +4700,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert!(data.preferences.recording_per_speaker, "v24 flag preserved");
         assert_eq!(
             data.preferences.joystick_modifier_button, 255,
@@ -4550,8 +4735,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("joystick_axis");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 26);
+        assert_eq!(data.version, 27);
         assert_eq!(
             data.preferences.joystick_modifier_button, 4,
             "v25 modifier preserved"
@@ -4568,6 +4757,27 @@ mod tests {
             Err(StoreError::Invalid),
             "out-of-range axis rejected"
         );
+    }
+    #[test]
+    fn v26_migrates_to_v27_with_overlay_off_and_preserved_axis() {
+        let mut old = serde_json::to_value(example()).unwrap();
+        old["version"] = 26.into();
+        old["preferences"]["joystick_axis"] = 2.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_enabled");
+        let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(data.version, 27);
+        assert_eq!(data.preferences.joystick_axis, 2, "v26 axis preserved");
+        assert!(
+            !data.preferences.overlay_enabled,
+            "overlay defaults to hidden"
+        );
+        assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
+        let mut shown = data;
+        shown.preferences.overlay_enabled = true;
+        assert_eq!(decode(&serde_json::to_vec(&shown).unwrap()).unwrap(), shown);
     }
     #[test]
     fn background_bindings_roundtrip_and_v4_migrates_without_enabling_input() {
