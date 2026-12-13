@@ -266,6 +266,7 @@ impl Handle {
         let (dcs_ambient_tx, dcs_ambient) = watch::channel(None);
         let (dcs_simultaneous_tx, dcs_simultaneous) = watch::channel(false);
         let (dcs_transponder_tx, dcs_transponder) = watch::channel(None);
+        let dcs_transponder_cmd_tx = dcs_transponder_tx.clone();
         let dcs_simultaneous_cmd_tx = dcs_simultaneous_tx.clone();
         let (dcs_position_tx, dcs_position) = watch::channel(None);
         let (dcs_name_tx, dcs_name) = watch::channel(None);
@@ -355,7 +356,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_ambient, dcs_simultaneous, dcs_transponder, dcs_simultaneous_tx: dcs_simultaneous_cmd_tx, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_ambient, dcs_simultaneous, dcs_transponder, dcs_transponder_tx: dcs_transponder_cmd_tx, dcs_simultaneous_tx: dcs_simultaneous_cmd_tx, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -453,6 +454,7 @@ struct Watches {
     dcs_ambient: watch::Receiver<Option<srs_client::AmbientState>>,
     dcs_simultaneous: watch::Receiver<bool>,
     dcs_transponder: watch::Receiver<Option<srs_client::TransponderState>>,
+    dcs_transponder_tx: watch::Sender<Option<srs_client::TransponderState>>,
     dcs_simultaneous_tx: watch::Sender<bool>,
     dcs_position: watch::Receiver<Option<[f64; 3]>>,
     dcs_name: watch::Receiver<Option<String>>,
@@ -564,6 +566,7 @@ async fn connected(
         dcs_ambient: mut dcs_ambient_w,
         dcs_simultaneous: mut dcs_simultaneous_w,
         dcs_transponder: mut dcs_transponder_w,
+        dcs_transponder_tx,
         dcs_simultaneous_tx,
         dcs_position,
         mut dcs_name,
@@ -727,6 +730,7 @@ async fn connected(
                     monitor.clone(),
                     dcs_selected_tx.clone(),
                     dcs_simultaneous_tx.clone(),
+                    dcs_transponder_tx.clone(),
                 )))
             })
     } else {
@@ -1047,6 +1051,7 @@ mod tests {
                     dcs_ambient: dcs_ambient_rx,
                     dcs_simultaneous: dcs_simultaneous_rx,
                     dcs_transponder: dcs_transponder_rx,
+                    dcs_transponder_tx: _dcs_transponder_tx,
                     dcs_simultaneous_tx: _dcs_simultaneous_tx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,
@@ -1131,6 +1136,7 @@ mod tests {
                     dcs_ambient: dcs_ambient_rx,
                     dcs_simultaneous: dcs_simultaneous_rx,
                     dcs_transponder: dcs_transponder_rx,
+                    dcs_transponder_tx: _dcs_transponder_tx,
                     dcs_simultaneous_tx: _dcs_simultaneous_tx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,

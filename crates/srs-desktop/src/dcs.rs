@@ -315,6 +315,36 @@ pub(crate) enum CommandAction {
     Select(usize),
     /// Set the global simultaneous-transmission toggle.
     Simultaneous(bool),
+    /// Replace the transponder state (validated upstream-style
+    /// mutation of the OVERLAY-controlled state only).
+    Transponder(srs_client::TransponderState),
+}
+
+/// Upstream `TransponderHelper` octal sanitation for Mode 2/3
+/// codes: negative means off, each decimal digit clamps to 7.
+fn sanitize_octal(code: i64) -> i16 {
+    if code < 0 {
+        return -1;
+    }
+    let mut value = 0i16;
+    let mut divisor = 1i64;
+    let mut rest = code;
+    while rest > 0 {
+        let digit = (rest % 10).min(7);
+        value += (digit * divisor) as i16;
+        divisor *= 10;
+        rest /= 10;
+    }
+    value
+}
+
+/// Upstream Mode 1 sanitation: first digit 0..=7, second 0..=3.
+fn sanitize_mode1(code: i64) -> i16 {
+    if code < 0 {
+        -1
+    } else {
+        (((code / 10).clamp(0, 7)) * 10 + (code % 10).clamp(0, 3)) as i16
+    }
 }
 
 fn tunable(radio: &Radio) -> bool {
@@ -337,9 +367,55 @@ pub(crate) fn translate_command(
     radios: &[Radio; srs_client::RADIO_COUNT],
     monitor: &srs_client::receive::Monitor,
     simultaneous: bool,
+    transponder: Option<srs_client::TransponderState>,
 ) -> Option<CommandAction> {
     use srs_client::commands::{RadioChange, RadioEdit};
     use srs_dcs::UdpCommand;
+    // Transponder commands carry no slot and mutate only an
+    // OVERLAY-controlled state (upstream TransponderHelper gate:
+    // COCKPIT-controlled or disabled transponders ignore them).
+    let overlay_transponder = transponder.filter(|state| state.control == 1);
+    match command.command {
+        UdpCommand::TransponderPower => {
+            return overlay_transponder.map(|mut state| {
+                state.status = if command.enabled { 1 } else { 0 };
+                CommandAction::Transponder(state)
+            });
+        }
+        UdpCommand::TransponderM1 => {
+            return overlay_transponder.map(|mut state| {
+                state.mode1 = sanitize_mode1(command.code);
+                CommandAction::Transponder(state)
+            });
+        }
+        UdpCommand::TransponderM2 => {
+            return overlay_transponder.map(|mut state| {
+                state.mode2 = sanitize_octal(command.code);
+                CommandAction::Transponder(state)
+            });
+        }
+        UdpCommand::TransponderM3 => {
+            return overlay_transponder.map(|mut state| {
+                state.mode3 = sanitize_octal(command.code);
+                CommandAction::Transponder(state)
+            });
+        }
+        UdpCommand::TransponderM4 => {
+            return overlay_transponder.map(|mut state| {
+                state.mode4 = command.enabled;
+                CommandAction::Transponder(state)
+            });
+        }
+        UdpCommand::TransponderIdent => {
+            return overlay_transponder
+                .filter(|state| state.status != 0)
+                .map(|mut state| {
+                    state.status = if command.enabled { 2 } else { 1 };
+                    CommandAction::Transponder(state)
+                });
+        }
+        _ => {}
+    }
     // Global simultaneous commands carry no slot.
     match command.command {
         UdpCommand::GlobalSimultaneous => {
@@ -459,6 +535,7 @@ pub(crate) fn translate_command(
 /// connected with the DCS opt-in on; the caller aborts it with the
 /// session attempt. Full channel queues drop commands (counted by
 /// omission — commands are discrete operator actions, not audio).
+#[allow(clippy::too_many_arguments)]
 pub async fn command_listener(
     socket: UdpSocket,
     mut stop: watch::Receiver<bool>,
@@ -467,6 +544,7 @@ pub async fn command_listener(
     monitor: watch::Receiver<srs_client::receive::Monitor>,
     selected: watch::Sender<Option<usize>>,
     simultaneous: watch::Sender<bool>,
+    transponder: watch::Sender<Option<srs_client::TransponderState>>,
 ) {
     let mut buffer = vec![0u8; srs_dcs::MAX_DATAGRAM_BYTES + 1024];
     let mut next_id = COMMAND_EDIT_BASE;
@@ -490,6 +568,7 @@ pub async fn command_listener(
                         &radios_now,
                         &monitor_now,
                         *simultaneous.borrow(),
+                        *transponder.borrow(),
                     )
                 };
                 match action {
@@ -498,6 +577,9 @@ pub async fn command_listener(
                     }
                     Some(CommandAction::Simultaneous(on)) => {
                         simultaneous.send_replace(on);
+                    }
+                    Some(CommandAction::Transponder(state)) => {
+                        transponder.send_replace(Some(state));
                     }
                     Some(CommandAction::Edit { change, monitor }) => {
                         let edit = Edit {
@@ -974,6 +1056,16 @@ mod tests {
         let (monitor_tx, monitor_rx) = watch::channel(srs_client::receive::DEFAULT_MONITOR);
         let (selected_tx, mut selected_rx) = watch::channel(None);
         let (simultaneous_tx, mut simultaneous_rx) = watch::channel(false);
+        let (transponder_tx, mut transponder_rx) = watch::channel(None);
+        transponder_tx.send_replace(Some(srs_client::TransponderState {
+            control: 1,
+            mic: 1,
+            mode1: -1,
+            mode2: -1,
+            mode3: -1,
+            mode4: false,
+            status: 1,
+        }));
         let task = tokio::spawn(command_listener(
             socket,
             stop_rx,
@@ -982,6 +1074,7 @@ mod tests {
             monitor_rx,
             selected_tx,
             simultaneous_tx,
+            transponder_tx.clone(),
         ));
         drop(radios_tx);
         drop(monitor_tx);
@@ -1108,6 +1201,49 @@ mod tests {
                     simul: true,
                 }),
             "toggle reads current watch radios (still unflagged)"
+        );
+        // Transponder commands mutate OVERLAY-controlled state
+        // with upstream octal sanitation (9705 -> 7705, 99 -> 73).
+        send!(r#"{"Command":8,"Code":9705}"#);
+        send!(r#"{"Command":7,"Code":99}"#);
+        send!(r#"{"Command":9,"Enabled":true}"#);
+        send!(r#"{"Command":10,"Enabled":true}"#);
+        let ident = timeout(Duration::from_secs(2), async {
+            loop {
+                let state = *transponder_rx.borrow();
+                if state.is_some_and(|s| s.status == 2) {
+                    break state;
+                }
+                transponder_rx.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        let state = ident.unwrap();
+        assert_eq!(state.mode3, 7705, "octal digits clamped to 7");
+        assert_eq!(state.mode1, 73, "mode1 digits clamp 7/3");
+        assert!(state.mode4);
+        assert_eq!(state.status, 2, "IDENT set while powered");
+        // Power off blocks IDENT (status OFF gate).
+        send!(r#"{"Command":6,"Enabled":false}"#);
+        send!(r#"{"Command":10,"Enabled":true}"#);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            transponder_rx.borrow().map(|s| s.status),
+            Some(0),
+            "power off, ident ignored while OFF"
+        );
+        // COCKPIT-controlled state ignores mutations entirely.
+        transponder_tx.send_replace(Some(srs_client::TransponderState {
+            control: 0,
+            ..srs_client::TransponderState::default()
+        }));
+        send!(r#"{"Command":8,"Code":1200}"#);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(
+            transponder_rx.borrow().map(|s| s.mode3),
+            Some(-1),
+            "cockpit control ignores mode commands"
         );
         // Out-of-range slot and frequency are ignored.
         send!(r#"{"RadioId":99,"Command":12,"Frequency":100}"#);
