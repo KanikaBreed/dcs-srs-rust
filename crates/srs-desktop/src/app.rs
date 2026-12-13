@@ -1647,6 +1647,40 @@ impl App {
         self.instructor_active = Some((slot, previous));
         Ok(())
     }
+    /// Mode-code stepper for the overlay panel (0 = Mode 1,
+    /// 1 = Mode 2, 2 = Mode 3): sends current ± 1 through the
+    /// same 9040 translation, so upstream octal sanitation
+    /// applies (digits clamp; stepping past a clamped digit
+    /// sticks there, and −1 below zero means off).
+    fn step_transponder_mode(&mut self, kind: i32, delta: i32) {
+        let Some(state) = self.transponder else {
+            return;
+        };
+        let (command, current) = match kind {
+            0 => (srs_dcs::UdpCommand::TransponderM1, state.mode1),
+            1 => (srs_dcs::UdpCommand::TransponderM2, state.mode2),
+            2 => (srs_dcs::UdpCommand::TransponderM3, state.mode3),
+            _ => return,
+        };
+        let interface = srs_dcs::InterfaceCommand {
+            radio_id: 0,
+            frequency: 0.0,
+            command,
+            volume: 0.0,
+            enabled: false,
+            code: i64::from(current) + i64::from(delta),
+        };
+        if let Some(crate::dcs::CommandAction::Transponder(next)) = crate::dcs::translate_command(
+            &interface,
+            &self.radios,
+            &self.monitor,
+            false,
+            Some(state),
+        ) && let Some(handle) = &self.handle
+        {
+            handle.transponder.send_replace(Some(next));
+        }
+    }
     /// Overlay transponder panel toggle (0 = power, 1 = ident,
     /// 2 = mode 4): routed through the same translation as the
     /// 9040 commands, so OVERLAY-control gating and sanitation
@@ -2341,6 +2375,14 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     let result = state.remove_preset_by_index(&main, index as usize);
                     main.set_problem(result.err().unwrap_or(Problem::None) as i32);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            overlay.on_txp_step(move |kind, delta| {
+                if let Ok(mut state) = state.try_borrow_mut() {
+                    state.step_transponder_mode(kind, delta);
                 }
             });
         }
