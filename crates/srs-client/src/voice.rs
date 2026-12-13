@@ -209,6 +209,11 @@ impl VoiceConnection {
         Ok(())
     }
 
+    /// This connection's own wire identity.
+    pub fn id(&self) -> ClientId {
+        self.id
+    }
+
     pub fn is_ready(&self) -> bool {
         self.check().is_ok()
     }
