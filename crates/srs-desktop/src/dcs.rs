@@ -10,6 +10,7 @@
 use crate::session::Edit;
 use srs_client::{Radio, commands::RadioEdit};
 use srs_dcs::CockpitState;
+use srs_protocol::voice::Modulation;
 use std::time::{Duration, Instant};
 use tokio::{
     net::UdpSocket,
@@ -265,6 +266,187 @@ pub async fn los_task(
     }
 }
 
+/// Command-listener edit ids occupy their own range below the
+/// cockpit-sync listener's (2^63) and above GUI edit ids.
+const COMMAND_EDIT_BASE: u64 = 1 << 62;
+
+/// Translation of one external command into a session action.
+pub(crate) enum CommandAction {
+    Edit {
+        change: srs_client::commands::RadioEdit,
+        monitor: Option<srs_client::receive::Monitor>,
+    },
+    Select(usize),
+}
+
+fn tunable(radio: &Radio) -> bool {
+    !matches!(
+        radio.modulation,
+        Modulation::DISABLED | Modulation::INTERCOM
+    )
+}
+fn in_band(hz: f64) -> bool {
+    hz.is_finite() && (10_001.0..=3_000_000_000.0).contains(&hz)
+}
+
+/// Translate one parsed command against current radios/monitor.
+/// Unsupported commands (channel presets, transponder, simultaneous,
+/// intercom channel, unknown) return `None` and are ignored, as are
+/// out-of-range slots/frequencies — the session edit path revalidates
+/// everything downstream regardless.
+pub(crate) fn translate_command(
+    command: &srs_dcs::InterfaceCommand,
+    radios: &[Radio; srs_client::RADIO_COUNT],
+    monitor: &srs_client::receive::Monitor,
+) -> Option<CommandAction> {
+    use srs_client::commands::{RadioChange, RadioEdit};
+    use srs_dcs::UdpCommand;
+    let slot = usize::try_from(command.radio_id).ok()?;
+    if !(1..srs_client::RADIO_COUNT).contains(&slot) {
+        return None;
+    }
+    let radio = &radios[slot];
+    let edit =
+        |change: RadioChange, monitor: Option<srs_client::receive::Monitor>| CommandAction::Edit {
+            change: change.into(),
+            monitor,
+        };
+    match command.command {
+        UdpCommand::FrequencySet => {
+            let hz = command.frequency * 1e6;
+            (tunable(radio) && in_band(hz)).then(|| {
+                edit(
+                    RadioChange::Tune {
+                        slot,
+                        hz,
+                        modulation: radio.modulation,
+                    },
+                    None,
+                )
+            })
+        }
+        UdpCommand::FrequencyDelta => {
+            let hz = radio.frequency_hz + command.frequency * 1e6;
+            (tunable(radio) && in_band(hz)).then(|| {
+                edit(
+                    RadioChange::Tune {
+                        slot,
+                        hz,
+                        modulation: radio.modulation,
+                    },
+                    None,
+                )
+            })
+        }
+        UdpCommand::ToggleGuard => {
+            if radio.modulation == Modulation::MIDS {
+                return None;
+            }
+            let hz = if radio.guard_hz > 10_000.0 {
+                1.0
+            } else {
+                radio.frequency_hz
+            };
+            Some(edit(RadioChange::Guard { slot, hz }, None))
+        }
+        UdpCommand::Guard => {
+            if radio.modulation == Modulation::MIDS {
+                return None;
+            }
+            let hz = if command.enabled {
+                radio.frequency_hz
+            } else {
+                1.0
+            };
+            Some(edit(RadioChange::Guard { slot, hz }, None))
+        }
+        UdpCommand::SetVolume => {
+            let percent = (command.volume.clamp(0.0, 1.0) * 100.0).round() as u8;
+            let level = srs_client::receive::RadioLevel::new(percent, false)?;
+            let mut updated = *monitor;
+            updated[slot] = level;
+            Some(CommandAction::Edit {
+                change: RadioEdit::Replace(Box::new(radios.clone())),
+                monitor: Some(updated),
+            })
+        }
+        UdpCommand::Retransmit => {
+            let mut updated = radios.clone();
+            updated[slot].retransmit = command.enabled;
+            Some(CommandAction::Edit {
+                change: RadioEdit::Replace(Box::new(updated)),
+                monitor: None,
+            })
+        }
+        UdpCommand::ToggleRetransmit => {
+            let mut updated = radios.clone();
+            updated[slot].retransmit = !updated[slot].retransmit;
+            Some(CommandAction::Edit {
+                change: RadioEdit::Replace(Box::new(updated)),
+                monitor: None,
+            })
+        }
+        UdpCommand::ActiveRadio => Some(CommandAction::Select(slot)),
+        _ => None,
+    }
+}
+
+/// External command listener (loopback 9040): translates subset
+/// commands into ordinary session edits/selection. Runs only while
+/// connected with the DCS opt-in on; the caller aborts it with the
+/// session attempt. Full channel queues drop commands (counted by
+/// omission — commands are discrete operator actions, not audio).
+pub async fn command_listener(
+    socket: UdpSocket,
+    mut stop: watch::Receiver<bool>,
+    edits: mpsc::Sender<Edit>,
+    radios: watch::Receiver<[Radio; srs_client::RADIO_COUNT]>,
+    monitor: watch::Receiver<srs_client::receive::Monitor>,
+    selected: watch::Sender<Option<usize>>,
+) {
+    let mut buffer = vec![0u8; srs_dcs::MAX_DATAGRAM_BYTES + 1024];
+    let mut next_id = COMMAND_EDIT_BASE;
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.changed() => return,
+            received = socket.recv_from(&mut buffer) => {
+                let Ok((count, peer)) = received else { continue };
+                if !peer.ip().is_loopback() {
+                    continue;
+                }
+                let Some(command) = srs_dcs::parse_interface_command(&buffer[..count]) else {
+                    continue;
+                };
+                let action = {
+                    let radios_now = radios.borrow();
+                    let monitor_now = monitor.borrow();
+                    translate_command(&command, &radios_now, &monitor_now)
+                };
+                match action {
+                    Some(CommandAction::Select(slot)) => {
+                        selected.send_replace(Some(slot));
+                    }
+                    Some(CommandAction::Edit { change, monitor }) => {
+                        let edit = Edit {
+                            id: next_id,
+                            at: Instant::now(),
+                            change,
+                            monitor,
+                        };
+                        next_id = next_id.wrapping_add(1);
+                        if edits.try_send(edit).is_err() {
+                            // Full/closed: command dropped (documented).
+                            continue;
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+}
+
 /// Build one outbound combined-state payload from the live session
 /// views. `selected` is the UI/Lua-selected slot; `unit_id` is the
 /// last Lua-reported cockpit unit id (0 before any datagram).
@@ -496,6 +678,112 @@ mod tests {
         .await;
         assert!(unlinked.is_ok(), "link should expire after silence");
         assert!(!*ptt_rx.borrow(), "stale cockpit is never held PTT");
+        stop_tx.send_replace(true);
+        let _ = timeout(Duration::from_secs(2), task).await;
+    }
+
+    #[tokio::test]
+    async fn command_listener_translates_subset_and_ignores_rest() {
+        use srs_client::commands::{RadioChange, RadioEdit};
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let (edits_tx, mut edits_rx) = mpsc::channel(4);
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let mut radios = srs_client::disabled_radios();
+        radios[2] = Radio::tuned(252_000_000.0, Modulation::FM);
+        let (radios_tx, radios_rx) = watch::channel(radios);
+        let (monitor_tx, monitor_rx) = watch::channel(srs_client::receive::DEFAULT_MONITOR);
+        let (selected_tx, mut selected_rx) = watch::channel(None);
+        let task = tokio::spawn(command_listener(
+            socket,
+            stop_rx,
+            edits_tx,
+            radios_rx,
+            monitor_rx,
+            selected_tx,
+        ));
+        drop(radios_tx);
+        drop(monitor_tx);
+        macro_rules! send {
+            ($payload:expr) => {
+                sender.send_to($payload.as_bytes(), address).await.unwrap()
+            };
+        }
+        // Unknown/transponder commands and malformed datagrams drop.
+        send!(r#"{"RadioId":2,"Command":99}"#);
+        send!(r#"{"RadioId":2,"Command":6,"Enabled":true}"#);
+        send!("not json");
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(edits_rx.try_recv().is_err());
+        // Absolute frequency set (MHz on the wire).
+        send!(r#"{"RadioId":2,"Command":12,"Frequency":253.5}"#);
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            edit.change
+                == RadioEdit::Change(RadioChange::Tune {
+                    slot: 2,
+                    hz: 253_500_000.0,
+                    modulation: Modulation::FM,
+                })
+        );
+        assert!(edit.id >= COMMAND_EDIT_BASE);
+        // Relative delta applies on top of the current frequency.
+        send!(r#"{"RadioId":2,"Command":0,"Frequency":-1.5}"#);
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            edit.change
+                == RadioEdit::Change(RadioChange::Tune {
+                    slot: 2,
+                    hz: 250_500_000.0,
+                    modulation: Modulation::FM,
+                })
+        );
+        // Guard toggle on (guard currently off -> primary frequency).
+        send!(r#"{"RadioId":2,"Command":2}"#);
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            edit.change
+                == RadioEdit::Change(RadioChange::Guard {
+                    slot: 2,
+                    hz: 252_000_000.0,
+                })
+        );
+        // Volume set rides as monitor on a Replace edit.
+        send!(r#"{"RadioId":2,"Command":5,"Volume":0.25}"#);
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let monitor = edit.monitor.expect("volume edit carries monitor");
+        assert_eq!(monitor[2].percent(), 25);
+        assert!(!monitor[2].muted());
+        // Active radio selects without an edit.
+        send!(r#"{"RadioId":2,"Command":1}"#);
+        let selected = timeout(Duration::from_secs(2), async {
+            loop {
+                if *selected_rx.borrow() == Some(2) {
+                    break;
+                }
+                selected_rx.changed().await.unwrap();
+            }
+        })
+        .await;
+        assert!(selected.is_ok());
+        // Out-of-range slot and frequency are ignored.
+        send!(r#"{"RadioId":99,"Command":12,"Frequency":100}"#);
+        send!(r#"{"RadioId":2,"Command":12,"Frequency":0.0001}"#);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(edits_rx.try_recv().is_err());
         stop_tx.send_replace(true);
         let _ = timeout(Duration::from_secs(2), task).await;
     }

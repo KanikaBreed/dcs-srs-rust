@@ -23,6 +23,8 @@ pub const DCS_OUTGOING_PORT: u16 = 7080;
 /// Upstream client→flight-panels port (`OutgoingDCSUDPOther`); the
 /// same payload is sent to both destinations.
 pub const DCS_OUTGOING_OTHER_PORT: u16 = 7082;
+/// Upstream external command listener port (`CommandListenerUDP`).
+pub const DCS_COMMAND_PORT: u16 = 9040;
 /// Datagrams larger than this are dropped before parsing. Stock Lua
 /// radio-state JSON is a few KiB; 64 KiB is generous headroom that
 /// still bounds parse work per datagram.
@@ -411,6 +413,110 @@ pub fn parse_los_results(bytes: &[u8]) -> Vec<(String, f32)> {
         .collect()
 }
 
+/// External interface commands (upstream `UDPInterfaceCommand` at
+/// `d01f540c`). Numeric values are the upstream wire enum ordinals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UdpCommand {
+    FrequencyDelta,
+    ActiveRadio,
+    ToggleGuard,
+    ChannelUp,
+    ChannelDown,
+    SetVolume,
+    TransponderPower,
+    TransponderM1,
+    TransponderM3,
+    TransponderM4,
+    TransponderIdent,
+    Guard,
+    FrequencySet,
+    TransponderM2,
+    ToggleRetransmit,
+    Retransmit,
+    ToggleGlobalSimultaneous,
+    GlobalSimultaneous,
+    ToggleSimultaneous,
+    Simultaneous,
+    IntercomChannel,
+    Unknown(i64),
+}
+impl UdpCommand {
+    fn from_wire(value: i64) -> Self {
+        match value {
+            0 => Self::FrequencyDelta,
+            1 => Self::ActiveRadio,
+            2 => Self::ToggleGuard,
+            3 => Self::ChannelUp,
+            4 => Self::ChannelDown,
+            5 => Self::SetVolume,
+            6 => Self::TransponderPower,
+            7 => Self::TransponderM1,
+            8 => Self::TransponderM3,
+            9 => Self::TransponderM4,
+            10 => Self::TransponderIdent,
+            11 => Self::Guard,
+            12 => Self::FrequencySet,
+            13 => Self::TransponderM2,
+            14 => Self::ToggleRetransmit,
+            15 => Self::Retransmit,
+            16 => Self::ToggleGlobalSimultaneous,
+            17 => Self::GlobalSimultaneous,
+            18 => Self::ToggleSimultaneous,
+            19 => Self::Simultaneous,
+            20 => Self::IntercomChannel,
+            other => Self::Unknown(other),
+        }
+    }
+}
+/// One parsed external command. `frequency` is in MHz (upstream
+/// `RadioHelper` multiplies by 1e6); `volume` is a 0..1 slider.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InterfaceCommand {
+    pub radio_id: i64,
+    pub frequency: f64,
+    pub command: UdpCommand,
+    pub volume: f64,
+    pub enabled: bool,
+    pub code: i64,
+}
+#[derive(Deserialize)]
+struct InterfaceCommandIn {
+    #[serde(default, rename = "RadioId", alias = "radioId")]
+    radio_id: Option<i64>,
+    #[serde(default, rename = "Frequency", alias = "frequency")]
+    frequency: Option<f64>,
+    #[serde(default, rename = "Command", alias = "command")]
+    command: Option<i64>,
+    #[serde(default, rename = "Volume", alias = "volume")]
+    volume: Option<f64>,
+    #[serde(default, rename = "Enabled", alias = "enabled")]
+    enabled: Option<bool>,
+    #[serde(default, rename = "Code", alias = "code")]
+    code: Option<i64>,
+}
+/// Parse one external-command datagram (case-insensitive keys like
+/// upstream). Oversized/malformed payloads and non-finite numeric
+/// fields are rejected whole.
+pub fn parse_interface_command(bytes: &[u8]) -> Option<InterfaceCommand> {
+    if bytes.is_empty() || bytes.len() > MAX_DATAGRAM_BYTES {
+        return None;
+    }
+    let raw: InterfaceCommandIn = serde_json::from_slice(bytes).ok()?;
+    let frequency = raw.frequency.unwrap_or(0.0);
+    let volume = raw.volume.unwrap_or(0.0);
+    if !frequency.is_finite() || !volume.is_finite() {
+        return None;
+    }
+    Some(InterfaceCommand {
+        radio_id: raw.radio_id.unwrap_or(0),
+        frequency,
+        command: UdpCommand::from_wire(raw.command.unwrap_or(-1)),
+        volume,
+        enabled: raw.enabled.unwrap_or(false),
+        code: raw.code.unwrap_or(0),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,6 +727,35 @@ mod tests {
                 None
             );
         }
+    }
+    #[test]
+    fn interface_commands_parse_case_insensitively_and_bound() {
+        let pascal = parse_interface_command(
+            br#"{"RadioId":2,"Frequency":251.5,"Command":12,"Volume":0.5,"Enabled":true,"Code":7}"#,
+        )
+        .unwrap();
+        assert_eq!(pascal.radio_id, 2);
+        assert_eq!(pascal.frequency, 251.5);
+        assert_eq!(pascal.command, UdpCommand::FrequencySet);
+        assert_eq!(pascal.volume, 0.5);
+        assert!(pascal.enabled);
+        assert_eq!(pascal.code, 7);
+        let lower =
+            parse_interface_command(br#"{"radioId":1,"command":0,"frequency":-0.25}"#).unwrap();
+        assert_eq!(lower.command, UdpCommand::FrequencyDelta);
+        assert_eq!(lower.frequency, -0.25);
+        assert!(!lower.enabled);
+        let unknown = parse_interface_command(br#"{"Command":99}"#).unwrap();
+        assert_eq!(unknown.command, UdpCommand::Unknown(99));
+        assert_eq!(
+            parse_interface_command(b"{}").unwrap().command,
+            UdpCommand::Unknown(-1)
+        );
+        assert_eq!(parse_interface_command(b"garbage"), None);
+        assert_eq!(parse_interface_command(b""), None);
+        let oversized = vec![b'x'; MAX_DATAGRAM_BYTES + 1];
+        assert_eq!(parse_interface_command(&oversized), None);
+        assert_eq!(parse_interface_command(br#"{"Frequency":1e400}"#), None);
     }
     #[test]
     fn sanitizes_labels_and_key_zero() {
