@@ -1116,6 +1116,7 @@ async fn recording_writes_consenting_audio_and_tone_for_others() {
         .set_recording_settings(srs_toc::RecordingSettings {
             enabled: true,
             disallowed_tone: false,
+            mixdown: false,
             base_dir: base.to_string_lossy().into_owned(),
         });
     wait_recording(&mut h, true).await;
@@ -1153,6 +1154,7 @@ async fn recording_writes_consenting_audio_and_tone_for_others() {
         .set_recording_settings(srs_toc::RecordingSettings {
             enabled: true,
             disallowed_tone: true,
+            mixdown: false,
             base_dir: base2.to_string_lossy().into_owned(),
         });
     wait_recording(&mut h, true).await;
@@ -1190,6 +1192,7 @@ async fn recording_captures_own_transmissions() {
         .set_recording_settings(srs_toc::RecordingSettings {
             enabled: true,
             disallowed_tone: false,
+            mixdown: false,
             base_dir: base.to_string_lossy().into_owned(),
         });
     timeout(Duration::from_secs(3), async {
