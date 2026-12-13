@@ -1448,6 +1448,39 @@ impl App {
         ui.set_preset_index(index as i32);
         Ok(())
     }
+    /// Save the current radios/monitor as a named preset
+    /// (shared by the main window and the overlay save row).
+    fn save_current_preset(&mut self, ui: &MainWindow, name: &str) -> Result<(), Problem> {
+        let mut data = self.profiles.clone();
+        data.save_preset(Preset::new(
+            name,
+            ui.get_selected() as usize,
+            &self.radios,
+            &self.monitor,
+        )?)?;
+        self.store_command(ui, Command::Save(data));
+        Ok(())
+    }
+    /// Apply a typed frequency (MHz text) to the selected radio
+    /// through the validated tune path (overlay entry field).
+    fn apply_freq_text(&mut self, ui: &MainWindow, text: &str) -> Result<(), Problem> {
+        let hz = frequency(text)?;
+        let slot = ui.get_selected() as usize;
+        let Some(radio) = self.radios.get(slot) else {
+            return Err(Problem::Radio);
+        };
+        self.apply_edit(
+            ui,
+            RadioChange::Tune {
+                slot,
+                hz,
+                modulation: radio.modulation,
+            }
+            .into(),
+            None,
+            None,
+        )
+    }
     fn profile_change(&mut self, ui: &MainWindow, action: i32) -> Result<(), Problem> {
         let mut data = self.profiles.clone();
         let server_index = usize::try_from(ui.get_server_index()).map_err(|_| Problem::Profile);
@@ -1486,12 +1519,7 @@ impl App {
                 }
                 data.servers.remove(index);
             }
-            3 => data.save_preset(Preset::new(
-                &ui.get_preset_name(),
-                ui.get_selected() as usize,
-                &self.radios,
-                &self.monitor,
-            )?)?,
+            3 => return self.save_current_preset(ui, &ui.get_preset_name()),
             4 => return self.apply_preset_by_index(ui, preset_index?),
             5 => {
                 let index = preset_index?;
@@ -1772,6 +1800,11 @@ impl App {
         ui.set_phase(phase_value);
         if let Some(overlay) = &self.overlay {
             overlay.set_phase(phase_value);
+            if overlay.get_selected() != ui.get_selected()
+                && let Some(radio) = self.radios.get(ui.get_selected() as usize)
+            {
+                overlay.set_freq_text(format!("{:.6}", radio.frequency_hz / 1e6).into());
+            }
             overlay.set_selected(ui.get_selected());
             overlay.set_radios(rows(&self.radios, &self.monitor, &self.rx_active));
             overlay.set_presets(names(self.profiles.presets.iter().map(|p| p.name.clone())));
@@ -1971,6 +2004,26 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_tune(move |code| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.radio_button(&main, code);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_save_preset(move |name| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    let result = state.save_current_preset(&main, &name);
+                    main.set_problem(result.err().unwrap_or(Problem::None) as i32);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_apply_freq(move |text| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    let result = state.apply_freq_text(&main, &text);
+                    main.set_problem(result.err().unwrap_or(Problem::None) as i32);
                 }
             });
         }

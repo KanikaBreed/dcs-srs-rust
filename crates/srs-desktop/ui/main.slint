@@ -753,6 +753,10 @@ export component OverlayWindow inherits Window {
     callback step-volume(int, bool);
     /// Slot modulation toggle AM↔FM.
     callback toggle-modulation(int);
+    in-out property<string> freq-text;
+    callback apply-freq(string);
+    in-out property<string> preset-name;
+    callback save-preset(string);
     in property<[string]> presets;
     in-out property<int> preset-index: -1;
     callback load-preset(int);
@@ -798,7 +802,9 @@ export component OverlayWindow inherits Window {
             HorizontalLayout {
                 spacing: 6px;
                 Button { text: Strings.freq-down; clicked => { root.tune(0); } }
-                Label { text: root.radios[root.selected - 1].frequency; color: Theme.text; vertical-alignment: center; }
+                LineEdit { text <=> root.freq-text; placeholder-text: Strings.frequency; accessible-label: Strings.frequency; horizontal-stretch: 1;
+                    accepted(text) => { root.apply-freq(text); }
+                }
                 Button { text: Strings.freq-up; clicked => { root.tune(1); } }
             }
             HorizontalLayout {
@@ -828,6 +834,11 @@ export component OverlayWindow inherits Window {
             spacing: 6px;
             ComboBox { model: root.presets; current-index <=> root.preset-index; accessible-label: Strings.presets; horizontal-stretch: 1; }
             Button { text: Strings.load; enabled: root.preset-index >= 0; clicked => { root.load-preset(root.preset-index); } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            LineEdit { text <=> root.preset-name; placeholder-text: Strings.profile-name; accessible-label: Strings.preset-name; horizontal-stretch: 1; }
+            Button { text: Strings.save; enabled: root.preset-name != ""; clicked => { root.save-preset(root.preset-name); } }
         }
         Label { text: Strings.overlay-help; wrap: word-wrap; }
     }
