@@ -43,7 +43,7 @@ Desktop delivery precedes mobile. Android/iOS application and lifecycle work is 
 
 | ID | Status | Task and acceptance |
 |---|---|---|
-| D01 | IN PROGRESS | DCS Lua interoperability: phase 1 implemented (U30, inbound cockpit sync), phase 2 implemented (U31, outbound combined state), phase 3 implemented (U32, cockpit PTT source). All five scoped phases implemented (U30–U33, U37, U39). Remaining validation needs real DCS/aircraft human testing; VAICOM/LotATC-shaped integrations are separate adapters. |
+| D01 | AWAITING VALIDATION | DCS Lua interoperability: all five scoped phases implemented (U30 inbound sync, U31 outbound state, U32 cockpit PTT, U33 LOS/power, U37 command subset, U39 Game GUI/auto-connect) per [DCS_INTEGRATION.md](docs/DCS_INTEGRATION.md). Real DCS/aircraft validation (stock Lua modules, cockpit switch feel, terrain shadowing, GUI rendering) remains pending human testing; VAICOM/LotATC-shaped integrations are separate adapters. |
 | D02 | TODO | Desktop overlays, retransmission, simulcast, and external integrations as separately scoped work. Recording/consent v1 landed (U36: consent-filtered per-radio WAV); MP3/Opus writers, single-file mixdown and own-TX recording remain pending. |
 | S01 | TODO | Optional compatible Rust server: stock client interop, routing/policy parity, load tests, administration, packaging. |
 
