@@ -124,6 +124,8 @@ export component MainWindow inherits Window {
     callback noise-action();
     callback effects-action();
     callback recording-action();
+    in-out property<bool> overlay: false;
+    callback overlay-action();
     callback ambient-action();
     callback radio-adjust(int);
     in property<bool> diagnostic-active;
@@ -237,6 +239,7 @@ export component MainWindow inherits Window {
                     Button { text: Strings.nav-presets; clicked => { root.navigate(2); } }
                     Button { text: Strings.open-radios; clicked => { root.navigate(0); } }
                     Button { text: Strings.clients; clicked => { root.navigate(4); } }
+                    CheckBox { text: Strings.overlay; checked <=> root.overlay; toggled => { root.overlay-action(); } }
                 }
             } }
         }
@@ -698,5 +701,49 @@ export component MainWindow inherits Window {
             Label { text: Strings.counters(root.sent, root.received); }
             Label { text: Strings.license; horizontal-alignment: right; }
         }
+    }
+}
+
+/// Compact always-on-top radio strip (display + click-to-select).
+/// Read-only apart from selection: PTT stays in the main window
+/// (focus/ownership rules), and TX/RX state is text, not color.
+export component OverlayWindow inherits Window {
+    title: Strings.overlay-title;
+    preferred-width: 300px;
+    preferred-height: 440px;
+    min-width: 220px;
+    min-height: 180px;
+    always-on-top: true;
+    background: Theme.background;
+    default-font-size: 13px;
+    in property<[RadioRow]> radios;
+    in property<int> selected: 1;
+    in property<int> phase;
+    callback select-radio(int);
+    callback close-overlay();
+    VerticalLayout {
+        padding: 8px; spacing: 4px;
+        HorizontalLayout {
+            Label { text: Strings.overlay-title; color: Theme.text; font-weight: 700; }
+            Rectangle { horizontal-stretch: 1; }
+            if root.phase == 3: Label { text: Strings.overlay-tx; color: Theme.tx; font-weight: 700; }
+            Button { text: "×"; clicked => { root.close-overlay(); } }
+        }
+        for radio[idx] in root.radios: Rectangle {
+            height: 30px;
+            border-radius: 4px;
+            background: idx + 1 == root.selected ? Theme.panel : transparent;
+            HorizontalLayout {
+                padding-left: 6px; padding-right: 6px; spacing: 8px;
+                Label { text: "" + (idx + 1) + " " + (radio.enabled ? radio.frequency : Strings.overlay-off); color: radio.enabled ? Theme.text : Theme.muted; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                if radio.rx: Label { text: Strings.overlay-rx; color: Theme.accent; font-weight: 700; vertical-alignment: center; }
+                if radio.muted: Label { text: Strings.overlay-muted; color: Theme.muted; vertical-alignment: center; }
+            }
+            TouchArea {
+                clicked => { root.select-radio(idx + 1); }
+            }
+        }
+        Label { text: Strings.overlay-help; wrap: word-wrap; }
     }
 }
