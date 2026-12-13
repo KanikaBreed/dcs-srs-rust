@@ -9,6 +9,7 @@ pub use input::{
     AmbientNoise, BackgroundNoise, Controller, INPUT_LEASE, InputEvents, LosState, MasterLevels,
     RadioEffectsSettings, RecordingSettings, ToneSettings, VoxSettings, controls,
 };
+pub use recording::RecordingFormat;
 use srs_audio::{Encoder, MAX_OPUS_BYTES, OUTPUT_SAMPLES};
 use srs_client::{
     Event, Session,
@@ -291,8 +292,11 @@ struct Worker<'a> {
 impl Worker<'_> {
     fn start_recording(&mut self, settings: &input::RecordingSettings) {
         if self.recording_writer.is_none() {
-            self.recording_writer =
-                recording::RecordingWriter::spawn(&settings.base_dir, settings.mixdown);
+            self.recording_writer = recording::RecordingWriter::spawn(
+                &settings.base_dir,
+                settings.mixdown,
+                settings.format,
+            );
             self.stats.recording_dir = self
                 .recording_writer
                 .as_ref()
