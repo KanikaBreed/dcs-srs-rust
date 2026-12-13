@@ -61,6 +61,9 @@ struct App {
     dcs_selected_seen: Option<usize>,
     dcs_suggestion_seen: Option<String>,
     recording_base_dir: String,
+    /// Default recordings directory (profile-adjacent); an empty
+    /// persisted override resolves back to this.
+    default_recording_dir: String,
     modifiers: bool,
     ctrl: bool,
     shift: bool,
@@ -459,6 +462,23 @@ impl App {
         ui.set_overlay(false);
         ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
     }
+    /// Native folder picker for the recording destination.
+    /// Takes effect on the next recording start (a running writer
+    /// keeps its directory); persisted via Save controls, with an
+    /// empty/default choice resolving to the profile-adjacent
+    /// recordings folder.
+    fn choose_recording_dir(&mut self, ui: &MainWindow) {
+        let mut dialog =
+            rfd::FileDialog::new().set_title(ui.global::<Strings>().get_recording_choose_title());
+        if !self.recording_base_dir.is_empty() {
+            dialog = dialog.set_directory(&self.recording_base_dir);
+        }
+        if let Some(path) = dialog.pick_folder() {
+            self.recording_base_dir = path.to_string_lossy().into_owned();
+            ui.set_recording_dir_display(self.recording_base_dir.clone().into());
+            self.recording_action(ui);
+        }
+    }
     fn recording_action(&mut self, ui: &MainWindow) {
         if let Some(handle) = &self.handle {
             handle.recording.send_replace(self.recording(ui));
@@ -528,6 +548,11 @@ impl App {
                 f32::from(srs_toc::RECORDING_BITRATE_MAX_KBPS),
             ) as u16,
             recording_per_speaker: ui.get_recording_per_speaker(),
+            recording_dir: if self.recording_base_dir == self.default_recording_dir {
+                String::new()
+            } else {
+                self.recording_base_dir.clone()
+            },
             overlay_enabled: ui.get_overlay(),
             ambient_enabled: ui.get_ambient_enabled(),
             ambient_intercom_enabled: ui.get_ambient_intercom_enabled(),
@@ -1484,6 +1509,12 @@ impl App {
                     ui.set_recording_opus(prefs.recording_opus);
                     ui.set_recording_bitrate(f32::from(prefs.recording_bitrate_kbps));
                     ui.set_recording_per_speaker(prefs.recording_per_speaker);
+                    self.recording_base_dir = if prefs.recording_dir.is_empty() {
+                        self.default_recording_dir.clone()
+                    } else {
+                        prefs.recording_dir.clone()
+                    };
+                    ui.set_recording_dir_display(self.recording_base_dir.clone().into());
                     ui.set_overlay(prefs.overlay_enabled);
                     self.set_overlay_visible(prefs.overlay_enabled);
                     ui.set_ambient_enabled(prefs.ambient_enabled);
@@ -1747,6 +1778,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         .and_then(|path| path.parent())
         .map(|dir| dir.join("recordings").to_string_lossy().into_owned())
         .unwrap_or_default();
+    ui.set_recording_dir_display(recording_base_dir.clone().into());
     let storage = Worker::start(profile_path).ok();
     ui.set_storage_busy(storage.is_some());
     ui.set_storage_status(if storage.is_some() { 1 } else { 2 });
@@ -1777,6 +1809,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         capturing: None,
         dcs_selected_seen: None,
         dcs_suggestion_seen: None,
+        default_recording_dir: recording_base_dir.clone(),
         recording_base_dir,
         modifiers: false,
         ctrl: false,
@@ -1904,6 +1937,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_effects_action, |state, window| {
         state.effects_action(&window);
+    });
+    callback!(on_choose_recording_dir, |state, window| {
+        state.choose_recording_dir(&window);
     });
     callback!(on_recording_action, |state, window| {
         state.recording_action(&window);
