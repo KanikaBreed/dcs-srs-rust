@@ -938,7 +938,14 @@ impl Worker<'_> {
                 event = voice.next_event() => match event? {
                     VoiceEvent::Voice(packet) => {
                         match voice.buffer_voice(&packet) {
-                            Ok(_) => (),
+                            Ok(_) => {
+                                // Retransmission-node relay, if this
+                                // packet qualified: fire-and-forget like
+                                // upstream (send failures drop the hop).
+                                if let Some(relay) = voice.take_relay() {
+                                    voice.send_relay(&relay).await;
+                                }
+                            }
                             Err(VoiceError::Codec(_)) => self.stats.rejected_packets += 1,
                             Err(e) => return Err(e.into()),
                         }
