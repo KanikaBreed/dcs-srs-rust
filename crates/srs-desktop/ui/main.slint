@@ -731,7 +731,7 @@ export component MainWindow inherits Window {
 /// (focus/ownership rules), and TX/RX state is text, not color.
 export component OverlayWindow inherits Window {
     title: Strings.overlay-title;
-    preferred-width: 300px;
+    preferred-width: 360px;
     preferred-height: 440px;
     min-width: 220px;
     min-height: 180px;
@@ -749,6 +749,8 @@ export component OverlayWindow inherits Window {
     /// Slot-targeted tuning (slot, main-window adjust code).
     callback tune-slot(int, int);
     callback toggle-mute(int);
+    /// Slot volume step (slot, up).
+    callback step-volume(int, bool);
     callback ptt-changed(bool);
     VerticalLayout {
         padding: 8px; spacing: 4px;
@@ -764,14 +766,19 @@ export component OverlayWindow inherits Window {
             background: idx + 1 == root.selected ? Theme.panel : transparent;
             HorizontalLayout {
                 padding-left: 6px; padding-right: 6px; spacing: 6px;
-                Label { text: "" + (idx + 1) + " " + (radio.enabled ? radio.frequency : Strings.overlay-off); color: radio.enabled ? Theme.text : Theme.muted; vertical-alignment: center; }
+                Label { text: "" + (idx + 1) + " " + (radio.enabled ? radio.frequency + " " + radio.mode : Strings.overlay-off); color: radio.enabled ? Theme.text : Theme.muted; vertical-alignment: center; }
+                if radio.guard != "": Label { text: "G"; color: Theme.accent; font-weight: 700; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
                 if radio.enabled: HorizontalLayout {
                     spacing: 4px;
-                    Button { text: "−"; min-width: 24px; clicked => { root.tune-slot(idx + 1, 0); } }
-                    Button { text: "+"; min-width: 24px; clicked => { root.tune-slot(idx + 1, 1); } }
-                    Button { text: "G"; min-width: 24px; clicked => { root.tune-slot(idx + 1, 2); } }
-                    Button { text: "M"; min-width: 24px; clicked => { root.toggle-mute(idx + 1); } }
+                    Button { text: "−"; min-width: 22px; clicked => { root.tune-slot(idx + 1, 0); } }
+                    Button { text: "+"; min-width: 22px; clicked => { root.tune-slot(idx + 1, 1); } }
+                    Button { text: "G"; min-width: 22px; clicked => { root.tune-slot(idx + 1, 2); } }
+                    Button { text: "K−"; min-width: 24px; clicked => { root.tune-slot(idx + 1, 4); } }
+                    Button { text: "K+"; min-width: 24px; clicked => { root.tune-slot(idx + 1, 5); } }
+                    Button { text: "V−"; min-width: 24px; clicked => { root.step-volume(idx + 1, false); } }
+                    Button { text: "V+"; min-width: 24px; clicked => { root.step-volume(idx + 1, true); } }
+                    Button { text: "M"; min-width: 22px; clicked => { root.toggle-mute(idx + 1); } }
                 }
                 if radio.rx: Label { text: Strings.overlay-rx; color: Theme.accent; font-weight: 700; vertical-alignment: center; }
                 if radio.muted: Label { text: Strings.overlay-muted; color: Theme.muted; vertical-alignment: center; }
