@@ -145,6 +145,9 @@ impl Publisher {
         self.previous = now;
         self.wall = wall;
     }
+    // Used by the Linux portal and Windows keyboard adapters;
+    // macOS has no keyboard background adapter yet.
+    #[allow(dead_code)]
     pub fn sample(&mut self, level: Level) {
         let now = Instant::now();
         let wall = SystemTime::now();
