@@ -71,6 +71,7 @@ pub struct ListenerSinks {
     pub hot_mic: watch::Sender<bool>,
     pub ambient: watch::Sender<Option<srs_client::AmbientState>>,
     pub simultaneous: watch::Sender<bool>,
+    pub transponder: watch::Sender<Option<srs_client::TransponderState>>,
 }
 
 pub async fn listener(
@@ -89,6 +90,7 @@ pub async fn listener(
         hot_mic,
         ambient,
         simultaneous,
+        transponder,
     } = sinks;
     let mut buffer = vec![0u8; MAX_DATAGRAM_BYTES];
     let mut last_sent: Option<[Radio; srs_client::RADIO_COUNT]> = None;
@@ -134,6 +136,9 @@ pub async fn listener(
                                 if *simultaneous.borrow() != state.simultaneous_transmission {
                                     simultaneous.send_replace(state.simultaneous_transmission);
                                 }
+                                if *transponder.borrow() != state.iff {
+                                    transponder.send_replace(state.iff);
+                                }
                                 if *position.borrow() != state.position {
                                     position.send_replace(state.position);
                                 }
@@ -163,6 +168,9 @@ pub async fn listener(
                             }
                             if *simultaneous.borrow() {
                                 simultaneous.send_replace(false);
+                            }
+                            if transponder.borrow().is_some() {
+                                transponder.send_replace(None);
                             }
                         }
                     }
@@ -701,6 +709,7 @@ mod tests {
             "ptt": true,
             "capabilities": {"intercomHotMic": true},
             "ambient": {"vol": 0.5, "abType": "helo"},
+            "iff": {"control":0,"mic":1,"mode1":51,"mode2":-1,"mode3":7700,"mode4":true,"status":1},
             "latLng": {"lat": 51.5, "lng": -0.12, "alt": 300}
         })
         .to_string()
@@ -720,6 +729,7 @@ mod tests {
         let (hot_mic_tx, hot_mic_rx) = watch::channel(false);
         let (ambient_tx, ambient_rx) = watch::channel(None);
         let (simultaneous_tx, simultaneous_rx) = watch::channel(false);
+        let (transponder_tx, transponder_rx) = watch::channel(None);
         let (position_tx, position_rx) = watch::channel(None);
         let task = tokio::spawn(listener(
             socket,
@@ -734,6 +744,7 @@ mod tests {
                 hot_mic: hot_mic_tx,
                 ambient: ambient_tx,
                 simultaneous: simultaneous_tx,
+                transponder: transponder_tx,
             },
             Timing {
                 tick: Duration::from_millis(20),
@@ -835,6 +846,19 @@ mod tests {
             *simultaneous_rx.borrow(),
             "simul radio turns the global toggle on"
         );
+        assert_eq!(
+            *transponder_rx.borrow(),
+            Some(srs_client::TransponderState {
+                control: 0,
+                mic: 1,
+                mode1: 51,
+                mode2: -1,
+                mode3: 7700,
+                mode4: true,
+                status: 1,
+            }),
+            "Lua transponder publishes with the datagram"
+        );
         // Silence past freshness unlinks (state stays applied) and
         // drops cockpit PTT with it.
         let unlinked = timeout(Duration::from_secs(2), async {
@@ -857,6 +881,11 @@ mod tests {
         assert!(
             !*simultaneous_rx.borrow(),
             "stale cockpit drops the simultaneous toggle"
+        );
+        assert_eq!(
+            *transponder_rx.borrow(),
+            None,
+            "stale cockpit reports no transponder"
         );
         stop_tx.send_replace(true);
         let _ = timeout(Duration::from_secs(2), task).await;

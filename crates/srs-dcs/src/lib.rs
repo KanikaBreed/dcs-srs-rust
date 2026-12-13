@@ -65,6 +65,10 @@ pub struct CockpitState {
     /// (`ambient`), echoed to peers in our client state like
     /// upstream; `None` when Lua reports no usable ambient.
     pub ambient: Option<Ambient>,
+    /// Own transponder state as reported by Lua (`iff`), echoed to
+    /// peers in our client state like upstream; `None` when Lua
+    /// reports no usable transponder block.
+    pub iff: Option<srs_client::TransponderState>,
     /// Effective global simultaneous-transmission toggle:
     /// upstream sets it (under EXTERNAL_DCS_CONTROL) when any
     /// Lua-reported radio carries `simul`. Under internal SRS
@@ -100,6 +104,25 @@ struct PlayerRadioInfo {
     ambient: Option<AmbientIn>,
     #[serde(default, rename = "simultaneousTransmissionControl")]
     simultaneous_transmission_control: Option<i64>,
+    #[serde(default)]
+    iff: Option<TransponderIn>,
+}
+#[derive(Deserialize)]
+struct TransponderIn {
+    #[serde(default)]
+    control: Option<i64>,
+    #[serde(default)]
+    mic: Option<i64>,
+    #[serde(default)]
+    mode1: Option<i64>,
+    #[serde(default)]
+    mode2: Option<i64>,
+    #[serde(default)]
+    mode3: Option<i64>,
+    #[serde(default, rename = "mode4")]
+    mode4: bool,
+    #[serde(default)]
+    status: Option<i64>,
 }
 #[derive(Deserialize)]
 struct AmbientIn {
@@ -241,6 +264,21 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
             radio.simul = false;
         }
     }
+    // Transponder passthrough: fields validate as a block (any
+    // out-of-range value drops it, like ambient); missing fields
+    // take upstream defaults (control disabled, codes off).
+    let iff = info.iff.and_then(|raw| {
+        let candidate = srs_client::TransponderState {
+            control: u8::try_from(raw.control.unwrap_or(2)).ok()?,
+            mic: i16::try_from(raw.mic.unwrap_or(-1)).ok()?,
+            mode1: i16::try_from(raw.mode1.unwrap_or(-1)).ok()?,
+            mode2: i16::try_from(raw.mode2.unwrap_or(-1)).ok()?,
+            mode3: i16::try_from(raw.mode3.unwrap_or(-1)).ok()?,
+            mode4: raw.mode4,
+            status: u8::try_from(raw.status.unwrap_or(0)).ok()?,
+        };
+        candidate.valid().then_some(candidate)
+    });
     let ambient = info.ambient.and_then(|ambient| {
         let vol = ambient.vol.filter(|v| v.is_finite())?;
         Some(Ambient {
@@ -256,6 +294,7 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
         intercom_hot_mic: info.capabilities.is_some_and(|c| c.intercom_hot_mic),
         position,
         ambient,
+        iff,
         simultaneous_transmission,
     })
 }
@@ -675,6 +714,47 @@ mod tests {
         let unknown = br#"{"radios":[{"freq":251000000,"modulation":0,"simul":true}],"simultaneousTransmissionControl":7}"#;
         let state = parse_player_radio_info(unknown).unwrap();
         assert!(!state.simultaneous_transmission);
+    }
+
+    #[test]
+    fn parses_transponder_block_with_validation() {
+        let full = br#"{"radios":[],"iff":{"control":0,"mic":1,"mode1":51,"mode2":-1,"mode3":7700,"mode4":true,"status":1}}"#;
+        let state = parse_player_radio_info(full).unwrap();
+        assert_eq!(
+            state.iff,
+            Some(srs_client::TransponderState {
+                control: 0,
+                mic: 1,
+                mode1: 51,
+                mode2: -1,
+                mode3: 7700,
+                mode4: true,
+                status: 1,
+            })
+        );
+        // Missing fields take upstream defaults.
+        let sparse = br#"{"radios":[],"iff":{"mode3":1200}}"#;
+        let state = parse_player_radio_info(sparse).unwrap();
+        assert_eq!(
+            state.iff,
+            Some(srs_client::TransponderState {
+                mode3: 1200,
+                ..srs_client::TransponderState::default()
+            })
+        );
+        // Out-of-range values drop the whole block.
+        for bad in [
+            br#"{"radios":[],"iff":{"control":9}}"#.as_slice(),
+            br#"{"radios":[],"iff":{"status":7}}"#.as_slice(),
+            br#"{"radios":[],"iff":{"mic":42}}"#.as_slice(),
+            br#"{"radios":[],"iff":{"mode1":500}}"#.as_slice(),
+            br#"{"radios":[],"iff":{"mode3":99999}}"#.as_slice(),
+        ] {
+            let state = parse_player_radio_info(bad).unwrap();
+            assert_eq!(state.iff, None, "invalid block dropped: {bad:?}");
+        }
+        let state = parse_player_radio_info(br#"{"radios":[]}"#).unwrap();
+        assert_eq!(state.iff, None, "absent block stays None");
     }
 
     #[test]

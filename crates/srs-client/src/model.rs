@@ -154,6 +154,45 @@ pub fn disabled_radios() -> [Radio; RADIO_COUNT] {
     std::array::from_fn(|_| Radio::default())
 }
 
+/// Own transponder (IFF) state reported to peers in client state
+/// (upstream `Transponder`): control 0=COCKPIT / 1=OVERLAY /
+/// 2=DISABLED, mic slot (-1 = none), Mode 1/2/3 codes (-1 = off),
+/// Mode 4 on/off, status 0=OFF / 1=NORMAL / 2=IDENT. Defaults to
+/// disabled/not-fitted until Lua reports otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransponderState {
+    pub control: u8,
+    pub mic: i16,
+    pub mode1: i16,
+    pub mode2: i16,
+    pub mode3: i16,
+    pub mode4: bool,
+    pub status: u8,
+}
+impl Default for TransponderState {
+    fn default() -> Self {
+        Self {
+            control: 2,
+            mic: -1,
+            mode1: -1,
+            mode2: -1,
+            mode3: -1,
+            mode4: false,
+            status: 0,
+        }
+    }
+}
+impl TransponderState {
+    pub fn valid(&self) -> bool {
+        self.control <= 2
+            && self.status <= 2
+            && (-1..=10).contains(&self.mic)
+            && (-1..=99).contains(&self.mode1)
+            && (-1..=99).contains(&self.mode2)
+            && (-1..=9999).contains(&self.mode3)
+    }
+}
+
 /// Own ambient level/type reported to peers in client state
 /// (upstream `RadioInfo.ambient`): volume 0..=1 plus an opaque
 /// type tag. Silent (0.0 / "") until the cockpit reports one.
@@ -168,6 +207,7 @@ pub(crate) fn client_wire(
     coalition: Option<Coalition>,
     radios: &[Radio; RADIO_COUNT],
     ambient: &AmbientState,
+    transponder: &TransponderState,
 ) -> Map<String, Value> {
     let mut client = Map::new();
     client.insert(
@@ -185,19 +225,30 @@ pub(crate) fn client_wire(
         "LatLngPosition".into(),
         json!({"lat": 0.0, "lng": 0.0, "alt": 0.0}),
     );
-    client.insert("RadioInfo".into(), json!({
-        "unit": if coalition.is_some() { "EAM" } else { "" },
-        "unitId": if coalition.is_some() { identity.unit_id } else { 0 },
-        "radios": radios.iter().map(Radio::wire).collect::<Vec<_>>(),
-        "ambient": {"vol": ambient.vol, "abType": ambient.ab_type},
-        "iff": {"control": 2, "mic": -1, "mode1": -1, "mode2": -1, "mode3": -1, "mode4": false, "status": 0},
-    }));
+    client.insert(
+        "RadioInfo".into(),
+        json!({
+            "unit": if coalition.is_some() { "EAM" } else { "" },
+            "unitId": if coalition.is_some() { identity.unit_id } else { 0 },
+            "radios": radios.iter().map(Radio::wire).collect::<Vec<_>>(),
+            "ambient": {"vol": ambient.vol, "abType": ambient.ab_type},
+            "iff": {
+                "control": transponder.control,
+                "mic": transponder.mic,
+                "mode1": transponder.mode1,
+                "mode2": transponder.mode2,
+                "mode3": transponder.mode3,
+                "mode4": transponder.mode4,
+                "status": transponder.status,
+            },
+        }),
+    );
     client
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AmbientState, Identity, client_wire, disabled_radios};
+    use super::{AmbientState, Identity, TransponderState, client_wire, disabled_radios};
     use srs_protocol::voice::ClientId;
 
     #[test]
@@ -207,16 +258,49 @@ mod tests {
             "Pilot",
         );
         let radios = disabled_radios();
-        let silent = client_wire(&identity, None, &radios, &AmbientState::default());
+        let silent = client_wire(
+            &identity,
+            None,
+            &radios,
+            &AmbientState::default(),
+            &TransponderState::default(),
+        );
         assert_eq!(silent["RadioInfo"]["ambient"]["vol"], 0.0);
         assert_eq!(silent["RadioInfo"]["ambient"]["abType"], "");
+        assert_eq!(
+            silent["RadioInfo"]["iff"]["control"], 2,
+            "disabled by default"
+        );
+        assert_eq!(silent["RadioInfo"]["iff"]["mic"], -1);
         let ambient = AmbientState {
             vol: 0.5,
             ab_type: "helo".into(),
         };
-        let loud = client_wire(&identity, None, &radios, &ambient);
+        let transponder = TransponderState {
+            control: 0,
+            mic: 1,
+            mode1: 51,
+            mode2: -1,
+            mode3: 7700,
+            mode4: true,
+            status: 1,
+        };
+        let loud = client_wire(&identity, None, &radios, &ambient, &transponder);
         assert_eq!(loud["RadioInfo"]["ambient"]["vol"], 0.5);
         assert_eq!(loud["RadioInfo"]["ambient"]["abType"], "helo");
+        assert_eq!(loud["RadioInfo"]["iff"]["control"], 0);
+        assert_eq!(loud["RadioInfo"]["iff"]["mic"], 1);
+        assert_eq!(loud["RadioInfo"]["iff"]["mode1"], 51);
+        assert_eq!(loud["RadioInfo"]["iff"]["mode3"], 7700);
+        assert_eq!(loud["RadioInfo"]["iff"]["mode4"], true);
+        assert!(transponder.valid());
+        assert!(
+            !TransponderState {
+                control: 9,
+                ..transponder
+            }
+            .valid()
+        );
     }
 
     #[test]

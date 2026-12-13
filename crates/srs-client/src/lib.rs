@@ -18,7 +18,8 @@ mod transport;
 pub mod voice;
 
 pub use model::{
-    AmbientState, Coalition, EAM_UNIT_ID, Identity, RADIO_COUNT, Radio, disabled_radios,
+    AmbientState, Coalition, EAM_UNIT_ID, Identity, RADIO_COUNT, Radio, TransponderState,
+    disabled_radios,
 };
 use serde_json::{Map, Value};
 use srs_protocol::{
@@ -255,6 +256,9 @@ pub struct Session {
     /// Own ambient level/type reported in client state (Lua-sourced
     /// when DCS-linked; silent by default).
     ambient: AmbientState,
+    /// Own transponder state reported in client state (Lua-sourced
+    /// when DCS-linked; disabled/not-fitted by default).
+    transponder: TransponderState,
 }
 
 impl Session {
@@ -288,6 +292,7 @@ impl Session {
             voice_authorization: watch::channel(voice::Authorization::disabled()).0,
             voice_epoch: Arc::new(AtomicU64::new(0)),
             ambient: AmbientState::default(),
+            transponder: TransponderState::default(),
         };
         transport.send(&session.message(MessageType::SYNC)).await?;
         loop {
@@ -340,6 +345,22 @@ impl Session {
             return Err(Error::InvalidMessage);
         }
         self.ambient = ambient;
+        Ok(())
+    }
+    /// Set the own transponder state reported to peers. `None`
+    /// resets to disabled/not-fitted. Out-of-range fields are
+    /// rejected and keep the previous state (mirrors
+    /// `set_ambient`); values ride the next client refresh or
+    /// radio update.
+    pub fn set_transponder(&mut self, transponder: Option<TransponderState>) -> Result<(), Error> {
+        let Some(transponder) = transponder else {
+            self.transponder = TransponderState::default();
+            return Ok(());
+        };
+        if !transponder.valid() {
+            return Err(Error::InvalidMessage);
+        }
+        self.transponder = transponder;
         Ok(())
     }
     /// Server-provided EAM radio preset (`SERVER_EAM_RADIO_PRESET` setting:
@@ -551,6 +572,7 @@ impl Session {
             self.coalition,
             &radios,
             &self.ambient,
+            &self.transponder,
         ));
         // Retuning releases held PTT before a slow control write can wait.
         self.voice_authorization.send_modify(|authorization| {
@@ -663,6 +685,7 @@ impl Session {
             self.coalition,
             &self.radios,
             &self.ambient,
+            &self.transponder,
         ));
         message
     }

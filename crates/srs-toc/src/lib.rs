@@ -1132,6 +1132,7 @@ async fn send_current(
         }
     }
 }
+#[allow(clippy::too_many_arguments)]
 async fn pump(
     mut session: Session,
     departed: mpsc::Sender<ClientId>,
@@ -1140,6 +1141,7 @@ async fn pump(
     details: Option<watch::Sender<observation::SessionDetails>>,
     mut names: watch::Receiver<Option<String>>,
     mut own_ambient: watch::Receiver<Option<srs_client::AmbientState>>,
+    mut transponder: watch::Receiver<Option<srs_client::TransponderState>>,
 ) -> Result<(), Error> {
     loop {
         if names.has_changed().unwrap_or(false)
@@ -1148,6 +1150,13 @@ async fn pump(
             // Invalid names are ignored; valid ones ride the next
             // periodic client refresh (60 s) or radio update.
             let _ = session.set_callsign(&name);
+        }
+        if transponder.has_changed().unwrap_or(false) {
+            // Invalid values keep the previous transponder; valid
+            // ones ride the next periodic client refresh or radio
+            // update. `None` (stale cockpit link) resets to disabled.
+            let value = *transponder.borrow_and_update();
+            let _ = session.set_transponder(value);
         }
         if own_ambient.has_changed().unwrap_or(false) {
             // Invalid values keep the previous ambient; valid ones
@@ -1267,10 +1276,11 @@ pub async fn run_with_views(
         own_ambient,
         simultaneous,
         sender_models,
+        transponder,
     ) = inputs;
     tokio::select! {
         biased;
-        result = pump(session, sender, updates, radios, details, dcs_name, own_ambient) => { result?; Err(VoiceError::ControlDisconnected.into()) },
+        result = pump(session, sender, updates, radios, details, dcs_name, own_ambient, transponder) => { result?; Err(VoiceError::ControlDisconnected.into()) },
         result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed, ambient, ambient_speakers, hot_mic, simultaneous, sender_models }) => result,
     }
 }
