@@ -48,6 +48,10 @@ struct App {
     /// and restored after preferences load; persisted likewise.
     main_position: Option<(i32, i32)>,
     main_size: Option<(u32, u32)>,
+    /// Latest transponder state mirrored from the session
+    /// snapshot for the overlay panel (mutations go back through
+    /// the shared watch).
+    transponder: Option<srs_client::TransponderState>,
     /// Active instructor link: (slot, radio snapshot to restore on
     /// stop). Upstream replaces the AWACS radio with an intercom
     /// clone of the student's unit; ours does the same on the
@@ -1643,6 +1647,39 @@ impl App {
         self.instructor_active = Some((slot, previous));
         Ok(())
     }
+    /// Overlay transponder panel toggle (0 = power, 1 = ident,
+    /// 2 = mode 4): routed through the same translation as the
+    /// 9040 commands, so OVERLAY-control gating and sanitation
+    /// are identical; the result writes the shared watch.
+    fn transponder_action(&mut self, _ui: &MainWindow, kind: i32) {
+        let Some(state) = self.transponder else {
+            return;
+        };
+        let (command, enabled) = match kind {
+            0 => (srs_dcs::UdpCommand::TransponderPower, state.status == 0),
+            1 => (srs_dcs::UdpCommand::TransponderIdent, state.status != 2),
+            2 => (srs_dcs::UdpCommand::TransponderM4, !state.mode4),
+            _ => return,
+        };
+        let interface = srs_dcs::InterfaceCommand {
+            radio_id: 0,
+            frequency: 0.0,
+            command,
+            volume: 0.0,
+            enabled,
+            code: 0,
+        };
+        if let Some(crate::dcs::CommandAction::Transponder(next)) = crate::dcs::translate_command(
+            &interface,
+            &self.radios,
+            &self.monitor,
+            false,
+            Some(state),
+        ) && let Some(handle) = &self.handle
+        {
+            handle.transponder.send_replace(Some(next));
+        }
+    }
     fn profile_change(&mut self, ui: &MainWindow, action: i32) -> Result<(), Problem> {
         let mut data = self.profiles.clone();
         let server_index = usize::try_from(ui.get_server_index()).map_err(|_| Problem::Profile);
@@ -1995,8 +2032,29 @@ impl App {
             }
         };
         ui.set_phase(phase_value);
+        self.transponder = snapshot.transponder;
         if let Some(overlay) = &self.overlay {
             overlay.set_phase(phase_value);
+            let (txp_text, txp_enabled) = match self.transponder {
+                Some(state) => (
+                    format!(
+                        "IFF M1 {} · M2 {} · M3 {} · M4 {} · {}",
+                        state.mode1,
+                        state.mode2,
+                        state.mode3,
+                        if state.mode4 { "ON" } else { "OFF" },
+                        match state.status {
+                            1 => "NORMAL",
+                            2 => "IDENT",
+                            _ => "OFF",
+                        }
+                    ),
+                    state.control == 1,
+                ),
+                None => (String::new(), false),
+            };
+            overlay.set_txp_text(txp_text.into());
+            overlay.set_txp_enabled(txp_enabled);
             if overlay.get_selected() != ui.get_selected()
                 && let Some(radio) = self.radios.get(ui.get_selected() as usize)
             {
@@ -2116,6 +2174,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         main_size: None,
         overlay_preset_synced: -2,
         instructor_active: None,
+        transponder: None,
         instructor_allowed: false,
         overlay_ptt_held: false,
         overlay_generation: 0,
@@ -2282,6 +2341,15 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     let result = state.remove_preset_by_index(&main, index as usize);
                     main.set_problem(result.err().unwrap_or(Problem::None) as i32);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_txp_action(move |kind| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.transponder_action(&main, kind);
                 }
             });
         }

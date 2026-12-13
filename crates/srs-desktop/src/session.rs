@@ -163,6 +163,9 @@ pub struct Snapshot {
     pub dcs_selected: Option<usize>,
     /// Latest auto-connect server suggestion from DCS, if any.
     pub dcs_suggestion: Option<String>,
+    /// Latest transponder state from the DCS watch (shared with
+    /// the 9040 command path), for the overlay panel.
+    pub transponder: Option<srs_client::TransponderState>,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -180,6 +183,7 @@ impl Default for Snapshot {
             dcs_linked: false,
             dcs_selected: None,
             dcs_suggestion: None,
+            transponder: None,
         }
     }
 }
@@ -230,6 +234,7 @@ pub struct Handle {
     pub effects: watch::Sender<srs_toc::RadioEffectsSettings>,
     pub ambient: watch::Sender<srs_toc::AmbientNoise>,
     pub recording: watch::Sender<srs_toc::RecordingSettings>,
+    pub transponder: watch::Sender<Option<srs_client::TransponderState>>,
     pub view: watch::Receiver<Snapshot>,
     thread: Option<JoinHandle<()>>,
 }
@@ -267,6 +272,7 @@ impl Handle {
         let (dcs_simultaneous_tx, dcs_simultaneous) = watch::channel(false);
         let (dcs_transponder_tx, dcs_transponder) = watch::channel(None);
         let dcs_transponder_cmd_tx = dcs_transponder_tx.clone();
+        let dcs_transponder_handle_tx = dcs_transponder_tx.clone();
         let dcs_simultaneous_cmd_tx = dcs_simultaneous_tx.clone();
         let (dcs_position_tx, dcs_position) = watch::channel(None);
         let (dcs_name_tx, dcs_name) = watch::channel(None);
@@ -381,6 +387,7 @@ impl Handle {
             effects,
             ambient,
             recording,
+            transponder: dcs_transponder_handle_tx,
             view: receiver,
             thread: Some(thread),
         })
@@ -899,6 +906,7 @@ async fn connected(
                 snapshot.dcs_linked = current_dcs_linked;
                 snapshot.dcs_selected = current_dcs_selected;
                 snapshot.dcs_suggestion = current_dcs_suggestion.clone();
+                snapshot.transponder = *dcs_transponder_w.borrow();
             });
             tokio::select! {
                 biased;
