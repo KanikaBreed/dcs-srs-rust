@@ -257,6 +257,7 @@ impl Handle {
         let (dcs_unit_tx, dcs_unit) = watch::channel(None);
         let (dcs_ptt_tx, dcs_ptt) = watch::channel(false);
         let (dcs_hot_mic_tx, dcs_hot_mic) = watch::channel(false);
+        let (dcs_ambient_tx, dcs_ambient) = watch::channel(None);
         let (dcs_position_tx, dcs_position) = watch::channel(None);
         let (dcs_name_tx, dcs_name) = watch::channel(None);
         let (dcs_suggestion_tx, dcs_suggestion) = watch::channel(None);
@@ -302,6 +303,7 @@ impl Handle {
                                             ptt: dcs_ptt_tx,
                                             position: dcs_position_tx,
                                             hot_mic: dcs_hot_mic_tx,
+                                            ambient: dcs_ambient_tx,
                                         },
                                         crate::dcs::Timing::PRODUCTION,
                                     )
@@ -342,7 +344,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_ambient, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -437,6 +439,7 @@ struct Watches {
     dcs_unit: watch::Receiver<Option<u32>>,
     dcs_ptt: watch::Receiver<bool>,
     dcs_hot_mic: watch::Receiver<bool>,
+    dcs_ambient: watch::Receiver<Option<srs_client::AmbientState>>,
     dcs_position: watch::Receiver<Option<[f64; 3]>>,
     dcs_name: watch::Receiver<Option<String>>,
     dcs_suggestion: watch::Receiver<Option<String>>,
@@ -544,6 +547,7 @@ async fn connected(
         dcs_unit,
         dcs_ptt: mut dcs_ptt_w,
         dcs_hot_mic: mut dcs_hot_mic_w,
+        dcs_ambient: mut dcs_ambient_w,
         dcs_position,
         mut dcs_name,
         dcs_suggestion: mut dcs_suggestion_w,
@@ -632,6 +636,7 @@ async fn connected(
     controller.set_master_levels(*master.borrow_and_update());
     controller.set_vox(*vox.borrow_and_update());
     controller.set_hot_mic(*dcs_hot_mic_w.borrow_and_update());
+    controller.set_own_ambient(dcs_ambient_w.borrow_and_update().clone());
     controller.set_tones(*tones.borrow_and_update());
     controller.set_background_noise(*background.borrow_and_update());
     controller.set_radio_effects(*effects.borrow_and_update());
@@ -740,6 +745,9 @@ async fn connected(
             }
             if dcs_hot_mic_w.has_changed().unwrap_or(false) {
                 controller.set_hot_mic(*dcs_hot_mic_w.borrow_and_update());
+            }
+            if dcs_ambient_w.has_changed().unwrap_or(false) {
+                controller.set_own_ambient(dcs_ambient_w.borrow_and_update().clone());
             }
             if tones.has_changed().unwrap_or(false) {
                 controller.set_tones(*tones.borrow_and_update());
@@ -852,6 +860,7 @@ async fn connected(
                 _ = master.changed() => { controller.set_master_levels(*master.borrow_and_update()); },
                 _ = vox.changed() => { controller.set_vox(*vox.borrow_and_update()); },
                 _ = dcs_hot_mic_w.changed() => { controller.set_hot_mic(*dcs_hot_mic_w.borrow_and_update()); },
+                _ = dcs_ambient_w.changed() => { controller.set_own_ambient(dcs_ambient_w.borrow_and_update().clone()); },
                 _ = tones.changed() => { controller.set_tones(*tones.borrow_and_update()); },
                 _ = background.changed() => { controller.set_background_noise(*background.borrow_and_update()); },
                 _ = effects.changed() => { controller.set_radio_effects(*effects.borrow_and_update()); },
@@ -966,6 +975,7 @@ mod tests {
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
         let (_dcs_ptt_tx, dcs_ptt_rx) = watch::channel(false);
         let (_dcs_hot_mic_tx, dcs_hot_mic_rx) = watch::channel(false);
+        let (_dcs_ambient_tx, dcs_ambient_rx) = watch::channel(None);
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
         let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);
@@ -987,6 +997,7 @@ mod tests {
                     dcs_unit: dcs_unit_rx,
                     dcs_ptt: dcs_ptt_rx,
                     dcs_hot_mic: dcs_hot_mic_rx,
+                    dcs_ambient: dcs_ambient_rx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,
                     dcs_suggestion: dcs_suggestion_rx,
@@ -1044,6 +1055,7 @@ mod tests {
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
         let (_dcs_ptt_tx, dcs_ptt_rx) = watch::channel(false);
         let (_dcs_hot_mic_tx, dcs_hot_mic_rx) = watch::channel(false);
+        let (_dcs_ambient_tx, dcs_ambient_rx) = watch::channel(None);
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
         let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);
@@ -1064,6 +1076,7 @@ mod tests {
                     dcs_unit: dcs_unit_rx,
                     dcs_ptt: dcs_ptt_rx,
                     dcs_hot_mic: dcs_hot_mic_rx,
+                    dcs_ambient: dcs_ambient_rx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,
                     dcs_suggestion: dcs_suggestion_rx,

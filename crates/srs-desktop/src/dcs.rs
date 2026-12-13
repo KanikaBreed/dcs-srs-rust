@@ -69,6 +69,7 @@ pub struct ListenerSinks {
     pub ptt: watch::Sender<bool>,
     pub position: watch::Sender<Option<[f64; 3]>>,
     pub hot_mic: watch::Sender<bool>,
+    pub ambient: watch::Sender<Option<srs_client::AmbientState>>,
 }
 
 pub async fn listener(
@@ -85,6 +86,7 @@ pub async fn listener(
         ptt,
         position,
         hot_mic,
+        ambient,
     } = sinks;
     let mut buffer = vec![0u8; MAX_DATAGRAM_BYTES];
     let mut last_sent: Option<[Radio; srs_client::RADIO_COUNT]> = None;
@@ -120,6 +122,13 @@ pub async fn listener(
                                 if *hot_mic.borrow() != state.intercom_hot_mic {
                                     hot_mic.send_replace(state.intercom_hot_mic);
                                 }
+                                let reported = state.ambient.clone().map(|a| srs_client::AmbientState {
+                                    vol: a.vol,
+                                    ab_type: a.ab_type,
+                                });
+                                if *ambient.borrow() != reported {
+                                    ambient.send_replace(reported);
+                                }
                                 if *position.borrow() != state.position {
                                     position.send_replace(state.position);
                                 }
@@ -143,6 +152,9 @@ pub async fn listener(
                             }
                             if *hot_mic.borrow() {
                                 hot_mic.send_replace(false);
+                            }
+                            if ambient.borrow().is_some() {
+                                ambient.send_replace(None);
                             }
                         }
                     }
@@ -644,6 +656,7 @@ mod tests {
             "selected": 1,
             "ptt": true,
             "capabilities": {"intercomHotMic": true},
+            "ambient": {"vol": 0.5, "abType": "helo"},
             "latLng": {"lat": 51.5, "lng": -0.12, "alt": 300}
         })
         .to_string()
@@ -661,6 +674,7 @@ mod tests {
         let (unit_tx, _unit_rx) = watch::channel(None);
         let (ptt_tx, mut ptt_rx) = watch::channel(false);
         let (hot_mic_tx, hot_mic_rx) = watch::channel(false);
+        let (ambient_tx, ambient_rx) = watch::channel(None);
         let (position_tx, position_rx) = watch::channel(None);
         let task = tokio::spawn(listener(
             socket,
@@ -673,6 +687,7 @@ mod tests {
                 ptt: ptt_tx,
                 position: position_tx,
                 hot_mic: hot_mic_tx,
+                ambient: ambient_tx,
             },
             Timing {
                 tick: Duration::from_millis(20),
@@ -762,6 +777,14 @@ mod tests {
             *hot_mic_rx.borrow(),
             "intercomHotMic capability publishes with the datagram"
         );
+        assert_eq!(
+            *ambient_rx.borrow(),
+            Some(srs_client::AmbientState {
+                vol: 0.5,
+                ab_type: "helo".into()
+            }),
+            "Lua ambient publishes with the datagram"
+        );
         // Silence past freshness unlinks (state stays applied) and
         // drops cockpit PTT with it.
         let unlinked = timeout(Duration::from_secs(2), async {
@@ -776,6 +799,11 @@ mod tests {
         assert!(unlinked.is_ok(), "link should expire after silence");
         assert!(!*ptt_rx.borrow(), "stale cockpit is never held PTT");
         assert!(!*hot_mic_rx.borrow(), "stale cockpit drops hot mic too");
+        assert_eq!(
+            *ambient_rx.borrow(),
+            None,
+            "stale cockpit reports no ambient"
+        );
         stop_tx.send_replace(true);
         let _ = timeout(Duration::from_secs(2), task).await;
     }
