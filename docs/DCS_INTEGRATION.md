@@ -1,9 +1,10 @@
 # DCS integration scoping
 
-Status: **phases 1–2 implemented** (opt-in loopback listener applying
-cockpit radio state/selection, plus outbound combined state to
-7080/7082 when the Settings opt-in is on; see TASKS U30/U31).
-Phases 3–5 below remain unimplemented. This document
+Status: **phases 1–3 implemented** (opt-in loopback listener applying
+cockpit radio state/selection, outbound combined state to
+7080/7082, and cockpit PTT as a lease input source when the Settings
+opt-in is on; see TASKS U30/U31/U32). Phases 4–5 below remain
+unimplemented. This document
 scopes a DCS World adapter for the standalone TOC client (TASKS D01),
 based on the pinned upstream reference
 `d01f540ce5e363e9ac841775c8f7e2253138cd81` (inspected read-only via
@@ -122,10 +123,18 @@ freshness — must be documented before enabling by default).
    mapping tests cover the format; a fake-Lua receive-side harness
    remains future work (phase 1's listener test covers the inbound
    direction over real UDP).
-3. **Cockpit PTT source.** Lua-reported PTT/hot-mic becomes an input
-   source with existing lease/invalidate semantics; conflicts with
-   foreground/background sources resolved by the current arbiter
-   (any source release kills TX; fresh press required).
+3. **Cockpit PTT source — DONE (selected-radio only).** Lua-reported
+   `ptt` becomes a synthetic lease intent on the cockpit-selected
+   slot (falling back to the UI selection) with existing
+   lease/invalidate semantics; a held local input wins outright, and
+   cockpit generations live in their own numeric range so they can
+   never alias GUI generations. Freshness is the listener's: when
+   datagrams stop, linked drops and cockpit PTT is forced false, and
+   a stalled session loop releases via the normal 150 ms lease
+   freshness check. The existing AM/FM transmit permit applies, so
+   cockpit PTT on HAVEQUICK/SINCGARS/MIDS-selected radios does not
+   transmit yet. Hot-mic intercom VOX from Lua and simultaneous
+   multi-radio transmission remain pending.
 4. **LOS + receiving-power scaling.** 9086/9085 exchange, internal
    position retention, per-speaker loss factors in the mix, gated by
    server settings. Requires the fake-Lua harness to answer LOS
