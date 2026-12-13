@@ -262,6 +262,8 @@ pub struct RecordingSettings {
     pub disallowed_tone: bool,
     /// Single-file mixdown instead of per-radio files.
     pub mixdown: bool,
+    /// Container format for written files (WAV default, or Ogg/Opus).
+    pub format: crate::recording::RecordingFormat,
     pub base_dir: String,
 }
 /// Synthesized cockpit ambient-noise settings mixed under reception

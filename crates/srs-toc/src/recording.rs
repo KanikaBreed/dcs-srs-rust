@@ -1,13 +1,16 @@
 #![forbid(unsafe_code)]
-//! Recording writer: a dedicated thread owning per-radio WAV files,
-//! fed through a bounded channel from the worker drive loop so file
-//! I/O never blocks audio. Segments arrive consent-filtered (the
-//! worker substitutes the disallowed-speaker tone before sending).
-//! Files are created lazily per active radio under
-//! `<base_dir>/recording-<epoch-seconds>/radio-<n>.wav` (48 kHz mono
-//! 16-bit PCM). On channel close the thread patches WAV header sizes
-//! and exits; dropping the sender at worker shutdown finalizes files
-//! asynchronously. Queue-full drops are counted by the caller.
+//! Recording writer: a dedicated thread owning per-radio output
+//! files, fed through a bounded channel from the worker drive loop
+//! so file I/O never blocks audio. Segments arrive
+//! consent-filtered (the worker substitutes the disallowed-speaker
+//! tone before sending). Files are created lazily per active radio
+//! under `<base_dir>/recording-<epoch-seconds>/radio-<n>.wav`
+//! (48 kHz mono 16-bit PCM) or `.opus` (Ogg/Opus, 64 kbit/s mono)
+//! when the Opus format is selected; mixdown uses `mixdown.<ext>`.
+//! On channel close the thread patches WAV header sizes / writes
+//! the Ogg end-of-stream page and exits; dropping the sender at
+//! worker shutdown finalizes files asynchronously. Queue-full
+//! drops are counted by the caller.
 
 use std::collections::HashMap;
 use std::io::{Seek, SeekFrom, Write};
@@ -31,6 +34,23 @@ pub enum SendOutcome {
     Sent,
     Full,
     Closed,
+}
+
+/// Recording container format. Wav is our default (upstream offers
+/// only mp3/opus); Opus writes one Ogg page per 40 ms packet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RecordingFormat {
+    #[default]
+    Wav,
+    Opus,
+}
+impl RecordingFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Wav => "wav",
+            Self::Opus => "opus",
+        }
+    }
 }
 
 pub struct RecordingWriter {
@@ -60,11 +80,11 @@ fn wav_header(data_bytes: u32) -> [u8; 44] {
     header
 }
 
-struct RadioFile {
+struct WavFile {
     file: std::fs::File,
     data_bytes: u64,
 }
-impl RadioFile {
+impl WavFile {
     fn create(path: &std::path::Path) -> Option<Self> {
         let mut file = std::fs::File::create(path).ok()?;
         file.write_all(&wav_header(0)).ok()?;
@@ -92,7 +112,192 @@ impl RadioFile {
     }
 }
 
-fn run_writer(rx: Receiver<RecordMessage>, dir: std::path::PathBuf, mixdown: bool) {
+/// Ogg CRC32 (polynomial 0x04c11db7, MSB-first, init 0), per the Ogg
+/// container specification.
+fn ogg_crc(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0;
+    for &byte in data {
+        crc ^= u32::from(byte) << 24;
+        for _ in 0..8 {
+            crc = if crc & 0x8000_0000 != 0 {
+                (crc << 1) ^ 0x04c1_1db7
+            } else {
+                crc << 1
+            };
+        }
+    }
+    crc
+}
+
+/// Write one Ogg page holding a single packet (or an empty
+/// end-of-stream page when `packet` is empty and `segments` must be
+/// zero-length). Returns false on write failure; the caller keeps
+/// recording into the void rather than failing the session.
+#[allow(clippy::too_many_arguments)]
+fn write_ogg_page(
+    file: &mut std::fs::File,
+    serial: u32,
+    sequence: u32,
+    granule: i64,
+    flags: u8,
+    packet: &[u8],
+) -> bool {
+    let mut segments: Vec<u8> = Vec::new();
+    let mut remaining = packet.len();
+    if remaining == 0 {
+        // Empty page: no segments at all.
+    } else {
+        while remaining >= 255 {
+            segments.push(255);
+            remaining -= 255;
+        }
+        segments.push(remaining as u8);
+    }
+    let mut page = Vec::with_capacity(27 + segments.len() + packet.len());
+    page.extend_from_slice(b"OggS");
+    page.push(0); // stream structure version
+    page.push(flags);
+    page.extend_from_slice(&granule.to_le_bytes());
+    page.extend_from_slice(&serial.to_le_bytes());
+    page.extend_from_slice(&sequence.to_le_bytes());
+    page.extend_from_slice(&0u32.to_le_bytes()); // CRC placeholder
+    page.push(u8::try_from(segments.len()).unwrap_or(255));
+    page.extend_from_slice(&segments);
+    page.extend_from_slice(packet);
+    let crc = ogg_crc(&page);
+    page[22..26].copy_from_slice(&crc.to_le_bytes());
+    file.write_all(&page).is_ok()
+}
+
+/// Ogg/Opus output file: OpusHead + OpusTags pages, then one page
+/// per 40 ms packet. Samples accumulate in `pending`; a short tail
+/// at finalize is zero-padded to a full packet (≤40 ms of trailing
+/// silence) so packet durations stay uniform.
+struct OpusFile {
+    file: std::fs::File,
+    encoder: srs_audio::RecordingEncoder,
+    pending: Vec<i16>,
+    serial: u32,
+    sequence: u32,
+    granule: i64,
+}
+
+const PACKET_SAMPLES: usize = srs_audio::OUTPUT_SAMPLES;
+impl OpusFile {
+    fn create(path: &std::path::Path, serial: u32) -> Option<Self> {
+        let mut file = std::fs::File::create(path).ok()?;
+        let mut head = Vec::with_capacity(19);
+        head.extend_from_slice(b"OpusHead");
+        head.push(1); // version
+        head.push(1); // channels (mono)
+        head.extend_from_slice(&0u16.to_le_bytes()); // pre-skip
+        head.extend_from_slice(&RATE.to_le_bytes()); // input sample rate
+        head.extend_from_slice(&0i16.to_le_bytes()); // output gain
+        head.push(0); // channel mapping family (mono)
+        if !write_ogg_page(&mut file, serial, 0, 0, 0x02, &head) {
+            return None;
+        }
+        let vendor = b"dcs-srs-rust";
+        let mut tags = Vec::new();
+        tags.extend_from_slice(b"OpusTags");
+        tags.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
+        tags.extend_from_slice(vendor);
+        tags.extend_from_slice(&0u32.to_le_bytes()); // user comment count
+        if !write_ogg_page(&mut file, serial, 1, 0, 0, &tags) {
+            return None;
+        }
+        Some(Self {
+            file,
+            encoder: srs_audio::RecordingEncoder::new().ok()?,
+            pending: Vec::new(),
+            serial,
+            sequence: 2,
+            granule: 0,
+        })
+    }
+    fn emit(&mut self, frame: &[i16; PACKET_SAMPLES], flags: u8) {
+        let mut packet = Vec::new();
+        if self.encoder.encode_frame(frame, &mut packet).is_err() {
+            return;
+        }
+        self.granule += PACKET_SAMPLES as i64;
+        if write_ogg_page(
+            &mut self.file,
+            self.serial,
+            self.sequence,
+            self.granule,
+            flags,
+            &packet,
+        ) {
+            self.sequence += 1;
+        }
+    }
+    fn append(&mut self, samples: &[i16]) {
+        self.pending.extend_from_slice(samples);
+        while self.pending.len() >= PACKET_SAMPLES {
+            let frame: [i16; PACKET_SAMPLES] = self.pending[..PACKET_SAMPLES].try_into().unwrap();
+            self.pending.drain(..PACKET_SAMPLES);
+            self.emit(&frame, 0);
+        }
+    }
+    fn finalize(&mut self) {
+        if !self.pending.is_empty() {
+            let mut frame = [0i16; PACKET_SAMPLES];
+            frame[..self.pending.len()].copy_from_slice(&self.pending);
+            self.pending.clear();
+            self.emit(&frame, 0x04); // end of stream on the last page
+        } else {
+            // EOS on an empty page at the current granule.
+            if write_ogg_page(
+                &mut self.file,
+                self.serial,
+                self.sequence,
+                self.granule,
+                0x04,
+                &[],
+            ) {
+                self.sequence += 1;
+            }
+        }
+        let _ = self.file.flush();
+    }
+}
+
+enum RadioFile {
+    Wav(WavFile),
+    Opus(OpusFile),
+}
+impl RadioFile {
+    /// `serial_seed` distinguishes Ogg streams (radio index;
+    /// u8::MAX for mixdown).
+    fn create(path: &std::path::Path, format: RecordingFormat, serial_seed: u8) -> Option<Self> {
+        // "SRS" + stream byte: stable per-session stream serials.
+        let serial = 0x5352_5000 | u32::from(serial_seed);
+        match format {
+            RecordingFormat::Wav => WavFile::create(path).map(Self::Wav),
+            RecordingFormat::Opus => OpusFile::create(path, serial).map(Self::Opus),
+        }
+    }
+    fn append(&mut self, samples: &[i16]) {
+        match self {
+            Self::Wav(file) => file.append(samples),
+            Self::Opus(file) => file.append(samples),
+        }
+    }
+    fn finalize(&mut self) {
+        match self {
+            Self::Wav(file) => file.finalize(),
+            Self::Opus(file) => file.finalize(),
+        }
+    }
+}
+
+fn run_writer(
+    rx: Receiver<RecordMessage>,
+    dir: std::path::PathBuf,
+    mixdown: bool,
+    format: RecordingFormat,
+) {
     let mut files: HashMap<u8, RadioFile> = HashMap::new();
     // Mixdown state: per-radio samples accumulated for the current
     // tick, flushed on each Tick barrier.
@@ -117,8 +322,11 @@ fn run_writer(rx: Receiver<RecordMessage>, dir: std::path::PathBuf, mixdown: boo
                     mixdown_frame_len = mixdown_frame_len.max(frame.samples.len());
                 } else {
                     if !files.contains_key(&frame.radio)
-                        && let Some(file) =
-                            RadioFile::create(&dir.join(format!("radio-{}.wav", frame.radio)))
+                        && let Some(file) = RadioFile::create(
+                            &dir.join(format!("radio-{}.{}", frame.radio, format.extension())),
+                            format,
+                            frame.radio,
+                        )
                     {
                         files.insert(frame.radio, file);
                     }
@@ -150,7 +358,11 @@ fn run_writer(rx: Receiver<RecordMessage>, dir: std::path::PathBuf, mixdown: boo
                 }
                 tick_buffers.clear();
                 if mixdown_file.is_none() {
-                    mixdown_file = RadioFile::create(&dir.join("mixdown.wav"));
+                    mixdown_file = RadioFile::create(
+                        &dir.join(format!("mixdown.{}", format.extension())),
+                        format,
+                        u8::MAX,
+                    );
                 }
                 if let Some(file) = mixdown_file.as_mut() {
                     file.append(&mixed);
@@ -170,7 +382,7 @@ impl RecordingWriter {
     /// Create the timestamped recording directory and spawn the
     /// writer thread. Returns `None` when the directory cannot be
     /// created (recording stays off rather than failing the session).
-    pub fn spawn(base_dir: &str, mixdown: bool) -> Option<Self> {
+    pub fn spawn(base_dir: &str, mixdown: bool, format: RecordingFormat) -> Option<Self> {
         if base_dir.is_empty() {
             return None;
         }
@@ -184,7 +396,7 @@ impl RecordingWriter {
         let thread_dir = dir.clone();
         let handle = std::thread::Builder::new()
             .name("srs-recording".into())
-            .spawn(move || run_writer(rx, thread_dir, mixdown))
+            .spawn(move || run_writer(rx, thread_dir, mixdown, format))
             .ok()?;
         Some(Self {
             tx: Some(tx),
@@ -250,7 +462,8 @@ mod tests {
     #[test]
     fn writer_creates_per_radio_wav_with_patched_sizes() {
         let base = temp_base("basic");
-        let mut writer = RecordingWriter::spawn(base.to_str().unwrap(), false).unwrap();
+        let mut writer =
+            RecordingWriter::spawn(base.to_str().unwrap(), false, RecordingFormat::Wav).unwrap();
         let dir = writer.dir.clone();
         for radio in [1u8, 2] {
             for frame in 0..3 {
@@ -286,7 +499,8 @@ mod tests {
     #[test]
     fn writer_drops_when_full_without_blocking() {
         let base = temp_base("full");
-        let mut writer = RecordingWriter::spawn(base.to_str().unwrap(), false).unwrap();
+        let mut writer =
+            RecordingWriter::spawn(base.to_str().unwrap(), false, RecordingFormat::Wav).unwrap();
         let mut sent = 0;
         for _ in 0..10000 {
             match writer.try_send(RecordFrame {
@@ -307,7 +521,8 @@ mod tests {
     #[test]
     fn mixdown_mode_mixes_tick_frames_with_sqrt_headroom() {
         let base = temp_base("mixdown");
-        let mut writer = RecordingWriter::spawn(base.to_str().unwrap(), true).unwrap();
+        let mut writer =
+            RecordingWriter::spawn(base.to_str().unwrap(), true, RecordingFormat::Wav).unwrap();
         let dir = writer.dir.clone();
         // Tick 1: two radios at constant levels sum to (a+b)/sqrt(2).
         assert!(matches!(
@@ -347,6 +562,108 @@ mod tests {
         assert_eq!(sample(1920), 0, "silent tick preserved");
         assert_eq!(sample(3840), 8000, "single radio unscaled");
         assert!(!std::path::Path::new(&dir).join("radio-1.wav").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn opus_mode_writes_valid_ogg_pages_that_decode() {
+        let base = temp_base("opus");
+        let mut writer =
+            RecordingWriter::spawn(base.to_str().unwrap(), false, RecordingFormat::Opus).unwrap();
+        let dir = writer.dir.clone();
+        let sine = |n: usize| {
+            (0..n)
+                .map(|i| {
+                    (12000.0 * (std::f64::consts::TAU * 700.0 * i as f64 / 48_000.0).sin()) as i16
+                })
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..3 {
+            assert!(matches!(
+                writer.try_send(RecordFrame {
+                    radio: 1,
+                    samples: sine(1920),
+                }),
+                SendOutcome::Sent
+            ));
+        }
+        // Short tail: zero-padded into a fourth packet at finalize.
+        assert!(matches!(
+            writer.try_send(RecordFrame {
+                radio: 1,
+                samples: sine(480),
+            }),
+            SendOutcome::Sent
+        ));
+        writer.stop();
+        let dir_path = std::path::Path::new(&dir);
+        assert!(
+            !dir_path.join("radio-1.wav").exists(),
+            "no WAV in Opus mode"
+        );
+        let bytes = std::fs::read(dir_path.join("radio-1.opus")).unwrap();
+        // Walk Ogg pages, verifying CRCs independently of the writer.
+        struct Page {
+            flags: u8,
+            granule: i64,
+            serial: u32,
+            sequence: u32,
+            packet: Vec<u8>,
+        }
+        let mut pages: Vec<Page> = Vec::new();
+        let mut pos = 0;
+        while pos < bytes.len() {
+            assert_eq!(&bytes[pos..pos + 4], b"OggS", "page magic at {pos}");
+            assert_eq!(bytes[pos + 4], 0, "stream version");
+            let flags = bytes[pos + 5];
+            let granule = i64::from_le_bytes(bytes[pos + 6..pos + 14].try_into().unwrap());
+            let serial = u32::from_le_bytes(bytes[pos + 14..pos + 18].try_into().unwrap());
+            let sequence = u32::from_le_bytes(bytes[pos + 18..pos + 22].try_into().unwrap());
+            let crc_stored = u32::from_le_bytes(bytes[pos + 22..pos + 26].try_into().unwrap());
+            let nseg = usize::from(bytes[pos + 26]);
+            let seg_start = pos + 27;
+            let packet_len: usize = bytes[seg_start..seg_start + nseg]
+                .iter()
+                .map(|&s| usize::from(s))
+                .sum();
+            let page_end = seg_start + nseg + packet_len;
+            let mut page_bytes = bytes[pos..page_end].to_vec();
+            page_bytes[22..26].copy_from_slice(&0u32.to_le_bytes());
+            assert_eq!(ogg_crc(&page_bytes), crc_stored, "page {sequence} CRC");
+            pages.push(Page {
+                flags,
+                granule,
+                serial,
+                sequence,
+                packet: bytes[seg_start + nseg..page_end].to_vec(),
+            });
+            pos = page_end;
+        }
+        assert_eq!(pos, bytes.len(), "pages exactly tile the file");
+        assert_eq!(pages.len(), 6, "OpusHead + OpusTags + 4 audio packets");
+        assert_eq!(pages[0].flags & 0x02, 0x02, "first page is BOS");
+        assert!(pages[0].packet.starts_with(b"OpusHead"), "OpusHead packet");
+        assert_eq!(pages[0].packet[9], 1, "mono channel count in OpusHead");
+        assert!(pages[1].packet.starts_with(b"OpusTags"), "OpusTags packet");
+        let granules: Vec<i64> = pages.iter().map(|page| page.granule).collect();
+        assert_eq!(granules, [0, 0, 1920, 3840, 5760, 7680]);
+        for (index, page) in pages.iter().enumerate() {
+            assert_eq!(page.sequence, index as u32);
+            assert_eq!(page.serial, pages[0].serial);
+        }
+        assert_eq!(
+            pages.last().unwrap().flags & 0x04,
+            0x04,
+            "EOS on final page"
+        );
+        // Every audio packet decodes to the 700 Hz tone at level.
+        let mut decoder = srs_audio::Decoder::new().unwrap();
+        let mut pcm = [0i16; 1920];
+        for page in &pages[2..] {
+            decoder.decode(&page.packet, &mut pcm).unwrap();
+            let rms = (pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / 1920.0).sqrt();
+            assert!(rms > 3000.0, "decoded tone rms {rms}");
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 
