@@ -119,6 +119,8 @@ fn rows(
                 }
                 .into(),
                 enabled: matches!(radio.modulation, Modulation::AM | Modulation::FM),
+                simul: radio.simul,
+                rx_only: radio.rx_only,
             })
             .collect::<Vec<_>>(),
     ))
@@ -916,6 +918,31 @@ impl App {
             slot,
             hz: radio.frequency_hz,
             modulation: flipped,
+        };
+        let result = self.apply_edit(ui, change.into(), None, None);
+        ui.set_problem(result.err().unwrap_or(Problem::None) as i32);
+    }
+    /// Flip one slot's simul membership (overlay row button)
+    /// through the validated edit path.
+    fn toggle_simul_slot(&mut self, ui: &MainWindow, slot: usize) {
+        let Some(radio) = self.radios.get(slot) else {
+            return;
+        };
+        let change = RadioChange::Simul {
+            slot,
+            simul: !radio.simul,
+        };
+        let result = self.apply_edit(ui, change.into(), None, None);
+        ui.set_problem(result.err().unwrap_or(Problem::None) as i32);
+    }
+    /// Flip one slot's receive-only flag (overlay row button).
+    fn toggle_rx_only_slot(&mut self, ui: &MainWindow, slot: usize) {
+        let Some(radio) = self.radios.get(slot) else {
+            return;
+        };
+        let change = RadioChange::RxOnly {
+            slot,
+            rx_only: !radio.rx_only,
         };
         let result = self.apply_edit(ui, change.into(), None, None);
         ui.set_problem(result.err().unwrap_or(Problem::None) as i32);
@@ -2079,6 +2106,24 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_tune_slot(move |slot, code| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.radio_button_on(&main, slot, code);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_toggle_simul(move |slot| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.toggle_simul_slot(&main, slot as usize);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_toggle_rx_only(move |slot| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.toggle_rx_only_slot(&main, slot as usize);
                 }
             });
         }

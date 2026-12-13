@@ -3,7 +3,7 @@ import { Strings } from "strings.slint";
 export { Strings }
 export struct PeerRow { name: string, coalition: int }
 export struct PolicyRow { index: int, state: int }
-export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool }
+export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool }
 export struct BindingRow { slot: int, value: string, capturing: bool }
 global Theme {
     out property<color> background: #171b20;
@@ -731,7 +731,7 @@ export component MainWindow inherits Window {
 /// (focus/ownership rules), and TX/RX state is text, not color.
 export component OverlayWindow inherits Window {
     title: Strings.overlay-title;
-    preferred-width: 360px;
+    preferred-width: 440px;
     preferred-height: 440px;
     min-width: 220px;
     min-height: 180px;
@@ -753,6 +753,9 @@ export component OverlayWindow inherits Window {
     callback step-volume(int, bool);
     /// Slot modulation toggle AM↔FM.
     callback toggle-modulation(int);
+    /// Slot simul membership / receive-only toggles.
+    callback toggle-simul(int);
+    callback toggle-rx-only(int);
     in-out property<string> freq-text;
     callback apply-freq(string);
     in-out property<string> guard-text;
@@ -791,6 +794,8 @@ export component OverlayWindow inherits Window {
                     Button { text: "V−"; min-width: 24px; clicked => { root.step-volume(idx + 1, false); } }
                     Button { text: "V+"; min-width: 24px; clicked => { root.step-volume(idx + 1, true); } }
                     Button { text: "M"; min-width: 22px; clicked => { root.toggle-mute(idx + 1); } }
+                    Button { text: radio.simul ? "SIM" : "S"; min-width: 26px; clicked => { root.toggle-simul(idx + 1); } }
+                    Button { text: radio.rx-only ? "RXO" : "R"; min-width: 26px; clicked => { root.toggle-rx-only(idx + 1); } }
                 }
                 if radio.rx: Label { text: Strings.overlay-rx; color: Theme.accent; font-weight: 700; vertical-alignment: center; }
                 if radio.muted: Label { text: Strings.overlay-muted; color: Theme.muted; vertical-alignment: center; }
