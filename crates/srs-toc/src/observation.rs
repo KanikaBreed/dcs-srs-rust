@@ -47,6 +47,25 @@ pub struct SessionDetails {
     /// Roster ids whose clients consent to being recorded
     /// (`AllowRecord` true), for the recording tap's consent filter.
     pub record_allowed: Vec<String>,
+    /// Per-speaker cockpit ambient volumes (0..1) from roster
+    /// metadata, for synthesized ambient noise. Internal only.
+    pub ambient_vols: Vec<(String, f32)>,
+}
+fn ambient_vols(
+    peers: &std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
+) -> Vec<(String, f32)> {
+    peers
+        .iter()
+        .take(DISPLAY_CLIENT_LIMIT)
+        .filter_map(|(id, peer)| {
+            let vol = peer
+                .get("Ambient")
+                .and_then(|ambient| ambient.get("vol"))
+                .and_then(serde_json::Value::as_f64)
+                .filter(|vol| vol.is_finite())?;
+            Some((id.clone(), vol.clamp(0.0, 1.0) as f32))
+        })
+        .collect()
 }
 fn record_allowed_ids(
     peers: &std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
@@ -200,6 +219,7 @@ impl SessionDetails {
                 })
                 .collect(),
             record_allowed: record_allowed_ids(session.clients()),
+            ambient_vols: ambient_vols(session.clients()),
         }
     }
 }
