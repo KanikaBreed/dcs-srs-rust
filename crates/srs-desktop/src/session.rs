@@ -151,6 +151,8 @@ pub struct Snapshot {
     pub dcs_linked: bool,
     /// Latest cockpit-reported selected slot (1..=10), if any.
     pub dcs_selected: Option<usize>,
+    /// Latest auto-connect server suggestion from DCS, if any.
+    pub dcs_suggestion: Option<String>,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -167,6 +169,7 @@ impl Default for Snapshot {
             transmitter: String::new(),
             dcs_linked: false,
             dcs_selected: None,
+            dcs_suggestion: None,
         }
     }
 }
@@ -240,10 +243,14 @@ impl Handle {
         let (dcs_unit_tx, dcs_unit) = watch::channel(None);
         let (dcs_ptt_tx, dcs_ptt) = watch::channel(false);
         let (dcs_position_tx, dcs_position) = watch::channel(None);
+        let (dcs_name_tx, dcs_name) = watch::channel(None);
+        let (dcs_suggestion_tx, dcs_suggestion) = watch::channel(None);
         let dcs_edits = edits.clone();
         let watches_edit_tx = edits.clone();
         let watches_selected_tx = dcs_selected_tx.clone();
         let dcs_stop = stopped.clone();
+        let game_gui_stop = stopped.clone();
+        let autoconnect_stop = stopped.clone();
         let stopped_for_watches = stopped.clone();
         let (view, receiver) = watch::channel(Snapshot {
             radios: config.radios.clone(),
@@ -285,11 +292,41 @@ impl Handle {
                                     .await;
                                 }
                             });
+                            tokio::spawn(async move {
+                                if let Ok(socket) = tokio::net::UdpSocket::bind((
+                                    "127.0.0.1",
+                                    srs_dcs::DCS_GAME_GUI_PORT,
+                                ))
+                                .await
+                                {
+                                    crate::dcs::game_gui_listener(
+                                        socket,
+                                        game_gui_stop,
+                                        dcs_name_tx,
+                                    )
+                                    .await;
+                                }
+                            });
+                            tokio::spawn(async move {
+                                if let Ok(socket) = tokio::net::UdpSocket::bind((
+                                    "127.0.0.1",
+                                    srs_dcs::DCS_AUTO_CONNECT_PORT,
+                                ))
+                                .await
+                                {
+                                    crate::dcs::autoconnect_listener(
+                                        socket,
+                                        autoconnect_stop,
+                                        dcs_suggestion_tx,
+                                    )
+                                    .await;
+                                }
+                            });
                         }
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_position, background: background_settings, effects: effects_settings, recording: recording_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -383,6 +420,8 @@ struct Watches {
     dcs_unit: watch::Receiver<Option<u32>>,
     dcs_ptt: watch::Receiver<bool>,
     dcs_position: watch::Receiver<Option<[f64; 3]>>,
+    dcs_name: watch::Receiver<Option<String>>,
+    dcs_suggestion: watch::Receiver<Option<String>>,
     background: watch::Receiver<srs_toc::BackgroundNoise>,
     effects: watch::Receiver<srs_toc::RadioEffectsSettings>,
     recording: watch::Receiver<srs_toc::RecordingSettings>,
@@ -486,6 +525,8 @@ async fn connected(
         dcs_unit,
         dcs_ptt: mut dcs_ptt_w,
         dcs_position,
+        mut dcs_name,
+        dcs_suggestion: mut dcs_suggestion_w,
         mut background,
         mut effects,
         mut recording,
@@ -495,6 +536,7 @@ async fn connected(
     } = watches;
     let mut current_dcs_linked = *dcs_linked.borrow_and_update();
     let mut current_dcs_selected = *dcs_selected_w.borrow_and_update();
+    let mut current_dcs_suggestion = dcs_suggestion_w.borrow_and_update().clone();
     let mut current_dcs_ptt = *dcs_ptt_w.borrow_and_update();
     view.send_modify(|s| {
         s.problem = Problem::None;
@@ -690,6 +732,12 @@ async fn connected(
             if dcs_selected_w.has_changed().unwrap_or(false) {
                 current_dcs_selected = *dcs_selected_w.borrow_and_update();
             }
+            if dcs_name.has_changed().unwrap_or(false) {
+                controller.set_dcs_name(dcs_name.borrow_and_update().clone());
+            }
+            if dcs_suggestion_w.has_changed().unwrap_or(false) {
+                current_dcs_suggestion = dcs_suggestion_w.borrow_and_update().clone();
+            }
             if dcs_ptt_w.has_changed().unwrap_or(false) {
                 current_dcs_ptt = *dcs_ptt_w.borrow_and_update();
             }
@@ -751,6 +799,7 @@ async fn connected(
                 snapshot.transmitter = resolve_transmitter(&snapshot.details, &snapshot.status);
                 snapshot.dcs_linked = current_dcs_linked;
                 snapshot.dcs_selected = current_dcs_selected;
+                snapshot.dcs_suggestion = current_dcs_suggestion.clone();
             });
             tokio::select! {
                 biased;
@@ -764,6 +813,8 @@ async fn connected(
                 _ = recording.changed() => { controller.set_recording_settings(recording.borrow_and_update().clone()); },
                 _ = dcs_linked.changed() => { current_dcs_linked = *dcs_linked.borrow_and_update(); },
                 _ = dcs_selected_w.changed() => { current_dcs_selected = *dcs_selected_w.borrow_and_update(); },
+                _ = dcs_name.changed() => { controller.set_dcs_name(dcs_name.borrow_and_update().clone()); },
+                _ = dcs_suggestion_w.changed() => { current_dcs_suggestion = dcs_suggestion_w.borrow_and_update().clone(); },
                 _ = dcs_ptt_w.changed() => { current_dcs_ptt = *dcs_ptt_w.borrow_and_update(); },
                 edit = edits.recv() => {
                     let Some(edit) = edit else { return Ok(()); };
@@ -868,6 +919,8 @@ mod tests {
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
         let (_dcs_ptt_tx, dcs_ptt_rx) = watch::channel(false);
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
+        let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
+        let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);
         let (_stop_tx, stop_rx) = watch::channel(false);
         let (view, _) = watch::channel(Snapshot::default());
         let began = Instant::now();
@@ -886,6 +939,8 @@ mod tests {
                     dcs_unit: dcs_unit_rx,
                     dcs_ptt: dcs_ptt_rx,
                     dcs_position: dcs_position_rx,
+                    dcs_name: dcs_name_rx,
+                    dcs_suggestion: dcs_suggestion_rx,
                     background: background_rx,
                     effects: effects_rx,
                     recording: recording_rx,
@@ -938,6 +993,8 @@ mod tests {
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
         let (_dcs_ptt_tx, dcs_ptt_rx) = watch::channel(false);
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
+        let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
+        let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);
         let (_stop_tx, stop_rx) = watch::channel(false);
         let (view, _) = watch::channel(Snapshot::default());
         assert_eq!(
@@ -955,6 +1012,8 @@ mod tests {
                     dcs_unit: dcs_unit_rx,
                     dcs_ptt: dcs_ptt_rx,
                     dcs_position: dcs_position_rx,
+                    dcs_name: dcs_name_rx,
+                    dcs_suggestion: dcs_suggestion_rx,
                     background: background_rx,
                     effects: effects_rx,
                     recording: recording_rx,

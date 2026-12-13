@@ -48,6 +48,7 @@ struct App {
     bindings: [Option<profiles::KeyBinding>; profiles::BINDING_COUNT],
     capturing: Option<usize>,
     dcs_selected_seen: Option<usize>,
+    dcs_suggestion_seen: Option<String>,
     recording_base_dir: String,
     modifiers: bool,
     ctrl: bool,
@@ -1333,6 +1334,15 @@ impl App {
             }
             .into(),
         );
+        if snapshot.dcs_suggestion.is_some() && snapshot.dcs_suggestion != self.dcs_suggestion_seen
+        {
+            self.dcs_suggestion_seen = snapshot.dcs_suggestion.clone();
+            if !ui.get_busy()
+                && let Some(suggestion) = &snapshot.dcs_suggestion
+            {
+                ui.set_server(suggestion.as_str().into());
+            }
+        }
         if snapshot.dcs_selected.is_some() && snapshot.dcs_selected != self.dcs_selected_seen {
             self.dcs_selected_seen = snapshot.dcs_selected;
             if let Some(slot) = snapshot.dcs_selected {
@@ -1527,6 +1537,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         bindings: profiles::default_bindings(),
         capturing: None,
         dcs_selected_seen: None,
+        dcs_suggestion_seen: None,
         recording_base_dir,
         modifiers: false,
         ctrl: false,
