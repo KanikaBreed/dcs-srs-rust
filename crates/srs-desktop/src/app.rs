@@ -887,6 +887,19 @@ impl App {
             ui.set_muted(muted);
         }
     }
+    /// Step one slot's local receive level by 10% (overlay row
+    /// buttons; same semantics as the volume bound actions).
+    fn step_volume_slot(&mut self, ui: &MainWindow, slot: usize, up: bool) {
+        let Some(level) = self.monitor.get(slot).copied() else {
+            return;
+        };
+        let (percent, muted) = if up {
+            (level.percent().saturating_add(10).min(100), false)
+        } else {
+            (level.percent().saturating_sub(10), level.muted())
+        };
+        self.edit_monitor_slot(ui, slot, i32::from(percent), muted);
+    }
     /// Toggle one slot's mute bit (overlay row button).
     fn toggle_mute_slot(&mut self, ui: &MainWindow, slot: usize) {
         let Some(level) = self.monitor.get(slot).copied() else {
@@ -1936,6 +1949,15 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_tune_slot(move |slot, code| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.radio_button_on(&main, slot, code);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_step_volume(move |slot, up| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.step_volume_slot(&main, slot as usize, up);
                 }
             });
         }
