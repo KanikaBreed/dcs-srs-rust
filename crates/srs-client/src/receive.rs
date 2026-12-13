@@ -370,6 +370,9 @@ struct Stream {
     bg_state: u64,
     bg_pink: [f32; 3],
     bg_lowpass: f32,
+    /// Separate generator/filter state for ambient noise.
+    amb_state: u64,
+    amb_brown: f32,
 }
 /// Next uniform sample in [-4096, 4096), upstream's ±1/8 full-scale
 /// encryption-failure noise amplitude (`RandomFloat` in
@@ -404,6 +407,55 @@ fn loss_scale(metadata: &Reception, modulation: Modulation) -> f32 {
         1.0
     };
     (power * los).clamp(0.0, 1.0)
+}
+/// Synthesized cockpit ambient noise settings (upstream
+/// `AmbientCockpitNoiseEffect` role): mixed under reception at the
+/// sender-reported ambient volume. Off by default here (upstream
+/// defaults the main toggle on, intercom off).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AmbientNoise {
+    pub enabled: bool,
+    pub intercom_enabled: bool,
+    /// User volume percent (0..100).
+    pub volume: u8,
+}
+impl Default for AmbientNoise {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            intercom_enabled: false,
+            volume: 100,
+        }
+    }
+}
+/// Add synthesized brown-ish cockpit ambience into decoded samples.
+/// Level is `vol * user_volume` against a fixed reference (sender
+/// volumes are 0..1); MIDS is exempt and intercom requires its own
+/// toggle, matching upstream's `AddCockpitAmbientAudio` gates.
+fn add_ambient_noise(
+    stream: &mut Stream,
+    samples: &mut [i16],
+    volume: f32,
+    modulation: Modulation,
+    settings: AmbientNoise,
+) {
+    if !settings.enabled
+        || volume.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+        || modulation == Modulation::MIDS
+        || (modulation == Modulation::INTERCOM && !settings.intercom_enabled)
+    {
+        return;
+    }
+    let level = volume.clamp(0.0, 1.0) * (f32::from(settings.volume.min(100)) / 100.0) * 0.2;
+    if level <= 0.0 {
+        return;
+    }
+    for sample in samples.iter_mut() {
+        let white = noise_sample(&mut stream.amb_state) as f32 / 4096.0;
+        stream.amb_brown = (stream.amb_brown + white * 0.03) * 0.997;
+        let value = *sample as f32 + stream.amb_brown * level * 32_767.0;
+        *sample = value.clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+    }
 }
 /// Upstream background-noise gain in dB for a reception frequency:
 /// `-ln(freq_MHz) * 5` plus the band offset (HF ≤25 MHz uses the HF
@@ -533,6 +585,8 @@ pub(crate) struct ReceiveState {
     /// When true, mix ticks collect recording-tap segments.
     recording_enabled: bool,
     background: BackgroundNoise,
+    ambient: AmbientNoise,
+    ambient_speakers: std::collections::HashMap<ClientId, f32>,
     /// Latest LOS snapshot (own position + per-speaker entries).
     los_own: Option<[f64; 3]>,
     los_speakers: std::collections::HashMap<ClientId, LosEntry>,
@@ -549,6 +603,8 @@ impl Default for ReceiveState {
             selected: 1,
             recording_enabled: false,
             background: BackgroundNoise::default(),
+            ambient: AmbientNoise::default(),
+            ambient_speakers: std::collections::HashMap::new(),
             los_own: None,
             los_speakers: std::collections::HashMap::new(),
             effects: RadioEffects::default(),
@@ -586,6 +642,20 @@ impl VoiceConnection {
     pub fn set_radio_effects(&mut self, mut settings: RadioEffects) {
         settings.amount = settings.amount.min(100);
         self.receive.effects = settings;
+    }
+
+    pub fn set_ambient_noise(&mut self, mut settings: AmbientNoise) {
+        settings.volume = settings.volume.min(100);
+        self.receive.ambient = settings;
+    }
+    /// Per-speaker ambient volumes from roster metadata (0..1,
+    /// clamped; unknown speakers are silent). Bounded at 256 ids.
+    pub fn set_ambient_speakers(&mut self, speakers: Vec<(ClientId, f32)>) {
+        self.receive.ambient_speakers = speakers
+            .into_iter()
+            .take(256)
+            .map(|(id, volume)| (id, volume.clamp(0.0, 1.0)))
+            .collect();
     }
 
     pub fn set_background_noise(&mut self, mut settings: BackgroundNoise) {
@@ -760,6 +830,19 @@ impl VoiceConnection {
                         modulation,
                         self.receive.background,
                     );
+                    let amb_vol = self
+                        .receive
+                        .ambient_speakers
+                        .get(&stream.speaker)
+                        .copied()
+                        .unwrap_or(0.0);
+                    add_ambient_noise(
+                        stream,
+                        &mut decoded,
+                        amb_vol,
+                        modulation,
+                        self.receive.ambient,
+                    );
                 }
                 mix.speakers += 1;
                 let level = self.receive.monitor[frame.metadata.radio];
@@ -910,6 +993,8 @@ impl VoiceConnection {
                 bg_state: noise_seed(&packet.original_client_id) ^ 0xA076_1D64_78BD_642F,
                 bg_pink: [0.0; 3],
                 bg_lowpass: 0.0,
+                amb_state: noise_seed(&packet.original_client_id) ^ 0xE703_7ED1_A0B4_28DB,
+                amb_brown: 0.0,
                 fx_preset: None,
                 fx_state: None,
                 fx_scratch: Vec::new(),
@@ -1014,6 +1099,19 @@ impl VoiceConnection {
                         modulation,
                         self.receive.background,
                     );
+                    let amb_vol = self
+                        .receive
+                        .ambient_speakers
+                        .get(&stream.speaker)
+                        .copied()
+                        .unwrap_or(0.0);
+                    add_ambient_noise(
+                        stream,
+                        &mut pcm[..],
+                        amb_vol,
+                        modulation,
+                        self.receive.ambient,
+                    );
                 }
                 let gain = smoothed[frame.metadata.radio].gain;
                 for sample in pcm {
@@ -1067,6 +1165,8 @@ mod tests {
             bg_state: noise_seed(&speaker) ^ 0xA076_1D64_78BD_642F,
             bg_pink: [0.0; 3],
             bg_lowpass: 0.0,
+            amb_state: noise_seed(&speaker) ^ 0xE703_7ED1_A0B4_28DB,
+            amb_brown: 0.0,
             fx_preset: None,
             fx_state: None,
             fx_scratch: Vec::new(),
@@ -1135,6 +1235,69 @@ mod tests {
         let (mut sa, mut sb) = ([0i16; 480], [0i16; 480]);
         add_background_noise(&mut a, &mut sa, 251e6, Modulation::FM, enabled);
         add_background_noise(&mut b, &mut sb, 251e6, Modulation::FM, enabled);
+        assert_eq!(sa, sb);
+    }
+    #[test]
+    fn ambient_noise_levels_and_gates() {
+        use super::{AmbientNoise, add_ambient_noise};
+        use srs_protocol::voice::Modulation;
+        let on = AmbientNoise {
+            enabled: true,
+            intercom_enabled: false,
+            volume: 100,
+        };
+        // Silence in, brown rumble out at vol=1 (RMS ~8% FS).
+        let mut stream = test_stream();
+        let mut samples = [0i16; 48000];
+        add_ambient_noise(&mut stream, &mut samples, 1.0, Modulation::AM, on);
+        let level = rms(&samples);
+        assert!((1000.0..2500.0).contains(&level), "ambient rms {level}");
+        // Half volume halves the level (same seed sequence).
+        let mut stream = test_stream();
+        let mut half = [0i16; 48000];
+        add_ambient_noise(&mut stream, &mut half, 0.5, Modulation::AM, on);
+        assert!((level * 0.35..level * 0.65).contains(&rms(&half)));
+        // Zero sender volume and disabled settings stay silent.
+        let mut stream = test_stream();
+        let mut silent = [0i16; 1920];
+        add_ambient_noise(&mut stream, &mut silent, 0.0, Modulation::AM, on);
+        add_ambient_noise(
+            &mut stream,
+            &mut silent,
+            1.0,
+            Modulation::AM,
+            AmbientNoise::default(),
+        );
+        assert!(silent.iter().all(|s| *s == 0));
+        // MIDS exempt; intercom needs its own toggle.
+        let mut stream = test_stream();
+        let mut mids = [0i16; 1920];
+        add_ambient_noise(&mut stream, &mut mids, 1.0, Modulation::MIDS, on);
+        assert!(mids.iter().all(|s| *s == 0));
+        let mut stream = test_stream();
+        let mut intercom = [0i16; 1920];
+        add_ambient_noise(&mut stream, &mut intercom, 1.0, Modulation::INTERCOM, on);
+        assert!(intercom.iter().all(|s| *s == 0));
+        add_ambient_noise(
+            &mut stream,
+            &mut intercom,
+            1.0,
+            Modulation::INTERCOM,
+            AmbientNoise {
+                intercom_enabled: true,
+                ..on
+            },
+        );
+        assert!(
+            rms(&intercom) > 500.0,
+            "intercom ambient plays when enabled"
+        );
+        // Deterministic per stream.
+        let mut a = test_stream();
+        let mut b = test_stream();
+        let (mut sa, mut sb) = ([0i16; 480], [0i16; 480]);
+        add_ambient_noise(&mut a, &mut sa, 1.0, Modulation::AM, on);
+        add_ambient_noise(&mut b, &mut sb, 1.0, Modulation::AM, on);
         assert_eq!(sa, sb);
     }
 }

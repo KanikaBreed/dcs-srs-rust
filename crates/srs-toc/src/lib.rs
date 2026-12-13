@@ -6,7 +6,7 @@ pub mod observation;
 mod recording;
 mod tones;
 pub use input::{
-    BackgroundNoise, Controller, INPUT_LEASE, InputEvents, LosState, MasterLevels,
+    AmbientNoise, BackgroundNoise, Controller, INPUT_LEASE, InputEvents, LosState, MasterLevels,
     RadioEffectsSettings, RecordingSettings, ToneSettings, VoxSettings, controls,
 };
 use srs_audio::{Encoder, MAX_OPUS_BYTES, OUTPUT_SAMPLES};
@@ -264,6 +264,8 @@ struct DriveWatches {
     effects: watch::Receiver<input::RadioEffectsSettings>,
     recording: watch::Receiver<input::RecordingSettings>,
     record_allowed: watch::Receiver<Vec<srs_protocol::voice::ClientId>>,
+    ambient: watch::Receiver<input::AmbientNoise>,
+    ambient_speakers: watch::Receiver<Vec<(srs_protocol::voice::ClientId, f32)>>,
 }
 
 struct Worker<'a> {
@@ -371,6 +373,8 @@ impl Worker<'_> {
             mut effects,
             mut recording,
             mut record_allowed,
+            mut ambient,
+            mut ambient_speakers,
         } = watches;
         let capture_signal = self.capture.stop_signal();
         let playback_signal = self.playback.stop_signal();
@@ -401,6 +405,8 @@ impl Worker<'_> {
         let mut background_settings = *background.borrow_and_update();
         let mut effects_settings = *effects.borrow_and_update();
         let mut recording_settings = recording.borrow_and_update().clone();
+        let mut ambient_settings = *ambient.borrow_and_update();
+        let mut ambient_speakers_current = ambient_speakers.borrow_and_update().clone();
         self.recording_allowed = record_allowed.borrow_and_update().clone();
         if recording_settings.enabled {
             self.start_recording(&recording_settings);
@@ -409,6 +415,8 @@ impl Worker<'_> {
         voice.set_background_noise(background_settings.to_client());
         voice.set_radio_effects(effects_settings.to_client());
         voice.set_recording_enabled(recording_settings.enabled);
+        voice.set_ambient_noise(ambient_settings.to_client());
+        voice.set_ambient_speakers(ambient_speakers_current.clone());
         voice.set_los_state(client_los(&los_current));
         let mut vox_until = Instant::now();
         let mut agc_gain_db = 0.0f64;
@@ -497,6 +505,20 @@ impl Worker<'_> {
             }
             if record_allowed.has_changed().unwrap_or(false) {
                 self.recording_allowed = record_allowed.borrow_and_update().clone();
+            }
+            if ambient.has_changed().unwrap_or(false) {
+                ambient_settings = *ambient.borrow_and_update();
+                self.voice
+                    .as_mut()
+                    .ok_or(VoiceError::NotReady)?
+                    .set_ambient_noise(ambient_settings.to_client());
+            }
+            if ambient_speakers.has_changed().unwrap_or(false) {
+                ambient_speakers_current = ambient_speakers.borrow_and_update().clone();
+                self.voice
+                    .as_mut()
+                    .ok_or(VoiceError::NotReady)?
+                    .set_ambient_speakers(ambient_speakers_current.clone());
             }
             let revision = self
                 .voice
@@ -1063,11 +1085,13 @@ pub async fn run_with_views(
         recording,
         record_allowed,
         dcs_name,
+        ambient,
+        ambient_speakers,
     ) = inputs;
     tokio::select! {
         biased;
         result = pump(session, sender, updates, radios, details, dcs_name) => { result?; Err(VoiceError::ControlDisconnected.into()) },
-        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed }) => result,
+        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed, ambient, ambient_speakers }) => result,
     }
 }
 

@@ -262,6 +262,40 @@ pub struct RecordingSettings {
     pub disallowed_tone: bool,
     pub base_dir: String,
 }
+/// Synthesized cockpit ambient-noise settings mixed under reception
+/// at each sender's reported ambient volume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AmbientNoise {
+    pub enabled: bool,
+    pub intercom_enabled: bool,
+    /// User volume percent (0..100).
+    pub volume: u8,
+}
+impl Default for AmbientNoise {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            intercom_enabled: false,
+            volume: 100,
+        }
+    }
+}
+impl AmbientNoise {
+    pub fn new(enabled: bool, intercom_enabled: bool, volume: u8) -> Option<Self> {
+        (volume <= 100).then_some(Self {
+            enabled,
+            intercom_enabled,
+            volume,
+        })
+    }
+    pub(crate) fn to_client(self) -> srs_client::receive::AmbientNoise {
+        srs_client::receive::AmbientNoise {
+            enabled: self.enabled,
+            intercom_enabled: self.intercom_enabled,
+            volume: self.volume,
+        }
+    }
+}
 /// Not cloneable: dropping the sole owner shuts down its session.
 pub struct Controller {
     sender: watch::Sender<Intent>,
@@ -277,6 +311,8 @@ pub struct Controller {
     recording: watch::Sender<RecordingSettings>,
     record_allowed: watch::Sender<Vec<srs_protocol::voice::ClientId>>,
     dcs_name: watch::Sender<Option<String>>,
+    ambient: watch::Sender<AmbientNoise>,
+    ambient_speakers: watch::Sender<Vec<(srs_protocol::voice::ClientId, f32)>>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -291,6 +327,8 @@ pub struct InputEvents(
     pub(crate) watch::Receiver<RecordingSettings>,
     pub(crate) watch::Receiver<Vec<srs_protocol::voice::ClientId>>,
     pub(crate) watch::Receiver<Option<String>>,
+    pub(crate) watch::Receiver<AmbientNoise>,
+    pub(crate) watch::Receiver<Vec<(srs_protocol::voice::ClientId, f32)>>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -309,6 +347,8 @@ pub fn controls() -> (Controller, InputEvents) {
     let (recording, recording_settings) = watch::channel(RecordingSettings::default());
     let (record_allowed, record_allowed_set) = watch::channel(Vec::new());
     let (dcs_name, dcs_name_rx) = watch::channel(None);
+    let (ambient, ambient_settings) = watch::channel(AmbientNoise::default());
+    let (ambient_speakers, ambient_speakers_rx) = watch::channel(Vec::new());
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -325,6 +365,8 @@ pub fn controls() -> (Controller, InputEvents) {
             recording,
             record_allowed,
             dcs_name,
+            ambient,
+            ambient_speakers,
         },
         InputEvents(
             receiver,
@@ -339,6 +381,8 @@ pub fn controls() -> (Controller, InputEvents) {
             recording_settings,
             record_allowed_set,
             dcs_name_rx,
+            ambient_settings,
+            ambient_speakers_rx,
         ),
     )
 }
@@ -398,6 +442,14 @@ impl Controller {
     /// caller; applied to the session identity by the pump).
     pub fn set_dcs_name(&mut self, name: Option<String>) {
         self.dcs_name.send_replace(name);
+    }
+    /// Latest synthesized ambient-noise settings.
+    pub fn set_ambient_noise(&mut self, settings: AmbientNoise) {
+        self.ambient.send_replace(settings);
+    }
+    /// Per-speaker ambient volumes from roster metadata.
+    pub fn set_ambient_speakers(&mut self, speakers: Vec<(srs_protocol::voice::ClientId, f32)>) {
+        self.ambient_speakers.send_replace(speakers);
     }
     /// Sender clone for the desktop LOS exchange task, which owns
     /// publishing while the controller remains the session owner.
