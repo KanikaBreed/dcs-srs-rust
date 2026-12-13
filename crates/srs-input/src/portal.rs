@@ -138,16 +138,18 @@ pub(crate) async fn run(
     let mut last_wall = SystemTime::now();
     let mut timer = tokio::time::interval(POLL);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    // Combined level/intercom derivation over both shortcuts.
+    // Combined level/intercom derivation over the configured
+    // shortcuts (slot 1 only exists when an intercom chord is set).
+    let slots = if intercom.is_some() { 2 } else { 1 };
     let combined = |held: &[bool; 2], released: &[bool; 2]| {
-        let level = if held.iter().any(|h| *h) {
+        let level = if held[..slots].iter().any(|h| *h) {
             Level::Held
-        } else if released.iter().all(|r| *r) {
+        } else if released[..slots].iter().all(|r| *r) {
             Level::Released
         } else {
             Level::Unknown
         };
-        (level, held[1] && level == Level::Held)
+        (level, slots == 2 && held[1] && level == Level::Held)
     };
     let outcome = loop {
         tokio::select! {
