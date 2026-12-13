@@ -45,6 +45,7 @@ async fn private_x11_background_key_and_modifiers() {
                 description: "Private test shortcut".into(),
                 key: 8,
                 modifiers: 0,
+                intercom: None,
             })
             .unwrap();
         async fn wait(worker: &mut crate::Worker, level: Level) {

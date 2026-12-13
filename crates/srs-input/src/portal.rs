@@ -43,6 +43,7 @@ fn trigger(key: u8, modifiers: u8) -> String {
 pub(crate) async fn run(
     key: u8,
     modifiers: u8,
+    intercom: Option<(u8, u8)>,
     description: &str,
     publisher: &mut Publisher,
 ) -> Result<(), State> {
@@ -99,7 +100,13 @@ pub(crate) async fn run(
         .await
         .map_err(|_| State::Unavailable)?;
     let preferred = trigger(key, modifiers);
-    let shortcuts = [NewShortcut::new("ptt", description).preferred_trigger(preferred.as_str())];
+    let mut shortcuts =
+        vec![NewShortcut::new("ptt", description).preferred_trigger(preferred.as_str())];
+    if let Some((ikey, imods)) = intercom {
+        let preferred = trigger(ikey, imods);
+        shortcuts
+            .push(NewShortcut::new("intercom", description).preferred_trigger(preferred.as_str()));
+    }
     let result = tokio::time::timeout(
         Duration::from_secs(90),
         proxy.bind_shortcuts(&session, &shortcuts, None, Default::default()),
@@ -113,17 +120,35 @@ pub(crate) async fn run(
         .iter()
         .find(|s| s.id() == "ptt")
         .ok_or(State::Denied)?;
+    if intercom.is_some() && !response.shortcuts().iter().any(|s| s.id() == "intercom") {
+        return Err(State::Denied);
+    }
     publisher.trigger(binding.trigger_description());
     // Discard setup-time input. Portals report edges, not current key state:
     // a release must be seen before the first usable press.
     drain(&mut signals)?;
-    let mut level = Level::Unknown;
-    let mut released = false;
+    // Per-shortcut edge state ("ptt" slot 0, "intercom" slot 1):
+    // a press is usable only after that shortcut's release has
+    // been seen, exactly like the single-binding loop before.
+    let mut held = [false; 2];
+    let mut released = [false; 2];
     let mut began = Instant::now();
+    let mut was_held = false;
     let mut last_tick = Instant::now();
     let mut last_wall = SystemTime::now();
     let mut timer = tokio::time::interval(POLL);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // Combined level/intercom derivation over both shortcuts.
+    let combined = |held: &[bool; 2], released: &[bool; 2]| {
+        let level = if held.iter().any(|h| *h) {
+            Level::Held
+        } else if released.iter().all(|r| *r) {
+            Level::Released
+        } else {
+            Level::Unknown
+        };
+        (level, held[1] && level == Level::Held)
+    };
     let outcome = loop {
         tokio::select! {
             biased;
@@ -133,15 +158,20 @@ pub(crate) async fn run(
             _ = timer.tick() => {
                 let now = Instant::now();
                 if now.duration_since(last_tick) >= FRESHNESS || !SystemTime::now().duration_since(last_wall).is_ok_and(|gap| gap < FRESHNESS) {
-                    level = Level::Unknown; released = false;
+                    held = [false; 2]; released = [false; 2]; was_held = false;
                     drain(&mut signals)?;
                 }
                 last_tick = now;
                 last_wall = SystemTime::now();
+                let (level, icom) = combined(&held, &released);
                 if level == Level::Held && now.duration_since(began) >= PORTAL_HOLD_LIMIT {
-                    level = Level::Unknown; released = false;
+                    held = [false; 2]; released = [false; 2]; was_held = false;
+                    publisher.sample_intercom(Level::Unknown, false);
+                    continue;
                 }
-                publisher.sample(level);
+                if level == Level::Held && !was_held { began = now; }
+                was_held = level == Level::Held;
+                publisher.sample_intercom(level, icom);
             }
             message = signals.next() => {
                 let Some(message) = message else { break Err(State::Disconnected) };
@@ -149,10 +179,18 @@ pub(crate) async fn run(
                 let member = header.member().map(|m| m.as_str()).unwrap_or("");
                 if matches!(member, "Activated" | "Deactivated") {
                     let Ok((session_path, id, _, _)) = message.body().deserialize::<(OwnedObjectPath, String, u64, HashMap<String, OwnedValue>)>() else { break Err(State::Failed) };
-                    if session_path.as_str() != path || id != "ptt" { continue; }
-                    if member == "Deactivated" { level = Level::Released; released = true; }
-                    else if released && level != Level::Held { level = Level::Held; began = Instant::now(); }
-                    publisher.sample(level);
+                    if session_path.as_str() != path { continue; }
+                    let slot = match id.as_str() {
+                        "ptt" => 0,
+                        "intercom" if intercom.is_some() => 1,
+                        _ => continue,
+                    };
+                    if member == "Deactivated" { held[slot] = false; released[slot] = true; }
+                    else if released[slot] && !held[slot] { held[slot] = true; }
+                    let (level, icom) = combined(&held, &released);
+                    if level == Level::Held && !was_held { began = Instant::now(); }
+                    was_held = level == Level::Held;
+                    publisher.sample_intercom(level, icom);
                 } else if member == "ShortcutsChanged" {
                     // A reconfigured binding requires explicit re-enabling.
                     break Err(State::Disconnected);

@@ -30,6 +30,10 @@ pub enum Mode {
         key: u8,
         modifiers: u8,
         description: String,
+        /// Optional second chord `(key, modifiers)` routing to the
+        /// intercom radio while held (background-keyboard mirror of
+        /// the joystick modifier). Must differ from the main chord.
+        intercom: Option<(u8, u8)>,
     },
     Joystick {
         instance: u32,
@@ -52,11 +56,17 @@ impl Mode {
                 key,
                 modifiers,
                 description,
+                intercom,
             } => {
                 (1..=12).contains(key)
                     && *modifiers < 16
                     && !description.is_empty()
                     && description.len() <= 512
+                    && intercom.is_none_or(|(ikey, imods)| {
+                        (1..=12).contains(&ikey)
+                            && imods < 16
+                            && (ikey, imods) != (*key, *modifiers)
+                    })
             }
             Self::Joystick {
                 button,
