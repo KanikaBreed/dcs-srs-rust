@@ -174,6 +174,8 @@ pub struct Preferences {
     pub ambient_intercom_enabled: bool,
     /// Ambient volume percent (0..=100).
     pub ambient_volume: u8,
+    /// Single-file mixdown instead of per-radio recording files.
+    pub recording_mixdown: bool,
 }
 
 impl Preferences {
@@ -281,6 +283,7 @@ impl Default for Preferences {
             ambient_enabled: false,
             ambient_intercom_enabled: false,
             ambient_volume: 100,
+            recording_mixdown: false,
         }
     }
 }
@@ -295,7 +298,7 @@ pub struct Data {
 impl Default for Data {
     fn default() -> Self {
         Self {
-            version: 18,
+            version: 19,
             servers: vec![],
             presets: vec![],
             preferences: Preferences::default(),
@@ -436,7 +439,7 @@ impl Data {
             let mut seen = std::collections::HashSet::new();
             names.into_iter().all(|name| seen.insert(name))
         }
-        self.version == 18
+        self.version == 19
             && self.preferences.ambient_volume <= 100
             && self.preferences.effects_amount <= 100
             && self.preferences.ptt_key <= 12
@@ -1007,6 +1010,7 @@ impl From<LegacyV12Preferences> for Preferences {
             ambient_enabled: false,
             ambient_intercom_enabled: false,
             ambient_volume: 100,
+            recording_mixdown: false,
         }
     }
 }
@@ -1075,6 +1079,7 @@ impl From<LegacyV13Preferences> for Preferences {
             ambient_enabled: false,
             ambient_intercom_enabled: false,
             ambient_volume: 100,
+            recording_mixdown: false,
         }
     }
 }
@@ -1144,6 +1149,7 @@ impl From<LegacyV14Preferences> for Preferences {
             ambient_enabled: false,
             ambient_intercom_enabled: false,
             ambient_volume: 100,
+            recording_mixdown: false,
         }
     }
 }
@@ -1216,6 +1222,7 @@ impl From<LegacyV15Preferences> for Preferences {
             ambient_enabled: false,
             ambient_intercom_enabled: false,
             ambient_volume: 100,
+            recording_mixdown: false,
         }
     }
 }
@@ -1290,6 +1297,7 @@ impl From<LegacyV16Preferences> for Preferences {
             ambient_enabled: false,
             ambient_intercom_enabled: false,
             ambient_volume: 100,
+            recording_mixdown: false,
         }
     }
 }
@@ -1367,6 +1375,88 @@ impl From<LegacyV17Preferences> for Preferences {
             ambient_enabled: false,
             ambient_intercom_enabled: false,
             ambient_volume: 100,
+            recording_mixdown: false,
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV18 {
+    version: u32,
+    servers: Vec<Server>,
+    presets: Vec<Preset>,
+    preferences: LegacyV18Preferences,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV18Preferences {
+    ptt_key: u8,
+    background_mode: u8,
+    background_key: u8,
+    background_modifiers: u8,
+    joystick_guid: String,
+    joystick_button: u8,
+    mic_gain: u16,
+    output_gain: u16,
+    balance: i16,
+    vox_enabled: bool,
+    vox_threshold_db: i8,
+    vox_hold_ms: u16,
+    rx_agc_enabled: bool,
+    agc_target_db: i8,
+    denoise_enabled: bool,
+    denoise_attenuation_db: i8,
+    allow_server_eam_preset: bool,
+    bindings: [Option<KeyBinding>; BINDING_COUNT],
+    tone_effects: u8,
+    dcs_enabled: bool,
+    background_noise_enabled: bool,
+    noise_gain_db: i8,
+    hf_noise_gain_db: i8,
+    effects_amount: u8,
+    effects_encryption: bool,
+    recording_enabled: bool,
+    recording_allow_me: bool,
+    recording_disallowed_tone: bool,
+    ambient_enabled: bool,
+    ambient_intercom_enabled: bool,
+    ambient_volume: u8,
+}
+impl From<LegacyV18Preferences> for Preferences {
+    fn from(old: LegacyV18Preferences) -> Self {
+        Self {
+            ptt_key: old.ptt_key,
+            background_mode: old.background_mode,
+            background_key: old.background_key,
+            background_modifiers: old.background_modifiers,
+            joystick_guid: old.joystick_guid,
+            joystick_button: old.joystick_button,
+            mic_gain: old.mic_gain,
+            output_gain: old.output_gain,
+            balance: old.balance,
+            vox_enabled: old.vox_enabled,
+            vox_threshold_db: old.vox_threshold_db,
+            vox_hold_ms: old.vox_hold_ms,
+            rx_agc_enabled: old.rx_agc_enabled,
+            agc_target_db: old.agc_target_db,
+            denoise_enabled: old.denoise_enabled,
+            denoise_attenuation_db: old.denoise_attenuation_db,
+            allow_server_eam_preset: old.allow_server_eam_preset,
+            bindings: old.bindings,
+            tone_effects: old.tone_effects,
+            dcs_enabled: old.dcs_enabled,
+            background_noise_enabled: old.background_noise_enabled,
+            noise_gain_db: old.noise_gain_db,
+            hf_noise_gain_db: old.hf_noise_gain_db,
+            effects_amount: old.effects_amount,
+            effects_encryption: old.effects_encryption,
+            recording_enabled: old.recording_enabled,
+            recording_allow_me: old.recording_allow_me,
+            recording_disallowed_tone: old.recording_disallowed_tone,
+            ambient_enabled: old.ambient_enabled,
+            ambient_intercom_enabled: old.ambient_intercom_enabled,
+            ambient_volume: old.ambient_volume,
+            recording_mixdown: false,
         }
     }
 }
@@ -1392,7 +1482,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 preferences: Preferences::default(),
                 servers: old.servers,
                 presets: old
@@ -1421,7 +1511,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: Preferences::default(),
@@ -1433,7 +1523,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1445,7 +1535,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1457,7 +1547,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1469,7 +1559,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1481,7 +1571,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1493,7 +1583,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1505,7 +1595,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
@@ -1517,7 +1607,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -1529,7 +1619,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -1541,7 +1631,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -1553,7 +1643,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -1565,7 +1655,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -1577,7 +1667,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -1589,7 +1679,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
@@ -1601,13 +1691,25 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 18,
+                version: 19,
                 servers: old.servers,
                 presets: old.presets,
                 preferences: old.preferences.into(),
             }
         }
-        18 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
+        18 => {
+            let old: LegacyV18 = serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?;
+            if old.version != 18 {
+                return Err(StoreError::Invalid);
+            }
+            Data {
+                version: 19,
+                servers: old.servers,
+                presets: old.presets,
+                preferences: old.preferences.into(),
+            }
+        }
+        19 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
         _ => return Err(StoreError::Invalid),
     };
     if !data.valid() {
@@ -1666,12 +1768,12 @@ impl Store {
         if read(&self.path)? != self.expected {
             return Err(StoreError::Conflict);
         }
-        // One-time backup of a legacy file before its first v18 rewrite, so a
+        // One-time backup of a legacy file before its first v19 rewrite, so a
         // future migration mis-decode can be recovered from the original
         // bytes. Written create-new: never overwrites an earlier backup.
         if let Some(old) = &self.expected
             && let Some(version) = file_version(old)
-            && version < 18
+            && version < 19
         {
             let backup = self.path.with_extension(format!("json.v{version}.bak"));
             let mut options = OpenOptions::new();
@@ -2270,7 +2372,7 @@ mod tests {
             .unwrap();
         s.save(data).unwrap();
         let data = store(path.clone()).load().unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -2339,8 +2441,9 @@ mod tests {
         prefs.remove("ambient_enabled");
         prefs.remove("ambient_intercom_enabled");
         prefs.remove("ambient_volume");
+        prefs.remove("recording_mixdown");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -2380,10 +2483,11 @@ mod tests {
         prefs.remove("ambient_enabled");
         prefs.remove("ambient_intercom_enabled");
         prefs.remove("ambient_volume");
+        prefs.remove("recording_mixdown");
         prefs.insert("mic_gain".into(), 150.into());
         prefs.insert("balance".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert_eq!(
             (
                 data.preferences.vox_enabled,
@@ -2423,10 +2527,11 @@ mod tests {
         prefs.remove("ambient_enabled");
         prefs.remove("ambient_intercom_enabled");
         prefs.remove("ambient_volume");
+        prefs.remove("recording_mixdown");
         prefs.insert("vox_enabled".into(), true.into());
         prefs.insert("vox_threshold_db".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert_eq!(
             (
                 data.preferences.rx_agc_enabled,
@@ -2467,10 +2572,11 @@ mod tests {
         prefs.remove("ambient_enabled");
         prefs.remove("ambient_intercom_enabled");
         prefs.remove("ambient_volume");
+        prefs.remove("recording_mixdown");
         prefs.insert("denoise_enabled".into(), true.into());
         prefs.insert("agc_target_db".into(), (-12).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert!(
             data.preferences.allow_server_eam_preset,
             "upstream default true"
@@ -2555,10 +2661,14 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("ambient_volume");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mixdown");
         old["presets"][0]["radios"][0]["routing"] = "left".into();
         old["presets"][0]["radios"][1]["routing"] = "right".into();
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         let monitor = data.presets[0].monitor().unwrap();
         assert_eq!(monitor[1].pan(), -100);
         assert_eq!(monitor[2].pan(), 100);
@@ -2625,8 +2735,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("ambient_volume");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mixdown");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert_eq!(data.preferences.bindings, default_bindings());
         assert_eq!(data.preferences.tone_effects, 0);
         assert!(data.preferences.allow_server_eam_preset);
@@ -2699,8 +2813,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("ambient_volume");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mixdown");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert_eq!(data.preferences.bindings, custom.preferences.bindings);
         assert_eq!(data.preferences.tone_effects, 0, "tones default off");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -2768,9 +2886,13 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("ambient_volume");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mixdown");
         old["preferences"]["tone_effects"] = 0b1100_0101.into();
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert_eq!(data.preferences.tone_effects, 0b1100_0101);
         assert!(!data.preferences.dcs_enabled);
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -2827,8 +2949,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("ambient_volume");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mixdown");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert!(!data.preferences.dcs_enabled, "v13 files link off");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
         // The flag itself roundtrips at v14.
@@ -2853,6 +2979,7 @@ mod tests {
             "recording_enabled",
             "recording_allow_me",
             "recording_disallowed_tone",
+            "recording_mixdown",
             "ambient_enabled",
             "ambient_intercom_enabled",
             "ambient_volume",
@@ -2860,7 +2987,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert!(data.preferences.dcs_enabled, "v14 flag preserved");
         assert!(!data.preferences.background_noise_enabled);
         assert_eq!(data.preferences.noise_gain_db, 0);
@@ -2890,6 +3017,7 @@ mod tests {
             "recording_enabled",
             "recording_allow_me",
             "recording_disallowed_tone",
+            "recording_mixdown",
             "ambient_enabled",
             "ambient_intercom_enabled",
             "ambient_volume",
@@ -2897,7 +3025,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert!(data.preferences.background_noise_enabled);
         assert_eq!(data.preferences.noise_gain_db, -12);
         assert_eq!(data.preferences.effects_amount, 0, "effects default off");
@@ -2927,6 +3055,7 @@ mod tests {
             "recording_enabled",
             "recording_allow_me",
             "recording_disallowed_tone",
+            "recording_mixdown",
             "ambient_enabled",
             "ambient_intercom_enabled",
             "ambient_volume",
@@ -2934,7 +3063,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert_eq!(data.preferences.effects_amount, 55);
         assert!(
             !data.preferences.recording_enabled,
@@ -2960,11 +3089,12 @@ mod tests {
             "ambient_enabled",
             "ambient_intercom_enabled",
             "ambient_volume",
+            "recording_mixdown",
         ] {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 18);
+        assert_eq!(data.version, 19);
         assert!(data.preferences.recording_enabled, "v17 flag preserved");
         assert!(!data.preferences.ambient_enabled, "ambient defaults off");
         assert_eq!(data.preferences.ambient_volume, 100);
@@ -2983,6 +3113,29 @@ mod tests {
             decode(&serde_json::to_vec(&ambient).unwrap()).unwrap(),
             ambient
         );
+    }
+    #[test]
+    fn v18_migrates_to_v19_with_mixdown_off_and_preserved_ambient() {
+        let mut old = serde_json::to_value(example()).unwrap();
+        old["version"] = 18.into();
+        old["preferences"]["ambient_enabled"] = true.into();
+        old["preferences"]["ambient_volume"] = 40.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mixdown");
+        let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(data.version, 19);
+        assert!(data.preferences.ambient_enabled, "v18 flag preserved");
+        assert_eq!(data.preferences.ambient_volume, 40);
+        assert!(
+            !data.preferences.recording_mixdown,
+            "mixdown defaults to per-radio files"
+        );
+        assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
+        let mut mixed = data;
+        mixed.preferences.recording_mixdown = true;
+        assert_eq!(decode(&serde_json::to_vec(&mixed).unwrap()).unwrap(), mixed);
     }
     #[test]
     fn background_bindings_roundtrip_and_v4_migrates_without_enabling_input() {

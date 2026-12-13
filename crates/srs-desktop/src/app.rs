@@ -366,6 +366,7 @@ impl App {
         srs_toc::RecordingSettings {
             enabled: ui.get_recording_enabled(),
             disallowed_tone: ui.get_recording_tone(),
+            mixdown: ui.get_recording_mixdown(),
             base_dir: self.recording_base_dir.clone(),
         }
     }
@@ -437,6 +438,7 @@ impl App {
             recording_enabled: ui.get_recording_enabled(),
             recording_allow_me: ui.get_recording_allow_me(),
             recording_disallowed_tone: ui.get_recording_tone(),
+            recording_mixdown: ui.get_recording_mixdown(),
             ambient_enabled: ui.get_ambient_enabled(),
             ambient_intercom_enabled: ui.get_ambient_intercom_enabled(),
             ambient_volume: self.ambient(ui).volume,
@@ -942,6 +944,7 @@ impl App {
             config.effects = self.radio_effects(ui);
             config.recording_enabled = ui.get_recording_enabled();
             config.recording_disallowed_tone = ui.get_recording_tone();
+            config.recording_mixdown = ui.get_recording_mixdown();
             config.record_allow_me = ui.get_recording_allow_me();
             config.recording_base_dir = self.recording_base_dir.clone();
             config.ambient = self.ambient(ui);
@@ -1280,6 +1283,7 @@ impl App {
                     ui.set_recording_enabled(prefs.recording_enabled);
                     ui.set_recording_allow_me(prefs.recording_allow_me);
                     ui.set_recording_tone(prefs.recording_disallowed_tone);
+                    ui.set_recording_mixdown(prefs.recording_mixdown);
                     ui.set_ambient_enabled(prefs.ambient_enabled);
                     ui.set_ambient_intercom_enabled(prefs.ambient_intercom_enabled);
                     ui.set_ambient_volume(f32::from(prefs.ambient_volume));

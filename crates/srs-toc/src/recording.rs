@@ -19,6 +19,14 @@ pub struct RecordFrame {
     pub samples: Vec<i16>,
 }
 
+/// Writer channel messages: audio frames plus a per-mix-tick barrier
+/// (only meaningful in mixdown mode, where it flushes one mixed frame
+/// per tick so silence gaps are preserved).
+pub enum RecordMessage {
+    Frame(RecordFrame),
+    Tick,
+}
+
 pub enum SendOutcome {
     Sent,
     Full,
@@ -26,7 +34,7 @@ pub enum SendOutcome {
 }
 
 pub struct RecordingWriter {
-    tx: Option<SyncSender<RecordFrame>>,
+    tx: Option<SyncSender<RecordMessage>>,
     handle: Option<JoinHandle<()>>,
     pub dir: String,
 }
@@ -56,34 +64,105 @@ struct RadioFile {
     file: std::fs::File,
     data_bytes: u64,
 }
-
-fn run_writer(rx: Receiver<RecordFrame>, dir: std::path::PathBuf) {
-    let mut files: HashMap<u8, RadioFile> = HashMap::new();
-    while let Ok(frame) = rx.recv() {
-        let radio = files.entry(frame.radio).or_insert_with(|| {
-            let path = dir.join(format!("radio-{}.wav", frame.radio));
-            let mut file = std::fs::File::create(&path).expect("recording file");
-            file.write_all(&wav_header(0)).expect("recording header");
-            RadioFile {
-                file,
-                data_bytes: 0,
-            }
-        });
-        let mut bytes = Vec::with_capacity(frame.samples.len() * 2);
-        for sample in &frame.samples {
+impl RadioFile {
+    fn create(path: &std::path::Path) -> Option<Self> {
+        let mut file = std::fs::File::create(path).ok()?;
+        file.write_all(&wav_header(0)).ok()?;
+        Some(Self {
+            file,
+            data_bytes: 0,
+        })
+    }
+    fn append(&mut self, samples: &[i16]) {
+        let mut bytes = Vec::with_capacity(samples.len() * 2);
+        for sample in samples {
             bytes.extend_from_slice(&sample.to_le_bytes());
         }
-        if radio.file.write_all(&bytes).is_ok() {
-            radio.data_bytes += bytes.len() as u64;
+        if self.file.write_all(&bytes).is_ok() {
+            self.data_bytes += bytes.len() as u64;
+        }
+    }
+    fn finalize(&mut self) {
+        let data_bytes = u32::try_from(self.data_bytes).unwrap_or(u32::MAX);
+        let _ = self.file.seek(SeekFrom::Start(4));
+        let _ = self.file.write_all(&(36 + data_bytes).to_le_bytes());
+        let _ = self.file.seek(SeekFrom::Start(40));
+        let _ = self.file.write_all(&data_bytes.to_le_bytes());
+        let _ = self.file.flush();
+    }
+}
+
+fn run_writer(rx: Receiver<RecordMessage>, dir: std::path::PathBuf, mixdown: bool) {
+    let mut files: HashMap<u8, RadioFile> = HashMap::new();
+    // Mixdown state: per-radio samples accumulated for the current
+    // tick, flushed on each Tick barrier.
+    let mut tick_buffers: HashMap<u8, Vec<i16>> = HashMap::new();
+    let mut mixdown_file: Option<RadioFile> = None;
+    let mut mixdown_frame_len = srs_audio::OUTPUT_SAMPLES;
+    while let Ok(message) = rx.recv() {
+        match message {
+            RecordMessage::Frame(frame) => {
+                if mixdown {
+                    let buffer = tick_buffers.entry(frame.radio).or_default();
+                    if buffer.is_empty() {
+                        buffer.extend_from_slice(&frame.samples);
+                    } else {
+                        for (slot, sample) in buffer.iter_mut().zip(&frame.samples) {
+                            *slot = slot.saturating_add(*sample);
+                        }
+                        if frame.samples.len() > buffer.len() {
+                            buffer.extend_from_slice(&frame.samples[buffer.len()..]);
+                        }
+                    }
+                    mixdown_frame_len = mixdown_frame_len.max(frame.samples.len());
+                } else {
+                    if !files.contains_key(&frame.radio)
+                        && let Some(file) =
+                            RadioFile::create(&dir.join(format!("radio-{}.wav", frame.radio)))
+                    {
+                        files.insert(frame.radio, file);
+                    }
+                    if let Some(radio) = files.get_mut(&frame.radio) {
+                        radio.append(&frame.samples);
+                    }
+                }
+            }
+            RecordMessage::Tick => {
+                if !mixdown {
+                    continue;
+                }
+                let present: Vec<&Vec<i16>> =
+                    tick_buffers.values().filter(|b| !b.is_empty()).collect();
+                if present.is_empty() && mixdown_file.is_none() {
+                    // No audio yet: upstream also waits for first audio
+                    // before creating output; silence gaps *after* the
+                    // first frame are preserved as zero frames below.
+                    continue;
+                }
+                let scale = 1.0 / (present.len().max(1) as f32).sqrt();
+                let mut mixed = vec![0i16; mixdown_frame_len];
+                for buffer in &present {
+                    for (slot, sample) in mixed.iter_mut().zip(buffer.iter()) {
+                        *slot = (*slot as f32 + f32::from(*sample) * scale)
+                            .clamp(i16::MIN as f32, i16::MAX as f32)
+                            as i16;
+                    }
+                }
+                tick_buffers.clear();
+                if mixdown_file.is_none() {
+                    mixdown_file = RadioFile::create(&dir.join("mixdown.wav"));
+                }
+                if let Some(file) = mixdown_file.as_mut() {
+                    file.append(&mixed);
+                }
+            }
         }
     }
     for radio in files.values_mut() {
-        let data_bytes = u32::try_from(radio.data_bytes).unwrap_or(u32::MAX);
-        let _ = radio.file.seek(SeekFrom::Start(4));
-        let _ = radio.file.write_all(&(36 + data_bytes).to_le_bytes());
-        let _ = radio.file.seek(SeekFrom::Start(40));
-        let _ = radio.file.write_all(&data_bytes.to_le_bytes());
-        let _ = radio.file.flush();
+        radio.finalize();
+    }
+    if let Some(mut file) = mixdown_file {
+        file.finalize();
     }
 }
 
@@ -91,7 +170,7 @@ impl RecordingWriter {
     /// Create the timestamped recording directory and spawn the
     /// writer thread. Returns `None` when the directory cannot be
     /// created (recording stays off rather than failing the session).
-    pub fn spawn(base_dir: &str) -> Option<Self> {
+    pub fn spawn(base_dir: &str, mixdown: bool) -> Option<Self> {
         if base_dir.is_empty() {
             return None;
         }
@@ -105,7 +184,7 @@ impl RecordingWriter {
         let thread_dir = dir.clone();
         let handle = std::thread::Builder::new()
             .name("srs-recording".into())
-            .spawn(move || run_writer(rx, thread_dir))
+            .spawn(move || run_writer(rx, thread_dir, mixdown))
             .ok()?;
         Some(Self {
             tx: Some(tx),
@@ -114,8 +193,15 @@ impl RecordingWriter {
         })
     }
     pub fn try_send(&self, frame: RecordFrame) -> SendOutcome {
+        self.try_send_message(RecordMessage::Frame(frame))
+    }
+    /// Tick barrier for mixdown mode (ignored by per-radio mode).
+    pub fn try_send_tick(&self) -> SendOutcome {
+        self.try_send_message(RecordMessage::Tick)
+    }
+    fn try_send_message(&self, message: RecordMessage) -> SendOutcome {
         match self.tx.as_ref() {
-            Some(tx) => match tx.try_send(frame) {
+            Some(tx) => match tx.try_send(message) {
                 Ok(()) => SendOutcome::Sent,
                 Err(TrySendError::Full(_)) => SendOutcome::Full,
                 Err(TrySendError::Disconnected(_)) => SendOutcome::Closed,
@@ -164,7 +250,7 @@ mod tests {
     #[test]
     fn writer_creates_per_radio_wav_with_patched_sizes() {
         let base = temp_base("basic");
-        let mut writer = RecordingWriter::spawn(base.to_str().unwrap()).unwrap();
+        let mut writer = RecordingWriter::spawn(base.to_str().unwrap(), false).unwrap();
         let dir = writer.dir.clone();
         for radio in [1u8, 2] {
             for frame in 0..3 {
@@ -200,7 +286,7 @@ mod tests {
     #[test]
     fn writer_drops_when_full_without_blocking() {
         let base = temp_base("full");
-        let mut writer = RecordingWriter::spawn(base.to_str().unwrap()).unwrap();
+        let mut writer = RecordingWriter::spawn(base.to_str().unwrap(), false).unwrap();
         let mut sent = 0;
         for _ in 0..10000 {
             match writer.try_send(RecordFrame {
@@ -215,6 +301,52 @@ mod tests {
         assert!(sent > 0, "some frames accepted before filling");
         assert!(sent < 10000, "bounded channel eventually reports Full");
         writer.stop();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn mixdown_mode_mixes_tick_frames_with_sqrt_headroom() {
+        let base = temp_base("mixdown");
+        let mut writer = RecordingWriter::spawn(base.to_str().unwrap(), true).unwrap();
+        let dir = writer.dir.clone();
+        // Tick 1: two radios at constant levels sum to (a+b)/sqrt(2).
+        assert!(matches!(
+            writer.try_send(RecordFrame {
+                radio: 1,
+                samples: vec![10000; 480],
+            }),
+            SendOutcome::Sent
+        ));
+        assert!(matches!(
+            writer.try_send(RecordFrame {
+                radio: 2,
+                samples: vec![10000; 480],
+            }),
+            SendOutcome::Sent
+        ));
+        assert!(matches!(writer.try_send_tick(), SendOutcome::Sent));
+        // Tick 2: silence is preserved as a zero frame.
+        assert!(matches!(writer.try_send_tick(), SendOutcome::Sent));
+        // Tick 3: one radio alone passes at unit scale.
+        assert!(matches!(
+            writer.try_send(RecordFrame {
+                radio: 1,
+                samples: vec![8000; 480],
+            }),
+            SendOutcome::Sent
+        ));
+        assert!(matches!(writer.try_send_tick(), SendOutcome::Sent));
+        writer.stop();
+        let bytes = std::fs::read(std::path::Path::new(&dir).join("mixdown.wav")).unwrap();
+        // Each tick emits a full output frame (1920 samples default).
+        assert_eq!(bytes.len(), 44 + 3 * 1920 * 2);
+        let sample = |index: usize| {
+            i16::from_le_bytes(bytes[44 + index * 2..46 + index * 2].try_into().unwrap())
+        };
+        assert_eq!(sample(0), 14142, "20000/sqrt(2) at tick 1");
+        assert_eq!(sample(1920), 0, "silent tick preserved");
+        assert_eq!(sample(3840), 8000, "single radio unscaled");
+        assert!(!std::path::Path::new(&dir).join("radio-1.wav").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -291,7 +291,8 @@ struct Worker<'a> {
 impl Worker<'_> {
     fn start_recording(&mut self, settings: &input::RecordingSettings) {
         if self.recording_writer.is_none() {
-            self.recording_writer = recording::RecordingWriter::spawn(&settings.base_dir);
+            self.recording_writer =
+                recording::RecordingWriter::spawn(&settings.base_dir, settings.mixdown);
             self.stats.recording_dir = self
                 .recording_writer
                 .as_ref()
@@ -773,6 +774,14 @@ impl Worker<'_> {
                                     self.stats.recording_dropped =
                                         self.stats.recording_dropped.saturating_add(1);
                                 }
+                            }
+                        }
+                        // Mixdown tick barrier (no-op in per-radio mode).
+                        match writer.try_send_tick() {
+                            recording::SendOutcome::Sent => {}
+                            recording::SendOutcome::Full | recording::SendOutcome::Closed => {
+                                self.stats.recording_dropped =
+                                    self.stats.recording_dropped.saturating_add(1);
                             }
                         }
                     }
