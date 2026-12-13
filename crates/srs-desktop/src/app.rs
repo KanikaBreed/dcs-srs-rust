@@ -381,6 +381,7 @@ impl App {
                 f32::from(srs_toc::RECORDING_BITRATE_MIN_KBPS),
                 f32::from(srs_toc::RECORDING_BITRATE_MAX_KBPS),
             ) as u16,
+            per_speaker: ui.get_recording_per_speaker(),
             base_dir: self.recording_base_dir.clone(),
         }
     }
@@ -458,6 +459,7 @@ impl App {
                 f32::from(srs_toc::RECORDING_BITRATE_MIN_KBPS),
                 f32::from(srs_toc::RECORDING_BITRATE_MAX_KBPS),
             ) as u16,
+            recording_per_speaker: ui.get_recording_per_speaker(),
             ambient_enabled: ui.get_ambient_enabled(),
             ambient_intercom_enabled: ui.get_ambient_intercom_enabled(),
             ambient_volume: self.ambient(ui).volume,
@@ -1035,6 +1037,7 @@ impl App {
                 f32::from(srs_toc::RECORDING_BITRATE_MIN_KBPS),
                 f32::from(srs_toc::RECORDING_BITRATE_MAX_KBPS),
             ) as u16;
+            config.recording_per_speaker = ui.get_recording_per_speaker();
             config.record_allow_me = ui.get_recording_allow_me();
             config.recording_base_dir = self.recording_base_dir.clone();
             config.ambient = self.ambient(ui);
@@ -1384,6 +1387,7 @@ impl App {
                     ui.set_recording_mixdown(prefs.recording_mixdown);
                     ui.set_recording_opus(prefs.recording_opus);
                     ui.set_recording_bitrate(f32::from(prefs.recording_bitrate_kbps));
+                    ui.set_recording_per_speaker(prefs.recording_per_speaker);
                     ui.set_ambient_enabled(prefs.ambient_enabled);
                     ui.set_ambient_intercom_enabled(prefs.ambient_intercom_enabled);
                     ui.set_ambient_volume(f32::from(prefs.ambient_volume));

@@ -60,6 +60,7 @@ pub struct Config {
     pub recording_mixdown: bool,
     pub recording_opus: bool,
     pub recording_bitrate_kbps: u16,
+    pub recording_per_speaker: bool,
     /// Advertise recording consent for our own transmissions.
     pub record_allow_me: bool,
     /// Parent directory under which timestamped recording folders go.
@@ -106,6 +107,7 @@ impl Config {
             recording_mixdown: false,
             recording_opus: false,
             recording_bitrate_kbps: srs_toc::RECORDING_BITRATE_DEFAULT_KBPS,
+            recording_per_speaker: false,
             record_allow_me: false,
             recording_base_dir: String::new(),
             allow_server_preset: true,
@@ -252,6 +254,7 @@ impl Handle {
                 srs_toc::RecordingFormat::Wav
             },
             bitrate_kbps: config.recording_bitrate_kbps,
+            per_speaker: config.recording_per_speaker,
             base_dir: config.recording_base_dir.clone(),
         });
         let (edits, requests) = mpsc::channel(1);
