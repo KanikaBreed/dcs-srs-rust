@@ -17,7 +17,9 @@ pub mod receive;
 mod transport;
 pub mod voice;
 
-pub use model::{Coalition, EAM_UNIT_ID, Identity, RADIO_COUNT, Radio, disabled_radios};
+pub use model::{
+    AmbientState, Coalition, EAM_UNIT_ID, Identity, RADIO_COUNT, Radio, disabled_radios,
+};
 use serde_json::{Map, Value};
 use srs_protocol::{
     control::{ControlError, ControlMessage, MessageType},
@@ -248,6 +250,9 @@ pub struct Session {
     voice_authorization: watch::Sender<voice::Authorization>,
     /// Incremented by every `open_voice` call; only the newest epoch may send.
     voice_epoch: Arc<AtomicU64>,
+    /// Own ambient level/type reported in client state (Lua-sourced
+    /// when DCS-linked; silent by default).
+    ambient: AmbientState,
 }
 
 impl Session {
@@ -280,6 +285,7 @@ impl Session {
             address,
             voice_authorization: watch::channel(voice::Authorization::disabled()).0,
             voice_epoch: Arc::new(AtomicU64::new(0)),
+            ambient: AmbientState::default(),
         };
         transport.send(&session.message(MessageType::SYNC)).await?;
         loop {
@@ -313,6 +319,26 @@ impl Session {
     /// effect on the next periodic client refresh or radio update.
     pub fn set_callsign(&mut self, name: &str) -> Result<(), Error> {
         self.identity.set_callsign(name)
+    }
+    /// Set the own ambient level/type reported to peers in client
+    /// state (Lua-sourced when DCS-linked). `None` resets to silent.
+    /// Invalid values (non-finite or out-of-range volume, overlong
+    /// or control-bearing type tag) are rejected and keep the
+    /// previous state; the new values ride the next client refresh
+    /// or radio update.
+    pub fn set_ambient(&mut self, ambient: Option<AmbientState>) -> Result<(), Error> {
+        let Some(ambient) = ambient else {
+            self.ambient = AmbientState::default();
+            return Ok(());
+        };
+        if !ambient.vol.is_finite() || !(0.0..=1.0).contains(&ambient.vol) {
+            return Err(Error::InvalidMessage);
+        }
+        if ambient.ab_type.len() > 64 || ambient.ab_type.chars().any(char::is_control) {
+            return Err(Error::InvalidMessage);
+        }
+        self.ambient = ambient;
+        Ok(())
     }
     /// Server-provided EAM radio preset (`SERVER_EAM_RADIO_PRESET` setting:
     /// a JSON string list of 11 `DCSRadioCustom` entries, upstream
@@ -518,7 +544,12 @@ impl Session {
         radios: [Radio; RADIO_COUNT],
     ) -> Result<(), Error> {
         let mut message = self.message(MessageType::RADIO_UPDATE);
-        message.client = Some(model::client_wire(&self.identity, self.coalition, &radios));
+        message.client = Some(model::client_wire(
+            &self.identity,
+            self.coalition,
+            &radios,
+            &self.ambient,
+        ));
         // Retuning releases held PTT before a slow control write can wait.
         self.voice_authorization.send_modify(|authorization| {
             authorization.revision = authorization.revision.saturating_add(1);
@@ -629,6 +660,7 @@ impl Session {
             &self.identity,
             self.coalition,
             &self.radios,
+            &self.ambient,
         ));
         message
     }

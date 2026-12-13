@@ -61,6 +61,19 @@ pub struct CockpitState {
     /// Own cockpit position `[lat, lng, alt]`, only when Lua reports
     /// a valid one (upstream `IsValid`: both coordinates nonzero).
     pub position: Option<[f64; 3]>,
+    /// Own cockpit ambient level/type as reported by Lua
+    /// (`ambient`), echoed to peers in our client state like
+    /// upstream; `None` when Lua reports no usable ambient.
+    pub ambient: Option<Ambient>,
+}
+
+/// Cockpit ambient level/type (upstream `Ambient` on
+/// `DCSPlayerRadioInfo`): volume 0..=1 plus an opaque type tag the
+/// aircraft Lua uses to select its ambient sound set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ambient {
+    pub vol: f32,
+    pub ab_type: String,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +90,15 @@ struct PlayerRadioInfo {
     lat_lng: Option<LatLng>,
     #[serde(default)]
     capabilities: Option<CapabilitiesIn>,
+    #[serde(default)]
+    ambient: Option<AmbientIn>,
+}
+#[derive(Deserialize)]
+struct AmbientIn {
+    #[serde(default)]
+    vol: Option<f64>,
+    #[serde(default, rename = "abType")]
+    ab_type: Option<String>,
 }
 #[derive(Deserialize)]
 struct CapabilitiesIn {
@@ -193,6 +215,13 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
         let candidate = [lat_lng.lat?, lat_lng.lng?, lat_lng.alt.unwrap_or(0.0)];
         srs_core::position_valid(candidate).then_some(candidate)
     });
+    let ambient = info.ambient.and_then(|ambient| {
+        let vol = ambient.vol.filter(|v| v.is_finite())?;
+        Some(Ambient {
+            vol: (vol as f32).clamp(0.0, 1.0),
+            ab_type: clean_label(ambient.ab_type).chars().take(64).collect(),
+        })
+    });
     Some(CockpitState {
         radios,
         selected,
@@ -200,6 +229,7 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
         ptt: info.ptt,
         intercom_hot_mic: info.capabilities.is_some_and(|c| c.intercom_hot_mic),
         position,
+        ambient,
     })
 }
 
@@ -593,6 +623,35 @@ mod tests {
         let bare = br#"{"radios":[]}"#;
         let state = parse_player_radio_info(bare).unwrap();
         assert!(!state.intercom_hot_mic, "no capabilities block stays off");
+    }
+
+    #[test]
+    fn parses_ambient_level_and_type() {
+        let state =
+            parse_player_radio_info(br#"{"radios":[],"ambient":{"vol":0.5,"abType":"helo"}}"#)
+                .unwrap();
+        assert_eq!(
+            state.ambient,
+            Some(Ambient {
+                vol: 0.5,
+                ab_type: "helo".into()
+            })
+        );
+        // Out-of-range volume clamps; non-finite drops the block.
+        let state = parse_player_radio_info(br#"{"radios":[],"ambient":{"vol":7.5,"abType":"x"}}"#)
+            .unwrap();
+        assert_eq!(state.ambient.unwrap().vol, 1.0);
+        let state = parse_player_radio_info(br#"{"radios":[],"ambient":{"abType":"x"}}"#).unwrap();
+        assert_eq!(state.ambient, None, "missing vol drops ambient");
+        let state = parse_player_radio_info(br#"{"radios":[]}"#).unwrap();
+        assert_eq!(state.ambient, None, "absent ambient stays None");
+        // Type tags are bounded.
+        let long = format!(
+            r#"{{"radios":[],"ambient":{{"vol":0.25,"abType":"{}"}}}}"#,
+            "y".repeat(200)
+        );
+        let state = parse_player_radio_info(long.as_bytes()).unwrap();
+        assert_eq!(state.ambient.unwrap().ab_type.chars().count(), 64);
     }
 
     #[test]
