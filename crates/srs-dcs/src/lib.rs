@@ -50,8 +50,14 @@ pub struct CockpitState {
     pub unit_id: Option<u32>,
     /// Cockpit mic switch pressed, as reported by Lua (`ptt`). The
     /// transmitting radio is the cockpit-selected one (upstream
-    /// semantics); hot-mic intercom is not interpreted in phase 3.
+    /// semantics).
     pub ptt: bool,
+    /// Aircraft capability from Lua (`capabilities.intercomHotMic`):
+    /// the airframe has a pilot-activated ICS hot microphone
+    /// (Gazelle-style). When set, voice-detected audio transmits on
+    /// the intercom radio while no PTT is held and another radio is
+    /// selected (upstream `PTTPressed` hot-mic branch).
+    pub intercom_hot_mic: bool,
     /// Own cockpit position `[lat, lng, alt]`, only when Lua reports
     /// a valid one (upstream `IsValid`: both coordinates nonzero).
     pub position: Option<[f64; 3]>,
@@ -69,6 +75,13 @@ struct PlayerRadioInfo {
     ptt: bool,
     #[serde(default, rename = "latLng")]
     lat_lng: Option<LatLng>,
+    #[serde(default)]
+    capabilities: Option<CapabilitiesIn>,
+}
+#[derive(Deserialize)]
+struct CapabilitiesIn {
+    #[serde(default, rename = "intercomHotMic")]
+    intercom_hot_mic: bool,
 }
 #[derive(Deserialize)]
 struct LatLng {
@@ -185,6 +198,7 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
         selected,
         unit_id,
         ptt: info.ptt,
+        intercom_hot_mic: info.capabilities.is_some_and(|c| c.intercom_hot_mic),
         position,
     })
 }
@@ -569,11 +583,28 @@ mod tests {
     }
 
     #[test]
+    fn parses_intercom_hot_mic_capability() {
+        let hot = br#"{"radios":[],"capabilities":{"intercomHotMic":true}}"#;
+        let state = parse_player_radio_info(hot).unwrap();
+        assert!(state.intercom_hot_mic, "Lua hot-mic capability parsed");
+        let cold = br#"{"radios":[],"capabilities":{"dcsPtt":true}}"#;
+        let state = parse_player_radio_info(cold).unwrap();
+        assert!(!state.intercom_hot_mic, "other capabilities stay off");
+        let bare = br#"{"radios":[]}"#;
+        let state = parse_player_radio_info(bare).unwrap();
+        assert!(!state.intercom_hot_mic, "no capabilities block stays off");
+    }
+
+    #[test]
     fn parses_and_converts_stock_shape() {
         let state = parse_player_radio_info(canned().as_bytes()).unwrap();
         assert_eq!(state.selected, Some(2));
         assert_eq!(state.unit_id, Some(100_000_001));
         assert!(state.ptt, "cockpit mic switch reported pressed");
+        assert!(
+            !state.intercom_hot_mic,
+            "absent hot-mic capability defaults off"
+        );
         assert_eq!(state.position, Some([51.5, -0.12, 300.0]));
         // Slot 0 freq 1 Hz is below the usable band: disabled.
         assert_eq!(state.radios[0].modulation, Modulation::DISABLED);

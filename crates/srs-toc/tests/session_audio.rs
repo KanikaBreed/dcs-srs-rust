@@ -47,7 +47,13 @@ impl Harness {
     async fn new(held_before_ready: bool) -> Self {
         Self::with_channels(held_before_ready, 1).await
     }
+    async fn with_intercom(held_before_ready: bool) -> Self {
+        Self::build(held_before_ready, 1, true).await
+    }
     async fn with_channels(held_before_ready: bool, channels: u16) -> Self {
+        Self::build(held_before_ready, channels, false).await
+    }
+    async fn build(held_before_ready: bool, channels: u16, intercom: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let udp = UdpSocket::bind(address).await.unwrap();
@@ -71,6 +77,9 @@ impl Harness {
             s.authenticate("fixture").await.unwrap();
             let mut radios = disabled_radios();
             radios[1] = Radio::tuned(251e6, Modulation::AM);
+            if intercom {
+                radios[0] = Radio::tuned(30e6, Modulation::INTERCOM);
+            }
             s.set_radios(radios).await.unwrap();
             s
         };
@@ -920,6 +929,42 @@ async fn vox_triggers_on_loud_frames_holds_then_releases() {
     assert!(h.udp.try_recv_from(&mut byte).is_err());
     h.stop().await;
 }
+#[tokio::test]
+async fn hot_mic_transmits_on_intercom_when_voice_detected() {
+    let mut h = Harness::with_intercom(false).await;
+    let owner = h.owner.as_mut().unwrap();
+    owner.set_selected(1);
+    owner.set_hot_mic(true);
+    // VOX stays disabled: hot-mic alone must not transmit on
+    // silence, and loud audio opens the intercom (slot 0), not the
+    // selected radio 1.
+    h.feed_amplitude(12, 0.0).await;
+    let mut byte = [0; 8192];
+    assert_eq!(h.status.borrow().phase, Phase::Receiving);
+    assert!(h.udp.try_recv_from(&mut byte).is_err());
+    h.feed(4).await;
+    let packet = h.packet().await;
+    let wire = VoicePacket::decode(&packet).unwrap();
+    assert_eq!(wire.frequencies[0].modulation, Modulation::INTERCOM);
+    assert_eq!(wire.frequencies[0].hz, 30e6);
+    h.phase(Phase::Transmitting).await;
+    assert_eq!(h.status.borrow().transmitting_radio, Some(0));
+    // Silence past the hold releases the intercom transmission.
+    h.feed_amplitude(40, 0.0).await;
+    h.phase(Phase::Receiving).await;
+    // Hot-mic capability gone + VOX off: loud audio no longer triggers.
+    h.owner.as_mut().unwrap().set_hot_mic(false);
+    while h.udp.try_recv_from(&mut byte).is_ok() {}
+    // Let the worker observe the capability drop on silent frames
+    // before the loud ones (watch application is tick-based).
+    h.feed_amplitude(4, 0.0).await;
+    while h.udp.try_recv_from(&mut byte).is_ok() {}
+    h.feed(8).await;
+    sleep(Duration::from_millis(100)).await;
+    assert!(h.udp.try_recv_from(&mut byte).is_err());
+    h.stop().await;
+}
+
 #[tokio::test]
 async fn rx_agc_boosts_quiet_speaker_toward_target() {
     async fn collect_rms(h: &mut Harness, millis: u64) -> f64 {

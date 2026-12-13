@@ -126,6 +126,34 @@ pub fn status_channel() -> (watch::Sender<Status>, watch::Receiver<Status>) {
 
 /// RMS level in dBFS for VOX detection on the raw captured frame (before
 /// microphone gain), clamped to [-96, 0]. Silence is -96.
+/// Which radio a voice-detected frame opens transmission on.
+/// Upstream `PTTPressed` hot-mic branch (`UDPClientAudioProcessor`
+/// at `d01f540c`): with the Lua `intercomHotMic` capability on, no
+/// PTT intent held, a non-intercom radio selected, and slot 0
+/// actually an intercom radio, voice opens the intercom. Otherwise
+/// plain VOX on the selected radio (when VOX is enabled). Our
+/// detector is the same RMS gate as VOX (upstream pairs its own
+/// airframe voice detection); manual input always wins upstream of
+/// this check in the drive loop.
+fn vox_target(
+    hot_mic: bool,
+    vox_enabled: bool,
+    selected: usize,
+    manual_held: bool,
+    slot0_modulation: Option<srs_protocol::voice::Modulation>,
+) -> Option<usize> {
+    if manual_held {
+        return None;
+    }
+    if hot_mic
+        && selected != 0
+        && slot0_modulation == Some(srs_protocol::voice::Modulation::INTERCOM)
+    {
+        return Some(0);
+    }
+    vox_enabled.then_some(selected)
+}
+
 fn frame_dbfs(samples: &[i16]) -> f64 {
     if samples.is_empty() {
         return -96.0;
@@ -267,6 +295,7 @@ struct DriveWatches {
     record_allowed: watch::Receiver<Vec<srs_protocol::voice::ClientId>>,
     ambient: watch::Receiver<input::AmbientNoise>,
     ambient_speakers: watch::Receiver<Vec<(srs_protocol::voice::ClientId, f32)>>,
+    hot_mic: watch::Receiver<bool>,
 }
 
 struct Worker<'a> {
@@ -380,6 +409,7 @@ impl Worker<'_> {
             mut record_allowed,
             mut ambient,
             mut ambient_speakers,
+            mut hot_mic,
         } = watches;
         let capture_signal = self.capture.stop_signal();
         let playback_signal = self.playback.stop_signal();
@@ -457,10 +487,11 @@ impl Worker<'_> {
                 // gain applies from the next captured frame.
                 self.playback.flush()?;
             }
+            let hot_mic_on = *hot_mic.borrow_and_update();
             let latest_vox = *vox.borrow_and_update();
             if latest_vox != vox_settings {
                 vox_settings = latest_vox;
-                if !vox_settings.enabled {
+                if !vox_settings.enabled && !hot_mic_on {
                     if self.vox_tx {
                         self.release()?;
                     } else if self.permit.is_none() {
@@ -641,7 +672,7 @@ impl Worker<'_> {
             // Monitoring failures (e.g. a frame aged out during a scheduling
             // stall) only drop the monitor permit and re-begin next tick;
             // they must never terminate the session.
-            if self.permit.is_none() && vox_settings.enabled {
+            if self.permit.is_none() && (vox_settings.enabled || hot_mic_on) {
                 if self.vox_permit.is_none() {
                     self.vox_permit = Some(self.capture.begin(now.into_std())?);
                 }
@@ -684,17 +715,28 @@ impl Worker<'_> {
                         f64::from(master_levels.mic_percent) / 100.0 * gate,
                     );
                     let n = encoder.encode(&samples, &mut encoded)?;
-                    if self
+                    let slot0_modulation = self
+                        .voice
+                        .as_ref()
+                        .and_then(|voice| voice.radio_info(0))
+                        .map(|(modulation, _)| modulation);
+                    if let Some(target) = vox_target(
+                        hot_mic_on,
+                        vox_settings.enabled,
+                        intent.selected,
+                        intent.held.is_some(),
+                        slot0_modulation,
+                    ) && self
                         .voice
                         .as_mut()
                         .ok_or(VoiceError::NotReady)?
-                        .press_ptt(intent.selected)
+                        .press_ptt(target)
                         .is_ok()
                     {
                         self.vox_permit = None;
                         self.permit = Some(self.capture.begin(now.into_std())?);
-                        self.stats.transmitting_radio = Some(intent.selected as u8);
-                        self.tap_own_tx(&samples, intent.selected as u8);
+                        self.stats.transmitting_radio = Some(target as u8);
+                        self.tap_own_tx(&samples, target as u8);
                         self.vox_tx = true;
                         vox_until = now + Duration::from_millis(u64::from(vox_settings.hold_ms));
                         self.stats.phase = Phase::Transmitting;
@@ -1107,17 +1149,60 @@ pub async fn run_with_views(
         dcs_name,
         ambient,
         ambient_speakers,
+        hot_mic,
     ) = inputs;
     tokio::select! {
         biased;
         result = pump(session, sender, updates, radios, details, dcs_name) => { result?; Err(VoiceError::ControlDisconnected.into()) },
-        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed, ambient, ambient_speakers }) => result,
+        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed, ambient, ambient_speakers, hot_mic }) => result,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DenoiseGate, agc_step, frame_dbfs, scale_samples, scale_samples_f64};
+    use super::{DenoiseGate, agc_step, frame_dbfs, scale_samples, scale_samples_f64, vox_target};
+    use srs_protocol::voice::Modulation;
+
+    #[test]
+    fn vox_target_prefers_hot_mic_intercom() {
+        // Hot mic + other radio selected + real intercom in slot 0.
+        assert_eq!(
+            vox_target(true, false, 3, false, Some(Modulation::INTERCOM)),
+            Some(0)
+        );
+        assert_eq!(
+            vox_target(true, true, 3, false, Some(Modulation::INTERCOM)),
+            Some(0),
+            "hot mic wins over plain VOX target"
+        );
+        // Plain VOX unchanged without hot mic.
+        assert_eq!(
+            vox_target(false, true, 3, false, Some(Modulation::INTERCOM)),
+            Some(3)
+        );
+        assert_eq!(vox_target(false, false, 3, false, None), None);
+        // Intercom already selected: no hot-mic retarget.
+        assert_eq!(
+            vox_target(true, true, 0, false, Some(Modulation::INTERCOM)),
+            Some(0)
+        );
+        assert_eq!(
+            vox_target(true, false, 0, false, Some(Modulation::INTERCOM)),
+            None,
+            "selected intercom with VOX off does not self-trigger"
+        );
+        // Slot 0 not an intercom radio (or unknown policy): no retarget.
+        assert_eq!(
+            vox_target(true, true, 3, false, Some(Modulation::AM)),
+            Some(3)
+        );
+        assert_eq!(vox_target(true, false, 3, false, None), None);
+        // Manual PTT intent always suppresses voice triggering.
+        assert_eq!(
+            vox_target(true, true, 3, true, Some(Modulation::INTERCOM)),
+            None
+        );
+    }
 
     #[test]
     fn frame_levels_measure_dbfs() {
