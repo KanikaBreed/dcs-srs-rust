@@ -318,6 +318,7 @@ pub struct Controller {
     ambient: watch::Sender<AmbientNoise>,
     ambient_speakers: watch::Sender<Vec<(srs_protocol::voice::ClientId, f32)>>,
     hot_mic: watch::Sender<bool>,
+    own_ambient: watch::Sender<Option<srs_client::AmbientState>>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -335,6 +336,7 @@ pub struct InputEvents(
     pub(crate) watch::Receiver<AmbientNoise>,
     pub(crate) watch::Receiver<Vec<(srs_protocol::voice::ClientId, f32)>>,
     pub(crate) watch::Receiver<bool>,
+    pub(crate) watch::Receiver<Option<srs_client::AmbientState>>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -356,6 +358,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (ambient, ambient_settings) = watch::channel(AmbientNoise::default());
     let (ambient_speakers, ambient_speakers_rx) = watch::channel(Vec::new());
     let (hot_mic, hot_mic_rx) = watch::channel(false);
+    let (own_ambient, own_ambient_rx) = watch::channel(None);
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -375,6 +378,7 @@ pub fn controls() -> (Controller, InputEvents) {
             ambient,
             ambient_speakers,
             hot_mic,
+            own_ambient,
         },
         InputEvents(
             receiver,
@@ -392,6 +396,7 @@ pub fn controls() -> (Controller, InputEvents) {
             ambient_settings,
             ambient_speakers_rx,
             hot_mic_rx,
+            own_ambient_rx,
         ),
     )
 }
@@ -426,6 +431,13 @@ impl Controller {
     /// authorized intercom channel.
     pub fn set_hot_mic(&mut self, on: bool) {
         self.hot_mic.send_replace(on);
+    }
+
+    /// Latest own ambient level/type reported to peers (Lua-sourced
+    /// when DCS-linked; `None` = silent). Applied by the pump to
+    /// the session client state; invalid values are ignored there.
+    pub fn set_own_ambient(&mut self, ambient: Option<srs_client::AmbientState>) {
+        self.own_ambient.send_replace(ambient);
     }
 
     /// Latest local cue-tone settings. Receive-only: never retunes,
