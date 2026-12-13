@@ -58,15 +58,29 @@ fn same_radios(a: &[Radio; srs_client::RADIO_COUNT], b: &[Radio; srs_client::RAD
 /// Run the listener until `stop` fires or the edit channel closes.
 /// `edits` is the session edit channel (non-blocking sends; a full
 /// channel coalesces into the next tick rather than stalling intake).
+/// Output channels of the listener (session edits plus the cockpit
+/// state watches consumed by the session drive loop).
+pub struct ListenerSinks {
+    pub edits: mpsc::Sender<Edit>,
+    pub linked: watch::Sender<bool>,
+    pub selected: watch::Sender<Option<usize>>,
+    pub unit_id: watch::Sender<Option<u32>>,
+    pub ptt: watch::Sender<bool>,
+}
+
 pub async fn listener(
     socket: UdpSocket,
     mut stop: watch::Receiver<bool>,
-    edits: mpsc::Sender<Edit>,
-    linked: watch::Sender<bool>,
-    selected: watch::Sender<Option<usize>>,
-    unit_id: watch::Sender<Option<u32>>,
+    sinks: ListenerSinks,
     timing: Timing,
 ) {
+    let ListenerSinks {
+        edits,
+        linked,
+        selected,
+        unit_id,
+        ptt,
+    } = sinks;
     let mut buffer = vec![0u8; MAX_DATAGRAM_BYTES];
     let mut last_sent: Option<[Radio; srs_client::RADIO_COUNT]> = None;
     let mut pending: Option<CockpitState> = None;
@@ -95,6 +109,9 @@ pub async fn listener(
                                 if state.unit_id.is_some() {
                                     unit_id.send_replace(state.unit_id);
                                 }
+                                if *ptt.borrow() != state.ptt {
+                                    ptt.send_replace(state.ptt);
+                                }
                                 let unchanged = last_sent
                                     .as_ref()
                                     .is_none_or(|sent| same_radios(sent, &state.radios));
@@ -109,6 +126,10 @@ pub async fn listener(
                             && last_valid.is_some_and(|at| at.elapsed() > timing.fresh_after)
                         {
                             linked.send_replace(false);
+                            // A silent cockpit cannot hold PTT open.
+                            if *ptt.borrow() {
+                                ptt.send_replace(false);
+                            }
                         }
                     }
                 }
@@ -238,6 +259,17 @@ mod tests {
         })
         .to_string()
     }
+    fn payload_ptt(freq: f64) -> String {
+        serde_json::json!({
+            "radios": [
+                {"freq": 1, "modulation": 2},
+                {"freq": freq, "modulation": 0, "secFreq": 243000000, "enc": true, "encKey": 7}
+            ],
+            "selected": 1,
+            "ptt": true
+        })
+        .to_string()
+    }
 
     #[tokio::test]
     async fn applies_changes_dedupes_and_expires_link() {
@@ -249,13 +281,17 @@ mod tests {
         let (linked_tx, mut linked_rx) = watch::channel(false);
         let (selected_tx, mut selected_rx) = watch::channel(None);
         let (unit_tx, _unit_rx) = watch::channel(None);
+        let (ptt_tx, mut ptt_rx) = watch::channel(false);
         let task = tokio::spawn(listener(
             socket,
             stop_rx,
-            edits_tx,
-            linked_tx,
-            selected_tx,
-            unit_tx,
+            ListenerSinks {
+                edits: edits_tx,
+                linked: linked_tx,
+                selected: selected_tx,
+                unit_id: unit_tx,
+                ptt: ptt_tx,
+            },
             Timing {
                 tick: Duration::from_millis(20),
                 min_interval: Duration::from_millis(50),
@@ -319,7 +355,24 @@ mod tests {
             panic!("expected Replace edit");
         };
         assert_eq!(radios[1].frequency_hz, 252_000_000.0);
-        // Silence past freshness unlinks (state stays applied).
+        assert!(!*ptt_rx.borrow(), "no cockpit PTT reported yet");
+        // Cockpit mic switch publishes PTT state (radios unchanged).
+        sender
+            .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
+            .await
+            .unwrap();
+        let pressed = timeout(Duration::from_secs(2), async {
+            loop {
+                if *ptt_rx.borrow() {
+                    break;
+                }
+                ptt_rx.changed().await.unwrap();
+            }
+        })
+        .await;
+        assert!(pressed.is_ok(), "cockpit PTT should publish");
+        // Silence past freshness unlinks (state stays applied) and
+        // drops cockpit PTT with it.
         let unlinked = timeout(Duration::from_secs(2), async {
             loop {
                 if !*linked_rx.borrow() {
@@ -330,6 +383,7 @@ mod tests {
         })
         .await;
         assert!(unlinked.is_ok(), "link should expire after silence");
+        assert!(!*ptt_rx.borrow(), "stale cockpit is never held PTT");
         stop_tx.send_replace(true);
         let _ = timeout(Duration::from_secs(2), task).await;
     }

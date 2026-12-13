@@ -42,6 +42,10 @@ pub struct CockpitState {
     /// Cockpit unit id as reported by Lua (`unitId`), echoed back in
     /// outbound combined state like upstream.
     pub unit_id: Option<u32>,
+    /// Cockpit mic switch pressed, as reported by Lua (`ptt`). The
+    /// transmitting radio is the cockpit-selected one (upstream
+    /// semantics); hot-mic intercom is not interpreted in phase 3.
+    pub ptt: bool,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +56,8 @@ struct PlayerRadioInfo {
     selected: Option<i64>,
     #[serde(default, rename = "unitId")]
     unit_id: Option<i64>,
+    #[serde(default)]
+    ptt: bool,
 }
 
 #[derive(Deserialize)]
@@ -154,6 +160,7 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
         radios,
         selected,
         unit_id,
+        ptt: info.ptt,
     })
 }
 
@@ -331,6 +338,7 @@ mod tests {
             ],
             "selected": 2,
             "unitId": 100000001,
+            "ptt": true,
             "capabilities": {"dcsPtt": true, "dcsRadioSwitch": true},
             "name": "Pilot"
         })
@@ -342,6 +350,7 @@ mod tests {
         let state = parse_player_radio_info(canned().as_bytes()).unwrap();
         assert_eq!(state.selected, Some(2));
         assert_eq!(state.unit_id, Some(100_000_001));
+        assert!(state.ptt, "cockpit mic switch reported pressed");
         // Slot 0 freq 1 Hz is below the usable band: disabled.
         assert_eq!(state.radios[0].modulation, Modulation::DISABLED);
         let radio = &state.radios[1];

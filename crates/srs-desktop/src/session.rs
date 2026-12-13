@@ -211,6 +211,7 @@ impl Handle {
         let (dcs_linked_tx, dcs_linked) = watch::channel(false);
         let (dcs_selected_tx, dcs_selected) = watch::channel(None);
         let (dcs_unit_tx, dcs_unit) = watch::channel(None);
+        let (dcs_ptt_tx, dcs_ptt) = watch::channel(false);
         let dcs_edits = edits.clone();
         let dcs_stop = stopped.clone();
         let stopped_for_watches = stopped.clone();
@@ -236,10 +237,13 @@ impl Handle {
                                     crate::dcs::listener(
                                         socket,
                                         dcs_stop,
-                                        dcs_edits,
-                                        dcs_linked_tx,
-                                        dcs_selected_tx,
-                                        dcs_unit_tx,
+                                        crate::dcs::ListenerSinks {
+                                            edits: dcs_edits,
+                                            linked: dcs_linked_tx,
+                                            selected: dcs_selected_tx,
+                                            unit_id: dcs_unit_tx,
+                                            ptt: dcs_ptt_tx,
+                                        },
                                         crate::dcs::Timing::PRODUCTION,
                                     )
                                     .await;
@@ -249,7 +253,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -338,7 +342,37 @@ struct Watches {
     dcs_linked: watch::Receiver<bool>,
     dcs_selected: watch::Receiver<Option<usize>>,
     dcs_unit: watch::Receiver<Option<u32>>,
+    dcs_ptt: watch::Receiver<bool>,
     stop: watch::Receiver<bool>,
+}
+
+/// Cockpit-PTT lease generations live in their own numeric range so
+/// they can never alias a GUI input generation (the lease compares
+/// generations by equality only).
+const DCS_GENERATION_BASE: u64 = 1 << 62;
+
+/// Merge a cockpit-PTT edge into the lease intent: a held local input
+/// always wins outright; otherwise a pressed cockpit switch becomes a
+/// synthetic intent on the cockpit-selected slot (falling back to the
+/// UI selection) with a fresh timestamp, so the existing
+/// freshness/ready/permit gates in `Lease::update` apply unchanged.
+fn effective_intent(
+    local: Intent,
+    dcs_ptt: bool,
+    dcs_generation: u64,
+    dcs_selected: Option<usize>,
+    now: Instant,
+) -> Intent {
+    if local.radio.is_some() || !dcs_ptt {
+        return local;
+    }
+    let slot = dcs_selected.unwrap_or(local.selected);
+    Intent {
+        generation: dcs_generation,
+        radio: Some(slot),
+        at: now,
+        selected: slot,
+    }
 }
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -405,10 +439,12 @@ async fn connected(
         mut dcs_linked,
         dcs_selected: mut dcs_selected_w,
         dcs_unit,
+        dcs_ptt: mut dcs_ptt_w,
         stop,
     } = watches;
     let mut current_dcs_linked = *dcs_linked.borrow_and_update();
     let mut current_dcs_selected = *dcs_selected_w.borrow_and_update();
+    let mut current_dcs_ptt = *dcs_ptt_w.borrow_and_update();
     view.send_modify(|s| {
         s.problem = Problem::None;
         s.status.phase = Phase::Connecting;
@@ -518,6 +554,8 @@ async fn connected(
     );
     let drive = async {
         let mut last_selected = usize::MAX;
+        let mut dcs_generation = DCS_GENERATION_BASE;
+        let mut dcs_ptt_prev = false;
         let mut lease = Lease::default();
         lease.update(*inputs.borrow_and_update(), false, Instant::now());
         let mut released = true;
@@ -543,6 +581,13 @@ async fn connected(
             if dcs_selected_w.has_changed().unwrap_or(false) {
                 current_dcs_selected = *dcs_selected_w.borrow_and_update();
             }
+            if dcs_ptt_w.has_changed().unwrap_or(false) {
+                current_dcs_ptt = *dcs_ptt_w.borrow_and_update();
+            }
+            if current_dcs_ptt && !dcs_ptt_prev {
+                dcs_generation = dcs_generation.wrapping_add(1);
+            }
+            dcs_ptt_prev = current_dcs_ptt;
             let current = *status.borrow();
             let ready = matches!(current.phase, Phase::Receiving | Phase::Transmitting);
             let intent = *inputs.borrow_and_update();
@@ -550,6 +595,13 @@ async fn connected(
                 last_selected = intent.selected;
                 controller.set_selected(intent.selected);
             }
+            let intent = effective_intent(
+                intent,
+                current_dcs_ptt,
+                dcs_generation,
+                current_dcs_selected,
+                Instant::now(),
+            );
             let permitted = ready
                 && intent.radio.is_none_or(|slot| {
                     radios
@@ -590,6 +642,7 @@ async fn connected(
                 _ = tones.changed() => { controller.set_tones(*tones.borrow_and_update()); },
                 _ = dcs_linked.changed() => { current_dcs_linked = *dcs_linked.borrow_and_update(); },
                 _ = dcs_selected_w.changed() => { current_dcs_selected = *dcs_selected_w.borrow_and_update(); },
+                _ = dcs_ptt_w.changed() => { current_dcs_ptt = *dcs_ptt_w.borrow_and_update(); },
                 edit = edits.recv() => {
                     let Some(edit) = edit else { return Ok(()); };
                     let _ = controller.release();
@@ -686,6 +739,7 @@ mod tests {
         let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
+        let (_dcs_ptt_tx, dcs_ptt_rx) = watch::channel(false);
         let (_stop_tx, stop_rx) = watch::channel(false);
         let (view, _) = watch::channel(Snapshot::default());
         let began = Instant::now();
@@ -702,6 +756,7 @@ mod tests {
                     dcs_linked: dcs_linked_rx,
                     dcs_selected: dcs_selected_rx,
                     dcs_unit: dcs_unit_rx,
+                    dcs_ptt: dcs_ptt_rx,
                     stop: stop_rx,
                 },
                 &view,
@@ -742,6 +797,7 @@ mod tests {
         let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
+        let (_dcs_ptt_tx, dcs_ptt_rx) = watch::channel(false);
         let (_stop_tx, stop_rx) = watch::channel(false);
         let (view, _) = watch::channel(Snapshot::default());
         assert_eq!(
@@ -757,6 +813,7 @@ mod tests {
                     dcs_linked: dcs_linked_rx,
                     dcs_selected: dcs_selected_rx,
                     dcs_unit: dcs_unit_rx,
+                    dcs_ptt: dcs_ptt_rx,
                     stop: stop_rx,
                 },
                 &view,
@@ -766,6 +823,48 @@ mod tests {
         );
         assert_eq!(view.borrow().retry_attempt, 0);
         server.await.unwrap();
+    }
+    #[test]
+    fn cockpit_ptt_merges_into_lease_intent_without_local_ownership() {
+        let now = Instant::now();
+        let idle = Intent {
+            generation: 7,
+            radio: None,
+            at: now,
+            selected: 3,
+        };
+        // No cockpit press: local intent passes through untouched.
+        let merged = effective_intent(idle, false, DCS_GENERATION_BASE + 1, Some(2), now);
+        assert_eq!(merged.generation, 7);
+        assert_eq!(merged.radio, None);
+        // Cockpit press synthesizes a held intent on the cockpit slot.
+        let merged = effective_intent(idle, true, DCS_GENERATION_BASE + 1, Some(2), now);
+        assert_eq!(merged.generation, DCS_GENERATION_BASE + 1);
+        assert_eq!(merged.radio, Some(2));
+        assert_eq!(merged.selected, 2);
+        assert_eq!(merged.at, now);
+        // Without a cockpit selection, fall back to the UI selection.
+        let merged = effective_intent(idle, true, DCS_GENERATION_BASE + 1, None, now);
+        assert_eq!(merged.radio, Some(3));
+        // A held local input always wins over the cockpit switch.
+        let held = Intent {
+            generation: 9,
+            radio: Some(4),
+            at: now,
+            selected: 4,
+        };
+        let merged = effective_intent(held, true, DCS_GENERATION_BASE + 1, Some(2), now);
+        assert_eq!(merged.generation, 9);
+        assert_eq!(merged.radio, Some(4));
+        // The merged intent drives the real lease: rise presses, the
+        // same generation renews, and a stale timestamp releases.
+        let mut lease = Lease::default();
+        let press = effective_intent(idle, true, DCS_GENERATION_BASE + 1, Some(2), now);
+        assert_eq!(lease.update(press, true, now), Update::Press(2));
+        let renew = effective_intent(idle, true, DCS_GENERATION_BASE + 1, Some(2), now);
+        assert_eq!(lease.update(renew, true, now), Update::Renew);
+        let released = effective_intent(idle, false, DCS_GENERATION_BASE + 1, Some(2), now);
+        assert_eq!(lease.update(released, true, now), Update::Release);
     }
     #[test]
     fn transmitter_resolution_is_policy_gated_and_roster_joined() {
