@@ -101,6 +101,10 @@ export global Strings {
     out property<string> noise-gain: @tr("audio.noise-gain" => "V/UHF noise gain offset");
     out property<string> hf-noise-gain: @tr("audio.hf-noise-gain" => "HF noise gain offset");
     out property<string> background-noise-help: @tr("audio.background-noise-help" => "Synthesized band noise under received audio following upstream's level curve (quieter at higher frequencies, rougher pink noise at HF ≤25 MHz), lowpassed like upstream. Local playback only, never transmitted. Off by default here (upstream defaults it on); changes apply live and persist with Save controls.");
+    out property<string> radio-effects: @tr("audio.effects" => "Radio model effects");
+    out property<string> effects-amount: @tr("audio.effects-amount" => "Effects amount (wet/dry)");
+    out property<string> effects-encryption: @tr("audio.effects-encryption" => "CVSD chain on encrypted receptions");
+    out property<string> effects-help: @tr("audio.effects-help" => "Per-radio-model DSP character (filters, saturation, compression) blended with the dry signal; the preset follows the receiving radio's model (cockpit model when DCS-linked). These are original synthesized chains in upstream's effect roles, not stock model presets. Amount 0 (default here; upstream default is full wet) bypasses entirely. Changes apply live and persist with Save controls.");
     out property<string> unavailable: @tr("desktop.unavailable" => "PTT UNAVAILABLE • Connect and tune a radio");
     out property<string> ptt-help: @tr("desktop.ptt-help" => "Foreground only • 5 second hold limit • Release and press again after interruption");
     out property<string> privacy: @tr("desktop.privacy" => "Connect opens the chosen microphone and output. Passwords are not saved. Use headphones.");

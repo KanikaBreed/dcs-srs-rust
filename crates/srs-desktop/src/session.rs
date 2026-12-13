@@ -52,6 +52,7 @@ pub struct Config {
     pub vox: srs_toc::VoxSettings,
     pub tones: srs_toc::ToneSettings,
     pub background: srs_toc::BackgroundNoise,
+    pub effects: srs_toc::RadioEffectsSettings,
     /// Apply the server's EAM radio preset at login when offered.
     pub allow_server_preset: bool,
     pub retry: bool,
@@ -87,6 +88,7 @@ impl Config {
             vox: srs_toc::VoxSettings::default(),
             tones: srs_toc::ToneSettings::default(),
             background: srs_toc::BackgroundNoise::default(),
+            effects: srs_toc::RadioEffectsSettings::default(),
             allow_server_preset: true,
             retry: false,
             dcs_enabled: false,
@@ -199,6 +201,7 @@ pub struct Handle {
     pub vox: watch::Sender<srs_toc::VoxSettings>,
     pub tones: watch::Sender<srs_toc::ToneSettings>,
     pub background: watch::Sender<srs_toc::BackgroundNoise>,
+    pub effects: watch::Sender<srs_toc::RadioEffectsSettings>,
     pub view: watch::Receiver<Snapshot>,
     thread: Option<JoinHandle<()>>,
 }
@@ -211,6 +214,7 @@ impl Handle {
         let (vox, vox_settings) = watch::channel(config.vox);
         let (tones, tone_settings) = watch::channel(config.tones);
         let (background, background_settings) = watch::channel(config.background);
+        let (effects, effects_settings) = watch::channel(config.effects);
         let (edits, requests) = mpsc::channel(1);
         let (dcs_linked_tx, dcs_linked) = watch::channel(false);
         let (dcs_selected_tx, dcs_selected) = watch::channel(None);
@@ -264,7 +268,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_position, background: background_settings, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_position, background: background_settings, effects: effects_settings, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -286,6 +290,7 @@ impl Handle {
             vox,
             tones,
             background,
+            effects,
             view: receiver,
             thread: Some(thread),
         })
@@ -357,6 +362,7 @@ struct Watches {
     dcs_ptt: watch::Receiver<bool>,
     dcs_position: watch::Receiver<Option<[f64; 3]>>,
     background: watch::Receiver<srs_toc::BackgroundNoise>,
+    effects: watch::Receiver<srs_toc::RadioEffectsSettings>,
     stop: watch::Receiver<bool>,
 }
 
@@ -456,6 +462,7 @@ async fn connected(
         dcs_ptt: mut dcs_ptt_w,
         dcs_position,
         mut background,
+        mut effects,
         stop,
     } = watches;
     let mut current_dcs_linked = *dcs_linked.borrow_and_update();
@@ -535,6 +542,7 @@ async fn connected(
     controller.set_vox(*vox.borrow_and_update());
     controller.set_tones(*tones.borrow_and_update());
     controller.set_background_noise(*background.borrow_and_update());
+    controller.set_radio_effects(*effects.borrow_and_update());
     let mut current_monitor = config.monitor;
     let (status_tx, status) = srs_toc::status_channel();
     let (radios_tx, radios) = watch::channel(session.radios().clone());
@@ -622,6 +630,9 @@ async fn connected(
             if background.has_changed().unwrap_or(false) {
                 controller.set_background_noise(*background.borrow_and_update());
             }
+            if effects.has_changed().unwrap_or(false) {
+                controller.set_radio_effects(*effects.borrow_and_update());
+            }
             if dcs_linked.has_changed().unwrap_or(false) {
                 current_dcs_linked = *dcs_linked.borrow_and_update();
             }
@@ -688,6 +699,7 @@ async fn connected(
                 _ = vox.changed() => { controller.set_vox(*vox.borrow_and_update()); },
                 _ = tones.changed() => { controller.set_tones(*tones.borrow_and_update()); },
                 _ = background.changed() => { controller.set_background_noise(*background.borrow_and_update()); },
+                _ = effects.changed() => { controller.set_radio_effects(*effects.borrow_and_update()); },
                 _ = dcs_linked.changed() => { current_dcs_linked = *dcs_linked.borrow_and_update(); },
                 _ = dcs_selected_w.changed() => { current_dcs_selected = *dcs_selected_w.borrow_and_update(); },
                 _ = dcs_ptt_w.changed() => { current_dcs_ptt = *dcs_ptt_w.borrow_and_update(); },
@@ -785,6 +797,7 @@ mod tests {
         let (_vox, vox) = watch::channel(srs_toc::VoxSettings::default());
         let (_tones, tones) = watch::channel(srs_toc::ToneSettings::default());
         let (_background, background_rx) = watch::channel(srs_toc::BackgroundNoise::default());
+        let (_effects, effects_rx) = watch::channel(srs_toc::RadioEffectsSettings::default());
         let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
@@ -809,6 +822,7 @@ mod tests {
                     dcs_ptt: dcs_ptt_rx,
                     dcs_position: dcs_position_rx,
                     background: background_rx,
+                    effects: effects_rx,
                     stop: stop_rx,
                 },
                 &view,
@@ -847,6 +861,7 @@ mod tests {
         let (_vox, vox) = watch::channel(srs_toc::VoxSettings::default());
         let (_tones, tones) = watch::channel(srs_toc::ToneSettings::default());
         let (_background, background_rx) = watch::channel(srs_toc::BackgroundNoise::default());
+        let (_effects, effects_rx) = watch::channel(srs_toc::RadioEffectsSettings::default());
         let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
@@ -870,6 +885,7 @@ mod tests {
                     dcs_ptt: dcs_ptt_rx,
                     dcs_position: dcs_position_rx,
                     background: background_rx,
+                    effects: effects_rx,
                     stop: stop_rx,
                 },
                 &view,
