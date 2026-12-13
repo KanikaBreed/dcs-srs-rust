@@ -241,6 +241,8 @@ impl Handle {
         let (dcs_ptt_tx, dcs_ptt) = watch::channel(false);
         let (dcs_position_tx, dcs_position) = watch::channel(None);
         let dcs_edits = edits.clone();
+        let watches_edit_tx = edits.clone();
+        let watches_selected_tx = dcs_selected_tx.clone();
         let dcs_stop = stopped.clone();
         let stopped_for_watches = stopped.clone();
         let (view, receiver) = watch::channel(Snapshot {
@@ -287,7 +289,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_position, background: background_settings, effects: effects_settings, recording: recording_settings, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_position, background: background_settings, effects: effects_settings, recording: recording_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -384,6 +386,8 @@ struct Watches {
     background: watch::Receiver<srs_toc::BackgroundNoise>,
     effects: watch::Receiver<srs_toc::RadioEffectsSettings>,
     recording: watch::Receiver<srs_toc::RecordingSettings>,
+    edit_tx: mpsc::Sender<Edit>,
+    dcs_selected_tx: watch::Sender<Option<usize>>,
     stop: watch::Receiver<bool>,
 }
 
@@ -485,6 +489,8 @@ async fn connected(
         mut background,
         mut effects,
         mut recording,
+        edit_tx,
+        dcs_selected_tx,
         stop,
     } = watches;
     let mut current_dcs_linked = *dcs_linked.borrow_and_update();
@@ -615,6 +621,24 @@ async fn connected(
                 }),
             Err(_) => None,
         }
+    } else {
+        None
+    };
+    // External command listener (9040) for this attempt only.
+    let _dcs_commands = if config.dcs_enabled {
+        tokio::net::UdpSocket::bind(("127.0.0.1", srs_dcs::DCS_COMMAND_PORT))
+            .await
+            .ok()
+            .map(|socket| {
+                AbortOnDrop(tokio::spawn(crate::dcs::command_listener(
+                    socket,
+                    stop.clone(),
+                    edit_tx.clone(),
+                    radios.clone(),
+                    monitor.clone(),
+                    dcs_selected_tx.clone(),
+                )))
+            })
     } else {
         None
     };
@@ -837,6 +861,8 @@ mod tests {
         let (_background, background_rx) = watch::channel(srs_toc::BackgroundNoise::default());
         let (_effects, effects_rx) = watch::channel(srs_toc::RadioEffectsSettings::default());
         let (_recording, recording_rx) = watch::channel(srs_toc::RecordingSettings::default());
+        let (edit_tx_test, _edit_rx_test) = mpsc::channel(1);
+        let (dcs_selected_tx_test, _dcs_selected_tx_rx) = watch::channel(None);
         let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
@@ -863,6 +889,8 @@ mod tests {
                     background: background_rx,
                     effects: effects_rx,
                     recording: recording_rx,
+                    edit_tx: edit_tx_test,
+                    dcs_selected_tx: dcs_selected_tx_test,
                     stop: stop_rx,
                 },
                 &view,
@@ -903,6 +931,8 @@ mod tests {
         let (_background, background_rx) = watch::channel(srs_toc::BackgroundNoise::default());
         let (_effects, effects_rx) = watch::channel(srs_toc::RadioEffectsSettings::default());
         let (_recording, recording_rx) = watch::channel(srs_toc::RecordingSettings::default());
+        let (edit_tx_test, _edit_rx_test) = mpsc::channel(1);
+        let (dcs_selected_tx_test, _dcs_selected_tx_rx) = watch::channel(None);
         let (_dcs_linked_tx, dcs_linked_rx) = watch::channel(false);
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
@@ -928,6 +958,8 @@ mod tests {
                     background: background_rx,
                     effects: effects_rx,
                     recording: recording_rx,
+                    edit_tx: edit_tx_test,
+                    dcs_selected_tx: dcs_selected_tx_test,
                     stop: stop_rx,
                 },
                 &view,

@@ -1,10 +1,11 @@
 # DCS integration scoping
 
-Status: **phases 1–4 implemented** (opt-in loopback listener applying
-cockpit radio state/selection, outbound combined state to
-7080/7082, cockpit PTT as a lease input source, and LOS/distance
-gating+scaling when the server enables them; see TASKS
-U30/U31/U32/U33). Phase 5 below remains unimplemented. This document
+Status: **phases 1–4 implemented, phase 5 partially** (opt-in loopback
+listener applying cockpit radio state/selection, outbound combined
+state to 7080/7082, cockpit PTT as a lease input source, LOS/distance
+gating+scaling when the server enables them, and the external
+command listener subset on 9040; see TASKS U30–U33/U37). Game GUI and
+auto-connect below remain unimplemented. This document
 scopes a DCS World adapter for the standalone TOC client (TASKS D01),
 based on the pinned upstream reference
 `d01f540ce5e363e9ac841775c8f7e2253138cd81` (inspected read-only via
@@ -148,9 +149,16 @@ freshness — must be documented before enabling by default).
    `DISTANCE_ENABLED` settings (both default false upstream) and the
    DCS opt-in. Fake-Lua LOS exchange is covered by an in-process
    UDP integration test.
-5. **Game GUI / auto-connect / external commands (optional).**
-   5068/5069/9040 surfaces; likely behind explicit opt-in settings.
-   VAICOM/LotATC-shaped integrations are separate adapters, not this.
+5. **External commands (9040) — subset DONE; Game GUI/auto-connect
+   pending.** Implemented commands: frequency set/delta (MHz),
+   active-radio select, guard toggle/set, volume set, retransmit
+   toggle/set — translated into ordinary validated session edits
+   (volume rides the edit's monitor update). Ignored for now:
+   channel up/down (no standalone channel-preset model), transponder
+   (no IFF model), simultaneous transmission (single-TX engine),
+   intercom channel. Game GUI (5068 identity/seat updates) and
+   auto-connect (5069) remain unimplemented; VAICOM/LotATC-shaped
+   integrations are separate adapters, not this.
 
 Each phase is its own increment with tests first; phases 1–2 need no
 DCS installation to validate, phases 3+ need a real DCS + aircraft
