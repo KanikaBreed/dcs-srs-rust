@@ -134,8 +134,13 @@ freshness — must be documented before enabling by default).
    a stalled session loop releases via the normal 150 ms lease
    freshness check. The existing AM/FM transmit permit applies, so
    cockpit PTT on HAVEQUICK/SINCGARS/MIDS-selected radios does not
-   transmit yet. Hot-mic intercom VOX from Lua and simultaneous
-   multi-radio transmission remain pending.
+   transmit yet. Hot-mic intercom is implemented: when Lua reports
+   `capabilities.intercomHotMic`, voice-detected frames (our RMS
+   VOX gate at the configured threshold/hold — upstream pairs its
+   own airframe detection) open transmission on the intercom radio
+   while no PTT intent is held and another radio is selected; the
+   capability is forced off when the cockpit link goes stale.
+   Simultaneous multi-radio transmission remains pending.
 4. **LOS + receiving-power scaling — DONE.** 9086 requests (chunked
    by 10, 250 ms cadence) for roster peers from internally retained
    positions, 9085 results merged into a bounded cache, published to
