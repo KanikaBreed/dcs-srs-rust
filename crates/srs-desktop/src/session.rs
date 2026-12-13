@@ -733,6 +733,8 @@ async fn connected(
         let mut last_selected = usize::MAX;
         let mut last_record_allowed: Vec<ClientId> = Vec::new();
         let mut last_ambient_speakers: Vec<(ClientId, f32)> = Vec::new();
+        let mut last_sender_models: Vec<(ClientId, Vec<srs_toc::observation::SenderRadio>)> =
+            Vec::new();
         let mut dcs_generation = DCS_GENERATION_BASE;
         let mut dcs_ptt_prev = false;
         let mut lease = Lease::default();
@@ -853,6 +855,21 @@ async fn connected(
             if ambient_now != last_ambient_speakers {
                 last_ambient_speakers = ambient_now.clone();
                 controller.set_ambient_speakers(ambient_now);
+            }
+            let sender_models_now: Vec<(ClientId, Vec<srs_toc::observation::SenderRadio>)> =
+                details
+                    .borrow()
+                    .sender_models
+                    .iter()
+                    .filter_map(|(id, radios)| {
+                        ClientId::from_bytes(id.as_bytes())
+                            .ok()
+                            .map(|cid| (cid, radios.clone()))
+                    })
+                    .collect();
+            if sender_models_now != last_sender_models {
+                last_sender_models = sender_models_now.clone();
+                controller.set_sender_models(sender_models_now);
             }
             view.send_modify(|snapshot| {
                 snapshot.status = current;
