@@ -1068,3 +1068,113 @@ async fn status_reports_transmitting_radio_and_receiving_marks() {
     assert!(!mark.secondary, "primary-frequency frame is not secondary");
     h.stop().await;
 }
+
+#[tokio::test]
+async fn recording_writes_consenting_audio_and_tone_for_others() {
+    use srs_protocol::voice::ClientId as WireId;
+    fn wav_rms(path: &std::path::Path) -> f64 {
+        let bytes = std::fs::read(path).unwrap();
+        assert!(bytes.len() > 44, "wav has data: {}", bytes.len());
+        let samples: Vec<i16> = bytes[44..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        (samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
+    }
+    async fn wait_recording(h: &mut Harness, active: bool) {
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if h.status.borrow().recording_dir.is_some() == active {
+                    break;
+                }
+                h.status.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+    }
+    async fn drain(h: &mut Harness, millis: u64) {
+        let mut pcm = [0f32; 480];
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(millis) {
+            h.output.process(&mut pcm, Instant::now().into_std());
+            sleep(Duration::from_millis(10)).await;
+        }
+    }
+    let speaker_b = WireId::from_bytes(b"BBBBBBBBBBBBBBBBBBBBBB").unwrap();
+    // Consenting speaker B is recorded; speaker A is excluded.
+    let base = std::env::temp_dir().join(format!("srs-rec-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut h = Harness::new(false).await;
+    h.owner
+        .as_mut()
+        .unwrap()
+        .set_record_allowed(vec![speaker_b]);
+    h.owner
+        .as_mut()
+        .unwrap()
+        .set_recording_settings(srs_toc::RecordingSettings {
+            enabled: true,
+            disallowed_tone: false,
+            base_dir: base.to_string_lossy().into_owned(),
+        });
+    wait_recording(&mut h, true).await;
+    h.remote_frame(1, b'A').await;
+    h.remote_frame(2, b'B').await;
+    drain(&mut h, 400).await;
+    h.owner
+        .as_mut()
+        .unwrap()
+        .set_recording_settings(srs_toc::RecordingSettings::default());
+    wait_recording(&mut h, false).await;
+    h.stop().await;
+    let dir = std::fs::read_dir(&base)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let wav = dir.join("radio-1.wav");
+    assert!(wav.exists(), "consenting speaker recorded: {wav:?}");
+    assert!(
+        wav_rms(&wav) > 3000.0,
+        "recorded voice level {}",
+        wav_rms(&wav)
+    );
+    let _ = std::fs::remove_dir_all(&base);
+    // Tone mode: non-consenting audio becomes the 175 Hz tone.
+    let base2 = std::env::temp_dir().join(format!("srs-rec-test-tone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base2);
+    let mut h = Harness::new(false).await;
+    h.owner.as_mut().unwrap().set_record_allowed(Vec::new());
+    h.owner
+        .as_mut()
+        .unwrap()
+        .set_recording_settings(srs_toc::RecordingSettings {
+            enabled: true,
+            disallowed_tone: true,
+            base_dir: base2.to_string_lossy().into_owned(),
+        });
+    wait_recording(&mut h, true).await;
+    h.remote_frame(1, b'A').await;
+    drain(&mut h, 400).await;
+    h.owner
+        .as_mut()
+        .unwrap()
+        .set_recording_settings(srs_toc::RecordingSettings::default());
+    wait_recording(&mut h, false).await;
+    h.stop().await;
+    let dir = std::fs::read_dir(&base2)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let wav = dir.join("radio-1.wav");
+    let tone_rms = wav_rms(&wav);
+    assert!(
+        (4000.0..8000.0).contains(&tone_rms),
+        "175 Hz tone at 0.25 FS rms {tone_rms}"
+    );
+    let _ = std::fs::remove_dir_all(&base2);
+}

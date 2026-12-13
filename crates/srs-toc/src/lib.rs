@@ -3,10 +3,11 @@
 pub mod held;
 mod input;
 pub mod observation;
+mod recording;
 mod tones;
 pub use input::{
     BackgroundNoise, Controller, INPUT_LEASE, InputEvents, LosState, MasterLevels,
-    RadioEffectsSettings, ToneSettings, VoxSettings, controls,
+    RadioEffectsSettings, RecordingSettings, ToneSettings, VoxSettings, controls,
 };
 use srs_audio::{Encoder, MAX_OPUS_BYTES, OUTPUT_SAMPLES};
 use srs_client::{
@@ -96,7 +97,7 @@ pub struct ReceiveMark {
     pub at_ms: u64,
     pub secondary: bool,
 }
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub phase: Phase,
     pub sent_frames: u64,
@@ -104,6 +105,10 @@ pub struct Status {
     pub last_speaker: Option<SpeakerInfo>,
     /// Slot currently transmitting (manual or VOX), if any.
     pub transmitting_radio: Option<u8>,
+    /// Active recording directory (writer running), if any.
+    pub recording_dir: Option<String>,
+    /// Recording segments dropped on a full writer queue.
+    pub recording_dropped: u64,
     /// Last decoded reception per radio (see `ReceiveMark`).
     pub receiving: [ReceiveMark; srs_client::RADIO_COUNT],
     /// Mix ticks containing decoded voice per radio, including muted input.
@@ -257,6 +262,8 @@ struct DriveWatches {
     los: watch::Receiver<input::LosState>,
     background: watch::Receiver<input::BackgroundNoise>,
     effects: watch::Receiver<input::RadioEffectsSettings>,
+    recording: watch::Receiver<input::RecordingSettings>,
+    record_allowed: watch::Receiver<Vec<srs_protocol::voice::ClientId>>,
 }
 
 struct Worker<'a> {
@@ -273,10 +280,28 @@ struct Worker<'a> {
     /// Survives `release()` flushes (TX end tones play after release)
     /// but is cleared on authorization-epoch changes.
     tone_engine: tones::ToneEngine,
+    /// Recording writer (started/stopped with the settings toggle).
+    recording_writer: Option<recording::RecordingWriter>,
+    recording_allowed: Vec<srs_protocol::voice::ClientId>,
     status: watch::Sender<Status>,
     stats: Status,
 }
 impl Worker<'_> {
+    fn start_recording(&mut self, settings: &input::RecordingSettings) {
+        if self.recording_writer.is_none() {
+            self.recording_writer = recording::RecordingWriter::spawn(&settings.base_dir);
+            self.stats.recording_dir = self
+                .recording_writer
+                .as_ref()
+                .map(|writer| writer.dir.clone());
+        }
+    }
+    fn stop_recording(&mut self) {
+        if let Some(mut writer) = self.recording_writer.take() {
+            writer.stop();
+        }
+        self.stats.recording_dir = None;
+    }
     fn release(&mut self) -> Result<(), Error> {
         self.capture.release();
         self.permit = None;
@@ -296,7 +321,7 @@ impl Worker<'_> {
             if *s == self.stats {
                 false
             } else {
-                *s = self.stats;
+                *s = self.stats.clone();
                 true
             }
         });
@@ -315,6 +340,8 @@ impl Worker<'_> {
             mut los,
             mut background,
             mut effects,
+            mut recording,
+            mut record_allowed,
         } = watches;
         let capture_signal = self.capture.stop_signal();
         let playback_signal = self.playback.stop_signal();
@@ -344,9 +371,15 @@ impl Worker<'_> {
         let mut los_current = los.borrow_and_update().clone();
         let mut background_settings = *background.borrow_and_update();
         let mut effects_settings = *effects.borrow_and_update();
+        let mut recording_settings = recording.borrow_and_update().clone();
+        self.recording_allowed = record_allowed.borrow_and_update().clone();
+        if recording_settings.enabled {
+            self.start_recording(&recording_settings);
+        }
         let voice = self.voice.as_mut().ok_or(VoiceError::NotReady)?;
         voice.set_background_noise(background_settings.to_client());
         voice.set_radio_effects(effects_settings.to_client());
+        voice.set_recording_enabled(recording_settings.enabled);
         voice.set_los_state(client_los(&los_current));
         let mut vox_until = Instant::now();
         let mut agc_gain_db = 0.0f64;
@@ -362,7 +395,7 @@ impl Worker<'_> {
             }
             wall = current_wall;
             if inputs.has_changed().is_err() {
-                return Ok(self.stats);
+                return Ok(self.stats.clone());
             }
             capture_signal.check_health(Instant::now().into_std())?;
             playback_signal.check_health(Instant::now().into_std())?;
@@ -419,6 +452,22 @@ impl Worker<'_> {
                     .as_mut()
                     .ok_or(VoiceError::NotReady)?
                     .set_radio_effects(effects_settings.to_client());
+            }
+            if recording.has_changed().unwrap_or(false) {
+                recording_settings = recording.borrow_and_update().clone();
+                self.voice
+                    .as_mut()
+                    .ok_or(VoiceError::NotReady)?
+                    .set_recording_enabled(recording_settings.enabled);
+                if recording_settings.enabled {
+                    self.start_recording(&recording_settings);
+                } else {
+                    self.stop_recording();
+                }
+                self.publish();
+            }
+            if record_allowed.has_changed().unwrap_or(false) {
+                self.recording_allowed = record_allowed.borrow_and_update().clone();
             }
             let revision = self
                 .voice
@@ -646,6 +695,32 @@ impl Worker<'_> {
                             radio: sp.radio as u8,
                             frequency_hz: sp.frequency_hz.round().max(0.0) as u64,
                         });
+                    }
+                    // Recording tap: consent-filter segments into the
+                    // bounded writer queue (drops counted, never block).
+                    if let Some(writer) = &self.recording_writer {
+                        for segment in &mix.segments {
+                            let frame = if self.recording_allowed.contains(&segment.speaker) {
+                                recording::RecordFrame {
+                                    radio: segment.radio,
+                                    samples: segment.samples.clone(),
+                                }
+                            } else if recording_settings.disallowed_tone {
+                                recording::RecordFrame {
+                                    radio: segment.radio,
+                                    samples: recording::disallowed_tone(segment.samples.len()),
+                                }
+                            } else {
+                                continue;
+                            };
+                            match writer.try_send(frame) {
+                                recording::SendOutcome::Sent => {}
+                                recording::SendOutcome::Full | recording::SendOutcome::Closed => {
+                                    self.stats.recording_dropped =
+                                        self.stats.recording_dropped.saturating_add(1);
+                                }
+                            }
+                        }
                     }
                 }
                 if voice.authorization_revision()? == authorization {
@@ -926,6 +1001,8 @@ pub async fn run_with_views(
         vox_permit: None,
         vox_tx: false,
         tone_engine: tones::ToneEngine::new(input::ToneSettings::default()),
+        recording_writer: None,
+        recording_allowed: Vec::new(),
         status,
         stats: Status::default(),
     };
@@ -933,12 +1010,23 @@ pub async fn run_with_views(
     worker.playback.flush()?;
     worker.voice = Some(session.open_voice().await?);
     let (sender, receiver) = mpsc::channel(32);
-    let InputEvents(intent_rx, updates, monitor, master, vox, tones, los, background, effects) =
-        inputs;
+    let InputEvents(
+        intent_rx,
+        updates,
+        monitor,
+        master,
+        vox,
+        tones,
+        los,
+        background,
+        effects,
+        recording,
+        record_allowed,
+    ) = inputs;
     tokio::select! {
         biased;
         result = pump(session, sender, updates, radios, details) => { result?; Err(VoiceError::ControlDisconnected.into()) },
-        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects }) => result,
+        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed }) => result,
     }
 }
 

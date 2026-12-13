@@ -332,7 +332,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             else { operate(owner, observed, config.seconds, radios).await }
         } => result,
     };
-    let stats = *snapshot.borrow();
+    let stats = snapshot.borrow().clone();
     drop(input);
     drop(output);
     println!(

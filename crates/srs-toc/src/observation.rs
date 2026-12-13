@@ -44,6 +44,21 @@ pub struct SessionDetails {
     /// with its validated lat/lng/alt when present. Internal only —
     /// never displayed in the UI.
     pub peer_positions: Vec<PeerPosition>,
+    /// Roster ids whose clients consent to being recorded
+    /// (`AllowRecord` true), for the recording tap's consent filter.
+    pub record_allowed: Vec<String>,
+}
+fn record_allowed_ids(
+    peers: &std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
+) -> Vec<String> {
+    peers
+        .iter()
+        .take(DISPLAY_CLIENT_LIMIT)
+        .filter(|(_, peer)| {
+            peer.get("AllowRecord").and_then(serde_json::Value::as_bool) == Some(true)
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeerPosition {
@@ -184,6 +199,7 @@ impl SessionDetails {
                     position: peer_position(peer),
                 })
                 .collect(),
+            record_allowed: record_allowed_ids(session.clients()),
         }
     }
 }
@@ -244,6 +260,32 @@ mod tests {
             peer_position(no_alt.as_object().unwrap()),
             Some([51.5, -0.12, 0.0])
         );
+    }
+    #[test]
+    fn record_allowed_ids_only_include_opted_in_peers() {
+        let mut peers = std::collections::BTreeMap::new();
+        peers.insert(
+            "yes".to_string(),
+            serde_json::json!({"AllowRecord": true})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        peers.insert(
+            "no".to_string(),
+            serde_json::json!({"AllowRecord": false})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        peers.insert(
+            "absent".to_string(),
+            serde_json::json!({"Name": "x"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        assert_eq!(record_allowed_ids(&peers), vec!["yes".to_string()]);
     }
     #[test]
     fn untrusted_names_cannot_insert_lines_or_bidi_overrides_and_are_bounded() {

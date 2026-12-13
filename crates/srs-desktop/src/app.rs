@@ -48,6 +48,7 @@ struct App {
     bindings: [Option<profiles::KeyBinding>; profiles::BINDING_COUNT],
     capturing: Option<usize>,
     dcs_selected_seen: Option<usize>,
+    recording_base_dir: String,
     modifiers: bool,
     ctrl: bool,
     shift: bool,
@@ -360,6 +361,19 @@ impl App {
         )
         .unwrap_or_default()
     }
+    fn recording(&self, ui: &MainWindow) -> srs_toc::RecordingSettings {
+        srs_toc::RecordingSettings {
+            enabled: ui.get_recording_enabled(),
+            disallowed_tone: ui.get_recording_tone(),
+            base_dir: self.recording_base_dir.clone(),
+        }
+    }
+    fn recording_action(&mut self, ui: &MainWindow) {
+        if let Some(handle) = &self.handle {
+            handle.recording.send_replace(self.recording(ui));
+        }
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
     fn effects_action(&mut self, ui: &MainWindow) {
         if let Some(handle) = &self.handle {
             handle.effects.send_replace(self.radio_effects(ui));
@@ -405,6 +419,9 @@ impl App {
             hf_noise_gain_db: self.background(ui).hf_gain_db,
             effects_amount: self.radio_effects(ui).amount,
             effects_encryption: self.radio_effects(ui).encryption,
+            recording_enabled: ui.get_recording_enabled(),
+            recording_allow_me: ui.get_recording_allow_me(),
+            recording_disallowed_tone: ui.get_recording_tone(),
         }
     }
     fn stop_background(&mut self, ui: &MainWindow) {
@@ -905,6 +922,10 @@ impl App {
             config.tones = self.tones(ui);
             config.background = self.background(ui);
             config.effects = self.radio_effects(ui);
+            config.recording_enabled = ui.get_recording_enabled();
+            config.recording_disallowed_tone = ui.get_recording_tone();
+            config.record_allow_me = ui.get_recording_allow_me();
+            config.recording_base_dir = self.recording_base_dir.clone();
             config.dcs_enabled = ui.get_dcs_enabled();
             config.allow_server_preset = ui.get_allow_server_preset();
             config.retry = ui.get_retry();
@@ -1237,11 +1258,15 @@ impl App {
                     ui.set_hf_noise_gain(f32::from(prefs.hf_noise_gain_db));
                     ui.set_effects_amount(f32::from(prefs.effects_amount));
                     ui.set_effects_encryption(prefs.effects_encryption);
+                    ui.set_recording_enabled(prefs.recording_enabled);
+                    ui.set_recording_allow_me(prefs.recording_allow_me);
+                    ui.set_recording_tone(prefs.recording_disallowed_tone);
                     if let Some(handle) = &self.handle {
                         handle.master.send_replace(self.master_levels(ui));
                         handle.vox.send_replace(self.vox(ui));
                         handle.tones.send_replace(self.tones(ui));
                         handle.background.send_replace(self.background(ui));
+                        handle.recording.send_replace(self.recording(ui));
                     }
                     self.wanted_joystick = prefs.joystick_guid.clone();
                 }
@@ -1295,6 +1320,19 @@ impl App {
         ui.set_speakers(snapshot.status.peak_speakers.to_string().into());
         ui.set_transmitter(snapshot.transmitter.clone().into());
         ui.set_dcs_linked(snapshot.dcs_linked);
+        ui.set_recording_status(
+            match &snapshot.status.recording_dir {
+                Some(dir) if snapshot.status.recording_dropped > 0 => {
+                    format!(
+                        "Recording to {dir} (dropped {})",
+                        snapshot.status.recording_dropped
+                    )
+                }
+                Some(dir) => format!("Recording to {dir}"),
+                None => String::new(),
+            }
+            .into(),
+        );
         if snapshot.dcs_selected.is_some() && snapshot.dcs_selected != self.dcs_selected_seen {
             self.dcs_selected_seen = snapshot.dcs_selected;
             if let Some(slot) = snapshot.dcs_selected {
@@ -1460,6 +1498,11 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     ui.set_outputs(device_model(&outputs, default_label));
     let radios = disabled_radios();
     ui.set_radios(rows(&radios, &DEFAULT_MONITOR, &[false; RADIO_COUNT]));
+    let recording_base_dir = profile_path
+        .as_ref()
+        .and_then(|path| path.parent())
+        .map(|dir| dir.join("recordings").to_string_lossy().into_owned())
+        .unwrap_or_default();
     let storage = Worker::start(profile_path).ok();
     ui.set_storage_busy(storage.is_some());
     ui.set_storage_status(if storage.is_some() { 1 } else { 2 });
@@ -1484,6 +1527,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         bindings: profiles::default_bindings(),
         capturing: None,
         dcs_selected_seen: None,
+        recording_base_dir,
         modifiers: false,
         ctrl: false,
         shift: false,
@@ -1555,6 +1599,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_effects_action, |state, window| {
         state.effects_action(&window);
+    });
+    callback!(on_recording_action, |state, window| {
+        state.recording_action(&window);
     });
     callback!(on_radio_adjust, |state, window, code| {
         state.radio_button(&window, code);
@@ -1867,7 +1914,7 @@ mod tests {
                     .borrow()
                     .handle
                     .as_ref()
-                    .map(|h| h.view.borrow().status)
+                    .map(|h| h.view.borrow().status.clone())
             );
             assert_eq!(ui.get_problem(), 0, "desktop session reported an error");
             let mut step = step.borrow_mut();

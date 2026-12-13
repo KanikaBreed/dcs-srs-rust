@@ -253,6 +253,15 @@ impl RadioEffectsSettings {
         }
     }
 }
+/// Local received-audio recording settings. Off by default; the
+/// writer starts/stops with the toggle (applied at worker level).
+/// `base_dir` is created by the desktop session (recordings folder).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordingSettings {
+    pub enabled: bool,
+    pub disallowed_tone: bool,
+    pub base_dir: String,
+}
 /// Not cloneable: dropping the sole owner shuts down its session.
 pub struct Controller {
     sender: watch::Sender<Intent>,
@@ -265,6 +274,8 @@ pub struct Controller {
     los: watch::Sender<LosState>,
     background: watch::Sender<BackgroundNoise>,
     effects: watch::Sender<RadioEffectsSettings>,
+    recording: watch::Sender<RecordingSettings>,
+    record_allowed: watch::Sender<Vec<srs_protocol::voice::ClientId>>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -276,6 +287,8 @@ pub struct InputEvents(
     pub(crate) watch::Receiver<LosState>,
     pub(crate) watch::Receiver<BackgroundNoise>,
     pub(crate) watch::Receiver<RadioEffectsSettings>,
+    pub(crate) watch::Receiver<RecordingSettings>,
+    pub(crate) watch::Receiver<Vec<srs_protocol::voice::ClientId>>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -291,6 +304,8 @@ pub fn controls() -> (Controller, InputEvents) {
     let (los, los_state) = watch::channel(LosState::default());
     let (background, background_settings) = watch::channel(BackgroundNoise::default());
     let (effects, effects_settings) = watch::channel(RadioEffectsSettings::default());
+    let (recording, recording_settings) = watch::channel(RecordingSettings::default());
+    let (record_allowed, record_allowed_set) = watch::channel(Vec::new());
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -304,6 +319,8 @@ pub fn controls() -> (Controller, InputEvents) {
             los,
             background,
             effects,
+            recording,
+            record_allowed,
         },
         InputEvents(
             receiver,
@@ -315,6 +332,8 @@ pub fn controls() -> (Controller, InputEvents) {
             los_state,
             background_settings,
             effects_settings,
+            recording_settings,
+            record_allowed_set,
         ),
     )
 }
@@ -360,6 +379,15 @@ impl Controller {
     /// Latest per-model radio effects settings. Receive-only.
     pub fn set_radio_effects(&mut self, settings: RadioEffectsSettings) {
         self.effects.send_replace(settings);
+    }
+
+    /// Latest recording settings (enable/tone/base directory).
+    pub fn set_recording_settings(&mut self, settings: RecordingSettings) {
+        self.recording.send_replace(settings);
+    }
+    /// Roster speakers who consent to being recorded (segment filter).
+    pub fn set_record_allowed(&mut self, allowed: Vec<srs_protocol::voice::ClientId>) {
+        self.record_allowed.send_replace(allowed);
     }
     /// Sender clone for the desktop LOS exchange task, which owns
     /// publishing while the controller remains the session owner.
