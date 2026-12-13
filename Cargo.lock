@@ -4440,6 +4440,7 @@ dependencies = [
  "serde",
  "serde_json",
  "srs-client",
+ "srs-core",
  "srs-protocol",
 ]
 

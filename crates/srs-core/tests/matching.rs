@@ -46,6 +46,8 @@ fn independent_upstream_matcher_cases() {
             secondary: expected["secondary"].as_bool().unwrap(),
             decryptable: expected["decryptable"].as_bool().unwrap(),
             encrypted: u(&case["key"]) != 0,
+            los_loss: 0.0,
+            power_strength: 0.0,
         });
         if case["name"] == "guard-fallback-inherited-key" {
             assert!(
@@ -62,4 +64,30 @@ fn invalid_frequencies_never_match() {
     for invalid in [f64::NAN, f64::INFINITY, -1.0] {
         assert!(!frequency_matches(invalid, invalid));
     }
+}
+
+#[test]
+fn gis_helpers_match_upstream_radio_calculator() {
+    use srs_core::{distance_m, friis_max_range_m, position_valid, signal_strength};
+    assert!(position_valid([51.5, -0.12, 100.0]));
+    assert!(!position_valid([0.0, -0.12, 0.0]));
+    assert!(!position_valid([51.5, 0.0, 0.0]));
+    assert!(!position_valid([91.0, 1.0, 0.0]));
+    assert!(!position_valid([f64::NAN, 1.0, 0.0]));
+    // Same meridian shortcut: altitude-only distance.
+    assert_eq!(distance_m([10.0, 20.0, 100.0], [10.0, 20.0, 350.0]), 250.0);
+    // One degree of latitude ≈ 111.2 km (both axes differ slightly so
+    // the equal-coordinate altitude shortcut does not trigger).
+    let equator = distance_m([0.0, 0.0, 0.0], [1.0, 0.001, 0.0]);
+    assert!((111_000.0..111_400.0).contains(&equator), "{equator}");
+    // Friis max range at 251 MHz ≈ 378 km (upstream magic constant).
+    let max = friis_max_range_m(251e6);
+    assert!((370_000.0..386_000.0).contains(&max), "{max}");
+    assert_eq!(friis_max_range_m(0.0), 0.0);
+    let strength = signal_strength([51.0, 0.0, 0.0], [52.0, 1.0, 0.0], 251e6);
+    assert!(strength > 0.0 && strength < 1.0, "{strength}");
+    assert_eq!(
+        signal_strength([0.0, 0.0, 0.0], [1.0, 0.001, 0.0], 251e6),
+        equator / max
+    );
 }

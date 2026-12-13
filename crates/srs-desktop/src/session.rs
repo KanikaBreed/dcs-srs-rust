@@ -212,6 +212,7 @@ impl Handle {
         let (dcs_selected_tx, dcs_selected) = watch::channel(None);
         let (dcs_unit_tx, dcs_unit) = watch::channel(None);
         let (dcs_ptt_tx, dcs_ptt) = watch::channel(false);
+        let (dcs_position_tx, dcs_position) = watch::channel(None);
         let dcs_edits = edits.clone();
         let dcs_stop = stopped.clone();
         let stopped_for_watches = stopped.clone();
@@ -220,8 +221,13 @@ impl Handle {
             monitor: config.monitor,
             ..Snapshot::default()
         });
+        // The session thread drives deeply nested async selects whose
+        // debug-build poll frames (plus 48 kHz mix buffers) overflow
+        // the default spawned-thread stack; 16 MiB gives documented
+        // headroom (release frames are far smaller).
         let thread = std::thread::Builder::new()
             .name("srs-session".into())
+            .stack_size(16 * 1024 * 1024)
             .spawn(move || {
                 let result = match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -243,6 +249,7 @@ impl Handle {
                                             selected: dcs_selected_tx,
                                             unit_id: dcs_unit_tx,
                                             ptt: dcs_ptt_tx,
+                                            position: dcs_position_tx,
                                         },
                                         crate::dcs::Timing::PRODUCTION,
                                     )
@@ -253,7 +260,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_position, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -343,6 +350,7 @@ struct Watches {
     dcs_selected: watch::Receiver<Option<usize>>,
     dcs_unit: watch::Receiver<Option<u32>>,
     dcs_ptt: watch::Receiver<bool>,
+    dcs_position: watch::Receiver<Option<[f64; 3]>>,
     stop: watch::Receiver<bool>,
 }
 
@@ -440,6 +448,7 @@ async fn connected(
         dcs_selected: mut dcs_selected_w,
         dcs_unit,
         dcs_ptt: mut dcs_ptt_w,
+        dcs_position,
         stop,
     } = watches;
     let mut current_dcs_linked = *dcs_linked.borrow_and_update();
@@ -540,6 +549,33 @@ async fn connected(
                     dcs_unit.clone(),
                 )))
             })
+    } else {
+        None
+    };
+    // LOS exchange for this attempt only (9085 results in, 9086
+    // requests out); aborted with the sender guard below.
+    let _dcs_los = if config.dcs_enabled {
+        let los_tx = controller.los_sender();
+        match tokio::net::UdpSocket::bind(("127.0.0.1", srs_dcs::DCS_LOS_RESULT_PORT)).await {
+            Ok(listen) => tokio::net::UdpSocket::bind("127.0.0.1:0")
+                .await
+                .ok()
+                .map(|send| {
+                    AbortOnDrop(tokio::spawn(crate::dcs::los_task(
+                        crate::dcs::LosEndpoints {
+                            listen,
+                            send,
+                            request_port: srs_dcs::DCS_LOS_REQUEST_PORT,
+                        },
+                        stop.clone(),
+                        details.clone(),
+                        dcs_position.clone(),
+                        los_tx,
+                        Duration::from_millis(250),
+                    )))
+                }),
+            Err(_) => None,
+        }
     } else {
         None
     };
@@ -740,6 +776,7 @@ mod tests {
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
         let (_dcs_ptt_tx, dcs_ptt_rx) = watch::channel(false);
+        let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_stop_tx, stop_rx) = watch::channel(false);
         let (view, _) = watch::channel(Snapshot::default());
         let began = Instant::now();
@@ -757,6 +794,7 @@ mod tests {
                     dcs_selected: dcs_selected_rx,
                     dcs_unit: dcs_unit_rx,
                     dcs_ptt: dcs_ptt_rx,
+                    dcs_position: dcs_position_rx,
                     stop: stop_rx,
                 },
                 &view,
@@ -798,6 +836,7 @@ mod tests {
         let (_dcs_selected_tx, dcs_selected_rx) = watch::channel(None);
         let (_dcs_unit_tx, dcs_unit_rx) = watch::channel(None);
         let (_dcs_ptt_tx, dcs_ptt_rx) = watch::channel(false);
+        let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_stop_tx, stop_rx) = watch::channel(false);
         let (view, _) = watch::channel(Snapshot::default());
         assert_eq!(
@@ -814,6 +853,7 @@ mod tests {
                     dcs_selected: dcs_selected_rx,
                     dcs_unit: dcs_unit_rx,
                     dcs_ptt: dcs_ptt_rx,
+                    dcs_position: dcs_position_rx,
                     stop: stop_rx,
                 },
                 &view,

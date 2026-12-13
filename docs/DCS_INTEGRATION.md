@@ -1,10 +1,10 @@
 # DCS integration scoping
 
-Status: **phases 1–3 implemented** (opt-in loopback listener applying
+Status: **phases 1–4 implemented** (opt-in loopback listener applying
 cockpit radio state/selection, outbound combined state to
-7080/7082, and cockpit PTT as a lease input source when the Settings
-opt-in is on; see TASKS U30/U31/U32). Phases 4–5 below remain
-unimplemented. This document
+7080/7082, cockpit PTT as a lease input source, and LOS/distance
+gating+scaling when the server enables them; see TASKS
+U30/U31/U32/U33). Phase 5 below remains unimplemented. This document
 scopes a DCS World adapter for the standalone TOC client (TASKS D01),
 based on the pinned upstream reference
 `d01f540ce5e363e9ac841775c8f7e2253138cd81` (inspected read-only via
@@ -135,10 +135,19 @@ freshness — must be documented before enabling by default).
    cockpit PTT on HAVEQUICK/SINCGARS/MIDS-selected radios does not
    transmit yet. Hot-mic intercom VOX from Lua and simultaneous
    multi-radio transmission remain pending.
-4. **LOS + receiving-power scaling.** 9086/9085 exchange, internal
-   position retention, per-speaker loss factors in the mix, gated by
-   server settings. Requires the fake-Lua harness to answer LOS
-   requests deterministically.
+4. **LOS + receiving-power scaling — DONE.** 9086 requests (chunked
+   by 10, 250 ms cadence) for roster peers from internally retained
+   positions, 9085 results merged into a bounded cache, published to
+   the voice worker as a `LosState` snapshot. Routing applies
+   upstream's per-segment gates (unknown speaker excluded when a
+   feature is on; invalid own/peer position passes clear; HF AM
+   skips LOS; intercom/MIDS/global exempt) and stamps loss factors
+   scaled into the mix with upstream's `AdjustVolumeForLoss` math
+   (power attenuation only past 85% strength; MIDS/SATCOM/intercom
+   exempt; noise unscaled). Gated by the server's `LOS_ENABLED` /
+   `DISTANCE_ENABLED` settings (both default false upstream) and the
+   DCS opt-in. Fake-Lua LOS exchange is covered by an in-process
+   UDP integration test.
 5. **Game GUI / auto-connect / external commands (optional).**
    5068/5069/9040 surfaces; likely behind explicit opt-in settings.
    VAICOM/LotATC-shaped integrations are separate adapters, not this.
