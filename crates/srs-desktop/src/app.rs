@@ -41,6 +41,11 @@ struct App {
     /// Last on-screen overlay position (physical px), captured on
     /// hide and restored on show; persisted in preferences.
     overlay_position: Option<(i32, i32)>,
+    /// Last main-window preset index mirrored into the overlay
+    /// picker (-2 = never synced): local overlay selections are
+    /// not overwritten by the tick sync while the main index is
+    /// unchanged.
+    overlay_preset_synced: i32,
     /// Overlay hold-to-talk state (app-level, like intercom PTT):
     /// while held, published intents press the selected radio.
     overlay_ptt_held: bool,
@@ -1546,6 +1551,17 @@ impl App {
         }
         self.apply_edit(ui, RadioChange::Guard { slot, hz }.into(), None, None)
     }
+    /// Remove one saved preset (shared by the main window and
+    /// the overlay picker).
+    fn remove_preset_by_index(&mut self, ui: &MainWindow, index: usize) -> Result<(), Problem> {
+        let mut data = self.profiles.clone();
+        if index >= data.presets.len() {
+            return Err(Problem::Profile);
+        }
+        data.presets.remove(index);
+        self.store_command(ui, Command::Save(data));
+        Ok(())
+    }
     fn profile_change(&mut self, ui: &MainWindow, action: i32) -> Result<(), Problem> {
         let mut data = self.profiles.clone();
         let server_index = usize::try_from(ui.get_server_index()).map_err(|_| Problem::Profile);
@@ -1586,13 +1602,7 @@ impl App {
             }
             3 => return self.save_current_preset(ui, &ui.get_preset_name()),
             4 => return self.apply_preset_by_index(ui, preset_index?),
-            5 => {
-                let index = preset_index?;
-                if index >= data.presets.len() {
-                    return Err(Problem::Profile);
-                }
-                data.presets.remove(index);
-            }
+            5 => return self.remove_preset_by_index(ui, preset_index?),
             7 => data.preferences = self.controls(ui),
             _ => return Err(Problem::Profile),
         }
@@ -1888,7 +1898,10 @@ impl App {
             overlay.set_selected(ui.get_selected());
             overlay.set_radios(rows(&self.radios, &self.monitor, &self.rx_active));
             overlay.set_presets(names(self.profiles.presets.iter().map(|p| p.name.clone())));
-            overlay.set_preset_index(ui.get_preset_index());
+            if ui.get_preset_index() != self.overlay_preset_synced {
+                self.overlay_preset_synced = ui.get_preset_index();
+                overlay.set_preset_index(self.overlay_preset_synced);
+            }
         }
         ui.set_sent(snapshot.status.sent_frames.to_string().into());
         ui.set_received(snapshot.status.mixed_frames.to_string().into());
@@ -1978,6 +1991,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         intercom_generation: 0,
         overlay: None,
         overlay_position: None,
+        overlay_preset_synced: -2,
         overlay_ptt_held: false,
         overlay_generation: 0,
         background: srs_input::Worker::spawn().ok(),
@@ -2133,6 +2147,16 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_export_presets(move || {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.profile_action(&main, 9);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_remove_preset(move |index| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    let result = state.remove_preset_by_index(&main, index as usize);
+                    main.set_problem(result.err().unwrap_or(Problem::None) as i32);
                 }
             });
         }
