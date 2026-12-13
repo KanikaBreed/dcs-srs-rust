@@ -177,6 +177,17 @@ impl ToneSettings {
             | (u8::from(self.havequick) << 7)
     }
 }
+/// Latest line-of-sight snapshot for routing/mix scaling: own valid
+/// position plus per-speaker `(id, position, loss)` entries. Published
+/// by the desktop DCS LOS task; empty means feature data unavailable
+/// (routing then behaves as before unless server settings enable
+/// LOS/distance, in which case unknown speakers are excluded like
+/// upstream).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LosState {
+    pub own: Option<[f64; 3]>,
+    pub speakers: Vec<(srs_protocol::voice::ClientId, Option<[f64; 3]>, f32)>,
+}
 /// Not cloneable: dropping the sole owner shuts down its session.
 pub struct Controller {
     sender: watch::Sender<Intent>,
@@ -186,6 +197,7 @@ pub struct Controller {
     master: watch::Sender<MasterLevels>,
     vox: watch::Sender<VoxSettings>,
     tones: watch::Sender<ToneSettings>,
+    los: watch::Sender<LosState>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -194,6 +206,7 @@ pub struct InputEvents(
     pub(crate) watch::Receiver<MasterLevels>,
     pub(crate) watch::Receiver<VoxSettings>,
     pub(crate) watch::Receiver<ToneSettings>,
+    pub(crate) watch::Receiver<LosState>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -206,6 +219,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (master, master_levels) = watch::channel(MasterLevels::default());
     let (vox, vox_settings) = watch::channel(VoxSettings::default());
     let (tones, tone_settings) = watch::channel(ToneSettings::default());
+    let (los, los_state) = watch::channel(LosState::default());
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -216,6 +230,7 @@ pub fn controls() -> (Controller, InputEvents) {
             master,
             vox,
             tones,
+            los,
         },
         InputEvents(
             receiver,
@@ -224,6 +239,7 @@ pub fn controls() -> (Controller, InputEvents) {
             master_levels,
             vox_settings,
             tone_settings,
+            los_state,
         ),
     )
 }
@@ -252,6 +268,18 @@ impl Controller {
     /// grants/revokes transmit, or changes queued voice routing.
     pub fn set_tones(&mut self, settings: ToneSettings) {
         self.tones.send_replace(settings);
+    }
+
+    /// Latest LOS snapshot (own position, per-speaker positions/loss).
+    /// Receive-only: never retunes or grants/revokes transmit; routing
+    /// applies it at ingest like upstream's per-client loss values.
+    pub fn set_los_state(&mut self, state: LosState) {
+        self.los.send_replace(state);
+    }
+    /// Sender clone for the desktop LOS exchange task, which owns
+    /// publishing while the controller remains the session owner.
+    pub fn los_sender(&self) -> watch::Sender<LosState> {
+        self.los.clone()
     }
 
     /// Latest UI-selected radio slot for VOX transmissions. Selection

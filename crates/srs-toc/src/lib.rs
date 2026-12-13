@@ -5,7 +5,8 @@ mod input;
 pub mod observation;
 mod tones;
 pub use input::{
-    Controller, INPUT_LEASE, InputEvents, MasterLevels, ToneSettings, VoxSettings, controls,
+    Controller, INPUT_LEASE, InputEvents, LosState, MasterLevels, ToneSettings, VoxSettings,
+    controls,
 };
 use srs_audio::{Encoder, MAX_OPUS_BYTES, OUTPUT_SAMPLES};
 use srs_client::{
@@ -228,6 +229,34 @@ fn scale_samples(samples: &mut [i16], percent: u32) {
     }
 }
 
+fn client_los(state: &input::LosState) -> srs_client::receive::LosState {
+    srs_client::receive::LosState {
+        own: state.own,
+        speakers: state
+            .speakers
+            .iter()
+            .map(|(id, position, loss)| {
+                (
+                    *id,
+                    srs_client::receive::LosEntry {
+                        position: *position,
+                        los: *loss,
+                    },
+                )
+            })
+            .collect(),
+    }
+}
+
+/// Setting watches consumed by the worker drive loop.
+struct DriveWatches {
+    monitor: watch::Receiver<Monitor>,
+    master: watch::Receiver<input::MasterLevels>,
+    vox: watch::Receiver<input::VoxSettings>,
+    tones: watch::Receiver<input::ToneSettings>,
+    los: watch::Receiver<input::LosState>,
+}
+
 struct Worker<'a> {
     voice: Option<VoiceConnection>,
     capture: &'a mut CaptureReader,
@@ -274,11 +303,15 @@ impl Worker<'_> {
         &mut self,
         mut inputs: watch::Receiver<input::Intent>,
         mut departed: mpsc::Receiver<ClientId>,
-        mut monitor: watch::Receiver<Monitor>,
-        mut master: watch::Receiver<input::MasterLevels>,
-        mut vox: watch::Receiver<input::VoxSettings>,
-        mut tones: watch::Receiver<input::ToneSettings>,
+        watches: DriveWatches,
     ) -> Result<Status, Error> {
+        let DriveWatches {
+            mut monitor,
+            mut master,
+            mut vox,
+            mut tones,
+            mut los,
+        } = watches;
         let capture_signal = self.capture.stop_signal();
         let playback_signal = self.playback.stop_signal();
         let mut encoder = Encoder::new()?;
@@ -304,6 +337,11 @@ impl Worker<'_> {
         let mut vox_settings = *vox.borrow_and_update();
         let mut tone_settings = *tones.borrow_and_update();
         self.tone_engine.set_settings(tone_settings);
+        let mut los_current = los.borrow_and_update().clone();
+        self.voice
+            .as_mut()
+            .ok_or(VoiceError::NotReady)?
+            .set_los_state(client_los(&los_current));
         let mut vox_until = Instant::now();
         let mut agc_gain_db = 0.0f64;
         let mut denoise = DenoiseGate::default();
@@ -354,6 +392,13 @@ impl Worker<'_> {
             if latest_tones != tone_settings {
                 tone_settings = latest_tones;
                 self.tone_engine.set_settings(tone_settings);
+            }
+            if los.has_changed().unwrap_or(false) {
+                los_current = los.borrow_and_update().clone();
+                self.voice
+                    .as_mut()
+                    .ok_or(VoiceError::NotReady)?
+                    .set_los_state(client_los(&los_current));
             }
             let revision = self
                 .voice
@@ -868,10 +913,11 @@ pub async fn run_with_views(
     worker.playback.flush()?;
     worker.voice = Some(session.open_voice().await?);
     let (sender, receiver) = mpsc::channel(32);
+    let InputEvents(intent_rx, updates, monitor, master, vox, tones, los) = inputs;
     tokio::select! {
         biased;
-        result = pump(session, sender, inputs.1, radios, details) => { result?; Err(VoiceError::ControlDisconnected.into()) },
-        result = worker.drive(inputs.0, receiver, inputs.2, inputs.3, inputs.4, inputs.5) => result,
+        result = pump(session, sender, updates, radios, details) => { result?; Err(VoiceError::ControlDisconnected.into()) },
+        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los }) => result,
     }
 }
 

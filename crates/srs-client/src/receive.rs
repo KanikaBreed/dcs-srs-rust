@@ -11,7 +11,7 @@ use srs_audio::{
     jitter::{FrameKind, JitterBuffer, Push},
 };
 use srs_core::{ReceiveRadio, Reception, blocks_while_transmitting, match_radio};
-use srs_protocol::voice::{ClientId, Modulation};
+use srs_protocol::voice::{ClientId, Frequency, Modulation};
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
@@ -79,6 +79,27 @@ pub(crate) struct Policy {
     pub(crate) strict: bool,
     pub(crate) irl_tx: bool,
     pub(crate) global: Vec<f64>,
+    pub(crate) los_enabled: bool,
+    pub(crate) distance_enabled: bool,
+}
+
+/// One roster speaker's LOS inputs: validated position when known and
+/// the latest Lua-reported line-of-sight loss (0 = clear).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LosEntry {
+    pub position: Option<[f64; 3]>,
+    pub los: f32,
+}
+/// Snapshot applied via `VoiceConnection::set_los_state`: own valid
+/// position plus per-speaker entries (bounded at application).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LosState {
+    pub own: Option<[f64; 3]>,
+    pub speakers: Vec<(ClientId, LosEntry)>,
+}
+struct LosView<'a> {
+    own: Option<[f64; 3]>,
+    speakers: &'a std::collections::HashMap<ClientId, LosEntry>,
 }
 impl Session {
     pub(crate) fn receive_policy(&self) -> Result<Arc<Policy>, Error> {
@@ -122,6 +143,8 @@ impl Session {
             strict: Self::setting_bool_in(settings, "STRICT_RADIO_ENCRYPTION", false)?,
             irl_tx: Self::setting_bool_in(settings, "IRL_RADIO_TX", false)?,
             global,
+            los_enabled: Self::setting_bool_in(settings, "LOS_ENABLED", false)?,
+            distance_enabled: Self::setting_bool_in(settings, "DISTANCE_ENABLED", false)?,
         }))
     }
 }
@@ -137,12 +160,61 @@ impl Policy {
     /// matching upstream's `AddEncryptionFailureEffect` role. Ties keep
     /// packet order (upstream's unstable sort leaves equal scores
     /// unspecified). One copy per original speaker/frame.
+    /// Upstream LOS/distance eligibility for one candidate reception
+    /// (`UDPClientAudioProcessor.HasLineOfSight`/`InRange` at
+    /// `d01f540c`), stamping loss factors onto the reception for mix
+    /// scaling. Intercom/MIDS/global always pass; HF AM (≤30 MHz)
+    /// skips LOS. Unknown speakers are excluded whenever either
+    /// feature applies (upstream roster-lookup failure), while known
+    /// speakers without a valid own/peer position pair pass clear.
+    #[allow(clippy::too_many_arguments)]
+    fn los_gate(
+        &self,
+        route: &mut Reception,
+        incoming: &Frequency,
+        global: bool,
+        radio_modulation: Modulation,
+        speaker: &ClientId,
+        los: &LosView<'_>,
+    ) -> bool {
+        if global
+            || radio_modulation == Modulation::INTERCOM
+            || radio_modulation == Modulation::MIDS
+        {
+            return true;
+        }
+        let los_applies =
+            self.los_enabled && !(incoming.modulation == Modulation::AM && incoming.hz <= 30e6);
+        if !los_applies && !self.distance_enabled {
+            return true;
+        }
+        let Some(entry) = los.speakers.get(speaker) else {
+            return false;
+        };
+        if los_applies && let (Some(_own), Some(_pos)) = (los.own, entry.position) {
+            route.los_loss = entry.los;
+            if entry.los >= 1.0 {
+                return false;
+            }
+        }
+        if self.distance_enabled
+            && let (Some(own), Some(position)) = (los.own, entry.position)
+        {
+            let strength = srs_core::signal_strength(own, position, incoming.hz);
+            route.power_strength = strength as f32;
+            if strength >= 1.0 {
+                return false;
+            }
+        }
+        true
+    }
     fn route(
         &self,
         packet: &ReceivedVoice,
         blocked: u16,
         selected: usize,
         monitor: &Monitor,
+        los: &LosView<'_>,
     ) -> Option<Reception> {
         let mut best: Option<(u8, Reception)> = None;
         for incoming in &packet.frequencies {
@@ -151,7 +223,7 @@ impl Policy {
             if global {
                 incoming.encryption = 0;
             }
-            if let Some(route) = match_radio(
+            if let Some(mut route) = match_radio(
                 &self.radios,
                 self.unit,
                 incoming,
@@ -160,10 +232,18 @@ impl Policy {
                 blocked,
             ) {
                 let modulation = self.radios[route.radio].modulation;
-                if blocked & (1 << route.radio) == 0
+                if (blocked & (1 << route.radio) == 0
                     || modulation == Modulation::INTERCOM
                     || modulation == Modulation::MIDS
-                    || global
+                    || global)
+                    && self.los_gate(
+                        &mut route,
+                        &incoming,
+                        global,
+                        modulation,
+                        &packet.original_client_id,
+                        los,
+                    )
                 {
                     let mut score = u8::from(route.decryptable) * 16;
                     if route.radio == selected {
@@ -245,6 +325,29 @@ fn noise_sample(state: &mut u64) -> i16 {
     z ^= z >> 31;
     (((z >> 40) & 0x1FFF) as i32 - 4096) as i16
 }
+/// Upstream `AdjustVolumeForLoss` factors for one frame: receiving
+/// power only attenuates past 85% loss, LOS attenuates linearly;
+/// MIDS/SATCOM/intercom are exempt. Applied to clear voice only —
+/// encryption-failure noise is substituted afterwards, unscaled.
+fn loss_scale(metadata: &Reception, modulation: Modulation) -> f32 {
+    if matches!(
+        modulation,
+        Modulation::MIDS | Modulation::SATCOM | Modulation::INTERCOM
+    ) {
+        return 1.0;
+    }
+    let power = if metadata.power_strength > 0.85 {
+        1.0 - metadata.power_strength
+    } else {
+        1.0
+    };
+    let los = if metadata.los_loss > 0.0 {
+        1.0 - metadata.los_loss
+    } else {
+        1.0
+    };
+    (power * los).clamp(0.0, 1.0)
+}
 fn noise_seed(speaker: &ClientId) -> u64 {
     let bytes = speaker.as_bytes();
     let mut seed = 0x243F_6A88_85A3_08D3u64;
@@ -277,6 +380,9 @@ pub(crate) struct ReceiveState {
     monitor: Monitor,
     /// UI-selected slot used by upstream receive-priority scoring.
     selected: usize,
+    /// Latest LOS snapshot (own position + per-speaker entries).
+    los_own: Option<[f64; 3]>,
+    los_speakers: std::collections::HashMap<ClientId, LosEntry>,
     smoothed: Option<[SmoothedLevel; RADIO_COUNT]>,
 }
 impl Default for ReceiveState {
@@ -287,6 +393,8 @@ impl Default for ReceiveState {
             streams: Vec::new(),
             monitor: DEFAULT_MONITOR,
             selected: 1,
+            los_own: None,
+            los_speakers: std::collections::HashMap::new(),
             smoothed: None,
         }
     }
@@ -305,6 +413,27 @@ impl VoiceConnection {
     /// frames (50 units/frame) instead of stepping instantly.
     pub fn set_monitor(&mut self, monitor: Monitor) {
         self.receive.monitor = monitor;
+    }
+
+    /// Replace the LOS/distance snapshot used at routing time. Own
+    /// position is kept only when valid; speaker entries are capped
+    /// at the roster bound so a bogus caller cannot grow memory.
+    pub fn set_los_state(&mut self, state: LosState) {
+        self.receive.los_own = state.own.filter(|own| srs_core::position_valid(*own));
+        self.receive.los_speakers = state
+            .speakers
+            .into_iter()
+            .take(MAX_SPEAKERS * 16)
+            .map(|(id, mut entry)| {
+                if entry.position.is_some_and(|p| !srs_core::position_valid(p)) {
+                    entry.position = None;
+                }
+                if !(entry.los.is_finite() && entry.los > 0.0) {
+                    entry.los = 0.0;
+                }
+                (id, entry)
+            })
+            .collect();
     }
 
     /// Slot currently transmitting under an authorized hold, if any.
@@ -393,6 +522,17 @@ impl VoiceConnection {
                 .poll(now, &mut decoded)
                 .map_err(VoiceError::Codec)?
             {
+                if let Some(modulation) = policy
+                    .as_ref()
+                    .map(|policy| policy.radios[frame.metadata.radio].modulation)
+                {
+                    let factor = loss_scale(&frame.metadata, modulation);
+                    if factor != 1.0 {
+                        for sample in decoded.iter_mut() {
+                            *sample = (*sample as f32 * factor) as i16;
+                        }
+                    }
+                }
                 if !frame.metadata.decryptable {
                     // Matched on this radio but failed simulated
                     // encryption: emit static at upstream's noise level
@@ -456,9 +596,9 @@ impl VoiceConnection {
                 }
             }
         }
-        for (output, sum) in pcm.iter_mut().zip(sum) {
-            for (output, total) in output.iter_mut().zip(sum) {
-                let total = total / 100;
+        for (output, sum) in pcm.iter_mut().zip(sum.iter_mut()) {
+            for (output, total) in output.iter_mut().zip(sum.iter_mut()) {
+                let total = *total / 100;
                 let limited = total.clamp(i16::MIN as i32, i16::MAX as i32);
                 mix.clipped_samples += usize::from(limited != total);
                 *output = limited as i16;
@@ -518,7 +658,11 @@ impl VoiceConnection {
         }
         let selected = self.receive.selected;
         let monitor = self.receive.monitor;
-        let Some(route) = policy.route(packet, blocked, selected, &monitor) else {
+        let los = LosView {
+            own: self.receive.los_own,
+            speakers: &self.receive.los_speakers,
+        };
+        let Some(route) = policy.route(packet, blocked, selected, &monitor, &los) else {
             return Ok(QueueOutcome::Ineligible);
         };
         srs_audio::validate_packet(&packet.audio).map_err(VoiceError::Codec)?;
@@ -589,7 +733,7 @@ impl VoiceConnection {
         pcm: &mut [i16; OUTPUT_SAMPLES],
     ) -> Result<Option<Playout>, VoiceError> {
         pcm.fill(0);
-        self.sync_receive()?;
+        let policy = self.sync_receive()?;
         let smoothed = self.smoothed_levels();
         let now = Instant::now().duration_since(self.receive.origin);
         let next = self
@@ -609,6 +753,17 @@ impl VoiceConnection {
             .poll(now, pcm)
             .map_err(VoiceError::Codec)?
             .map(|frame| {
+                if let Some(modulation) = policy
+                    .as_ref()
+                    .map(|policy| policy.radios[frame.metadata.radio].modulation)
+                {
+                    let factor = loss_scale(&frame.metadata, modulation);
+                    if factor != 1.0 {
+                        for sample in pcm.iter_mut() {
+                            *sample = (*sample as f32 * factor) as i16;
+                        }
+                    }
+                }
                 if !frame.metadata.decryptable {
                     // Same encryption-failure static as the mix path.
                     for sample in pcm.iter_mut() {

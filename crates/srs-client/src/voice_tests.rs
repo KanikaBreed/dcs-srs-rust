@@ -29,6 +29,8 @@ fn authorization() -> Authorization {
         strict: false,
         irl_tx: false,
         global: vec![],
+        los_enabled: false,
+        distance_enabled: false,
     }));
     auth
 }
@@ -494,6 +496,129 @@ async fn wrong_key_plays_noise_and_clear_segment_wins_priority() {
     let mut packet = audio_packet(&voice, 3);
     packet.frequencies[0].encryption = 0;
     packet.generation = auth.borrow().revision;
+    assert!(matches!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Queued | QueueOutcome::Resynchronized
+    ));
+}
+
+#[tokio::test]
+async fn los_and_distance_gate_and_scale_matched_audio() {
+    use crate::receive::{LosEntry, LosState, QueueOutcome};
+    let (mut voice, _server, _peer, auth, _live) = registered().await;
+    tokio::time::pause();
+    let speaker = ClientId::from_bytes(b"BBBBBBBBBBBBBBBBBBBBBB").unwrap();
+    let own = [51.0, 0.001, 0.0];
+    let peer_pos = [51.001, 0.002, 0.0];
+    let mut pcm = [0; srs_audio::OUTPUT_SAMPLES];
+    let rms = |samples: &[i16]| {
+        (samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
+    };
+    // LOS on: unknown speaker (no entry) is excluded, upstream-style.
+    update_policy(&auth, |p| p.los_enabled = true);
+    let mut packet = audio_packet(&voice, 1);
+    packet.generation = auth.borrow().revision;
+    voice.set_los_state(LosState {
+        own: Some(own),
+        speakers: vec![],
+    });
+    assert_eq!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Ineligible
+    );
+    // Known speaker without a valid position passes clear.
+    voice.set_los_state(LosState {
+        own: Some(own),
+        speakers: vec![(
+            speaker,
+            LosEntry {
+                position: None,
+                los: 0.0,
+            },
+        )],
+    });
+    assert!(matches!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Queued | QueueOutcome::Resynchronized
+    ));
+    tokio::time::advance(Duration::from_millis(80)).await;
+    voice.poll_audio(&mut pcm).unwrap();
+    assert!(
+        rms(&pcm) > 5000.0,
+        "clear voice at full gain: {}",
+        rms(&pcm)
+    );
+    // Total LOS loss excludes the packet.
+    voice.set_los_state(LosState {
+        own: Some(own),
+        speakers: vec![(
+            speaker,
+            LosEntry {
+                position: Some(peer_pos),
+                los: 1.0,
+            },
+        )],
+    });
+    let packet = audio_packet(&voice, 2);
+    assert_eq!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Ineligible
+    );
+    // Half LOS loss queues and scales the clear voice by ~0.5.
+    voice.set_los_state(LosState {
+        own: Some(own),
+        speakers: vec![(
+            speaker,
+            LosEntry {
+                position: Some(peer_pos),
+                los: 0.5,
+            },
+        )],
+    });
+    assert!(matches!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Queued | QueueOutcome::Resynchronized
+    ));
+    tokio::time::advance(Duration::from_millis(80)).await;
+    voice.poll_audio(&mut pcm).unwrap();
+    let halved = rms(&pcm);
+    assert!(
+        (3000.0..5500.0).contains(&halved),
+        "half-loss rms {halved} vs clear ~8485"
+    );
+    // Distance on (LOS off): beyond Friis range at 251 MHz excludes.
+    update_policy(&auth, |p| {
+        p.los_enabled = false;
+        p.distance_enabled = true;
+    });
+    voice.set_los_state(LosState {
+        own: Some(own),
+        speakers: vec![(
+            speaker,
+            LosEntry {
+                position: Some([55.0, 5.0, 0.0]),
+                los: 0.0,
+            },
+        )],
+    });
+    let mut packet = audio_packet(&voice, 3);
+    packet.generation = auth.borrow().revision;
+    assert_eq!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Ineligible
+    );
+    // In range: queues (strength < 1), near-max range scales down only
+    // past 85% strength, so a nearby peer stays essentially clear.
+    voice.set_los_state(LosState {
+        own: Some(own),
+        speakers: vec![(
+            speaker,
+            LosEntry {
+                position: Some(peer_pos),
+                los: 0.0,
+            },
+        )],
+    });
     assert!(matches!(
         voice.buffer_voice(&packet).unwrap(),
         QueueOutcome::Queued | QueueOutcome::Resynchronized

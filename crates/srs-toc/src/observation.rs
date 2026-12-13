@@ -27,7 +27,7 @@ pub struct PeerSummary {
     pub name: String,
     pub coalition: Option<u8>,
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionDetails {
     pub version: String,
     pub coalition: Option<Coalition>,
@@ -40,6 +40,27 @@ pub struct SessionDetails {
     /// server disables `SHOW_TUNED_COUNT`. Counts only — no peer
     /// frequencies or positions leave this layer.
     pub tuned_counts: [i32; srs_client::RADIO_COUNT],
+    /// Roster positions for DCS LOS checks: every-listed client's id
+    /// with its validated lat/lng/alt when present. Internal only —
+    /// never displayed in the UI.
+    pub peer_positions: Vec<PeerPosition>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct PeerPosition {
+    pub id: String,
+    pub position: Option<[f64; 3]>,
+}
+fn peer_position(peer: &serde_json::Map<String, serde_json::Value>) -> Option<[f64; 3]> {
+    let position = peer.get("LatLngPosition")?;
+    let candidate = [
+        position.get("lat").and_then(serde_json::Value::as_f64)?,
+        position.get("lng").and_then(serde_json::Value::as_f64)?,
+        position
+            .get("alt")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0),
+    ];
+    srs_core::position_valid(candidate).then_some(candidate)
 }
 
 /// Count roster clients tuned to each of our slots: a peer counts for
@@ -154,6 +175,15 @@ impl SessionDetails {
                 .get("RETRANSMISSION_NODE_LIMIT")
                 .and_then(|s| s.trim().parse().ok()),
             tuned_counts: tuned_counts(session.radios(), session.clients(), show_tuned),
+            peer_positions: session
+                .clients()
+                .iter()
+                .take(DISPLAY_CLIENT_LIMIT)
+                .map(|(id, peer)| PeerPosition {
+                    id: id.clone(),
+                    position: peer_position(peer),
+                })
+                .collect(),
         }
     }
 }
@@ -195,6 +225,24 @@ mod tests {
             tuned_counts(&own, &peers, false),
             [0; srs_client::RADIO_COUNT],
             "SHOW_TUNED_COUNT=false zeroes every count"
+        );
+    }
+    #[test]
+    fn peer_positions_validate_roster_coordinates() {
+        let valid =
+            serde_json::json!({"LatLngPosition": {"lat": 51.5, "lng": -0.12, "alt": 300.0}});
+        assert_eq!(
+            peer_position(valid.as_object().unwrap()),
+            Some([51.5, -0.12, 300.0])
+        );
+        let zero = serde_json::json!({"LatLngPosition": {"lat": 0.0, "lng": 1.0, "alt": 0.0}});
+        assert_eq!(peer_position(zero.as_object().unwrap()), None);
+        let missing = serde_json::json!({"Name": "x"});
+        assert_eq!(peer_position(missing.as_object().unwrap()), None);
+        let no_alt = serde_json::json!({"LatLngPosition": {"lat": 51.5, "lng": -0.12}});
+        assert_eq!(
+            peer_position(no_alt.as_object().unwrap()),
+            Some([51.5, -0.12, 0.0])
         );
     }
     #[test]
