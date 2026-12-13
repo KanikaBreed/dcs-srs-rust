@@ -184,7 +184,7 @@ struct OpusFile {
 
 const PACKET_SAMPLES: usize = srs_audio::OUTPUT_SAMPLES;
 impl OpusFile {
-    fn create(path: &std::path::Path, serial: u32) -> Option<Self> {
+    fn create(path: &std::path::Path, serial: u32, bitrate_kbps: u16) -> Option<Self> {
         let mut file = std::fs::File::create(path).ok()?;
         let mut head = Vec::with_capacity(19);
         head.extend_from_slice(b"OpusHead");
@@ -208,7 +208,7 @@ impl OpusFile {
         }
         Some(Self {
             file,
-            encoder: srs_audio::RecordingEncoder::new().ok()?,
+            encoder: srs_audio::RecordingEncoder::new(bitrate_kbps).ok()?,
             pending: Vec::new(),
             serial,
             sequence: 2,
@@ -270,12 +270,17 @@ enum RadioFile {
 impl RadioFile {
     /// `serial_seed` distinguishes Ogg streams (radio index;
     /// u8::MAX for mixdown).
-    fn create(path: &std::path::Path, format: RecordingFormat, serial_seed: u8) -> Option<Self> {
+    fn create(
+        path: &std::path::Path,
+        format: RecordingFormat,
+        serial_seed: u8,
+        bitrate_kbps: u16,
+    ) -> Option<Self> {
         // "SRS" + stream byte: stable per-session stream serials.
         let serial = 0x5352_5000 | u32::from(serial_seed);
         match format {
             RecordingFormat::Wav => WavFile::create(path).map(Self::Wav),
-            RecordingFormat::Opus => OpusFile::create(path, serial).map(Self::Opus),
+            RecordingFormat::Opus => OpusFile::create(path, serial, bitrate_kbps).map(Self::Opus),
         }
     }
     fn append(&mut self, samples: &[i16]) {
@@ -297,6 +302,7 @@ fn run_writer(
     dir: std::path::PathBuf,
     mixdown: bool,
     format: RecordingFormat,
+    bitrate_kbps: u16,
 ) {
     let mut files: HashMap<u8, RadioFile> = HashMap::new();
     // Mixdown state: per-radio samples accumulated for the current
@@ -326,6 +332,7 @@ fn run_writer(
                             &dir.join(format!("radio-{}.{}", frame.radio, format.extension())),
                             format,
                             frame.radio,
+                            bitrate_kbps,
                         )
                     {
                         files.insert(frame.radio, file);
@@ -362,6 +369,7 @@ fn run_writer(
                         &dir.join(format!("mixdown.{}", format.extension())),
                         format,
                         u8::MAX,
+                        bitrate_kbps,
                     );
                 }
                 if let Some(file) = mixdown_file.as_mut() {
@@ -382,7 +390,12 @@ impl RecordingWriter {
     /// Create the timestamped recording directory and spawn the
     /// writer thread. Returns `None` when the directory cannot be
     /// created (recording stays off rather than failing the session).
-    pub fn spawn(base_dir: &str, mixdown: bool, format: RecordingFormat) -> Option<Self> {
+    pub fn spawn(
+        base_dir: &str,
+        mixdown: bool,
+        format: RecordingFormat,
+        bitrate_kbps: u16,
+    ) -> Option<Self> {
         if base_dir.is_empty() {
             return None;
         }
@@ -396,7 +409,7 @@ impl RecordingWriter {
         let thread_dir = dir.clone();
         let handle = std::thread::Builder::new()
             .name("srs-recording".into())
-            .spawn(move || run_writer(rx, thread_dir, mixdown, format))
+            .spawn(move || run_writer(rx, thread_dir, mixdown, format, bitrate_kbps))
             .ok()?;
         Some(Self {
             tx: Some(tx),
@@ -462,8 +475,13 @@ mod tests {
     #[test]
     fn writer_creates_per_radio_wav_with_patched_sizes() {
         let base = temp_base("basic");
-        let mut writer =
-            RecordingWriter::spawn(base.to_str().unwrap(), false, RecordingFormat::Wav).unwrap();
+        let mut writer = RecordingWriter::spawn(
+            base.to_str().unwrap(),
+            false,
+            RecordingFormat::Wav,
+            srs_audio::RECORDING_BITRATE_DEFAULT_KBPS,
+        )
+        .unwrap();
         let dir = writer.dir.clone();
         for radio in [1u8, 2] {
             for frame in 0..3 {
@@ -499,8 +517,13 @@ mod tests {
     #[test]
     fn writer_drops_when_full_without_blocking() {
         let base = temp_base("full");
-        let mut writer =
-            RecordingWriter::spawn(base.to_str().unwrap(), false, RecordingFormat::Wav).unwrap();
+        let mut writer = RecordingWriter::spawn(
+            base.to_str().unwrap(),
+            false,
+            RecordingFormat::Wav,
+            srs_audio::RECORDING_BITRATE_DEFAULT_KBPS,
+        )
+        .unwrap();
         let mut sent = 0;
         for _ in 0..10000 {
             match writer.try_send(RecordFrame {
@@ -521,8 +544,13 @@ mod tests {
     #[test]
     fn mixdown_mode_mixes_tick_frames_with_sqrt_headroom() {
         let base = temp_base("mixdown");
-        let mut writer =
-            RecordingWriter::spawn(base.to_str().unwrap(), true, RecordingFormat::Wav).unwrap();
+        let mut writer = RecordingWriter::spawn(
+            base.to_str().unwrap(),
+            true,
+            RecordingFormat::Wav,
+            srs_audio::RECORDING_BITRATE_DEFAULT_KBPS,
+        )
+        .unwrap();
         let dir = writer.dir.clone();
         // Tick 1: two radios at constant levels sum to (a+b)/sqrt(2).
         assert!(matches!(
@@ -568,8 +596,13 @@ mod tests {
     #[test]
     fn opus_mode_writes_valid_ogg_pages_that_decode() {
         let base = temp_base("opus");
-        let mut writer =
-            RecordingWriter::spawn(base.to_str().unwrap(), false, RecordingFormat::Opus).unwrap();
+        let mut writer = RecordingWriter::spawn(
+            base.to_str().unwrap(),
+            false,
+            RecordingFormat::Opus,
+            srs_audio::RECORDING_BITRATE_DEFAULT_KBPS,
+        )
+        .unwrap();
         let dir = writer.dir.clone();
         let sine = |n: usize| {
             (0..n)
@@ -663,6 +696,61 @@ mod tests {
             decoder.decode(&page.packet, &mut pcm).unwrap();
             let rms = (pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / 1920.0).sqrt();
             assert!(rms > 3000.0, "decoded tone rms {rms}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn opus_mode_at_low_bitrate_still_decodes() {
+        let base = temp_base("opus-low");
+        let mut writer =
+            RecordingWriter::spawn(base.to_str().unwrap(), false, RecordingFormat::Opus, 32)
+                .unwrap();
+        let dir = writer.dir.clone();
+        let sine = |n: usize| {
+            (0..n)
+                .map(|i| {
+                    (12000.0 * (std::f64::consts::TAU * 700.0 * i as f64 / 48_000.0).sin()) as i16
+                })
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..2 {
+            assert!(matches!(
+                writer.try_send(RecordFrame {
+                    radio: 3,
+                    samples: sine(1920),
+                }),
+                SendOutcome::Sent
+            ));
+        }
+        writer.stop();
+        let bytes = std::fs::read(std::path::Path::new(&dir).join("radio-3.opus")).unwrap();
+        // Extract the two audio packets (skip OpusHead/OpusTags pages)
+        // and decode them at the low bitrate.
+        let mut packets: Vec<&[u8]> = Vec::new();
+        let mut pos = 0;
+        while pos < bytes.len() {
+            assert_eq!(&bytes[pos..pos + 4], b"OggS");
+            let nseg = usize::from(bytes[pos + 26]);
+            let seg_start = pos + 27;
+            let packet_len: usize = bytes[seg_start..seg_start + nseg]
+                .iter()
+                .map(|&s| usize::from(s))
+                .sum();
+            packets.push(&bytes[seg_start + nseg..seg_start + nseg + packet_len]);
+            pos = seg_start + nseg + packet_len;
+        }
+        assert_eq!(
+            packets.len(),
+            5,
+            "head + tags + 2 audio packets + empty EOS page"
+        );
+        let mut decoder = srs_audio::Decoder::new().unwrap();
+        let mut pcm = [0i16; 1920];
+        for packet in &packets[2..4] {
+            decoder.decode(packet, &mut pcm).unwrap();
+            let rms = (pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / 1920.0).sqrt();
+            assert!(rms > 2000.0, "32 kbit/s tone still audible: rms {rms}");
         }
         let _ = std::fs::remove_dir_all(&base);
     }

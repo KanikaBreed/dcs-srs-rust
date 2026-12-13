@@ -256,7 +256,7 @@ impl RadioEffectsSettings {
 /// Local received-audio recording settings. Off by default; the
 /// writer starts/stops with the toggle (applied at worker level).
 /// `base_dir` is created by the desktop session (recordings folder).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordingSettings {
     pub enabled: bool,
     pub disallowed_tone: bool,
@@ -264,7 +264,22 @@ pub struct RecordingSettings {
     pub mixdown: bool,
     /// Container format for written files (WAV default, or Ogg/Opus).
     pub format: crate::recording::RecordingFormat,
+    /// Opus bitrate in kbit/s (16..=256, default 64); the worker
+    /// clamps before spawning the writer. Ignored for WAV.
+    pub bitrate_kbps: u16,
     pub base_dir: String,
+}
+impl Default for RecordingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            disallowed_tone: false,
+            mixdown: false,
+            format: crate::recording::RecordingFormat::Wav,
+            bitrate_kbps: srs_audio::RECORDING_BITRATE_DEFAULT_KBPS,
+            base_dir: String::new(),
+        }
+    }
 }
 /// Synthesized cockpit ambient-noise settings mixed under reception
 /// at each sender's reported ambient volume.

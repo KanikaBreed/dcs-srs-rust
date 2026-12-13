@@ -81,6 +81,7 @@ export global Strings {
     out property<string> vox-hold: @tr("audio.vox-hold" => "VOX hold (ms)");
     public pure function decibels(value: int) -> string { @tr("audio.db" => "{0} dB", value) }
     public pure function milliseconds(value: int) -> string { @tr("audio.ms" => "{0} ms", value) }
+    public pure function kilobits(value: int) -> string { @tr("audio.kbps" => "{0} kbit/s", value) }
     out property<string> vox-help: @tr("audio.vox-help" => "When enabled, speaking above the threshold starts transmitting on the selected radio; transmission continues for the hold time after speech stops. Level-only detection (no voice classifier): sustained loud noise above threshold will also trigger. Manual PTT always overrides; disabling VOX while it transmits stops immediately.");
     out property<string> rx-agc: @tr("audio.rx-agc" => "Incoming audio AGC");
     out property<string> agc-target: @tr("audio.agc-target" => "AGC target level");
@@ -111,6 +112,7 @@ export global Strings {
     out property<string> recording-tone: @tr("audio.recording-tone" => "Tone in place of non-consenting speakers");
     out property<string> recording-mixdown: @tr("audio.recording-mixdown" => "Single-file mixdown instead of per-radio files");
     out property<string> recording-opus: @tr("audio.recording-opus" => "Opus (.opus) instead of WAV");
+    out property<string> recording-bitrate: @tr("audio.recording-bitrate" => "Opus bitrate");
     out property<string> recording-help: @tr("audio.recording-help" => "Writes per-radio WAV files under the config folder's recordings directory while connected. Only speakers who opted in to being recorded are captured; others are excluded (or replaced by a tone when that option is on). Your own transmissions are also recorded. Recording applies live; the consent flags persist with Save controls and the allow-me flag takes effect on connect.");
     out property<string> ambient: @tr("audio.ambient" => "Cockpit ambient noise");
     out property<string> ambient-enabled: @tr("audio.ambient-enabled" => "Ambient noise under reception");

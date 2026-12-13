@@ -11,6 +11,9 @@ pub use input::{
 };
 pub use recording::RecordingFormat;
 use srs_audio::{Encoder, MAX_OPUS_BYTES, OUTPUT_SAMPLES};
+pub use srs_audio::{
+    RECORDING_BITRATE_DEFAULT_KBPS, RECORDING_BITRATE_MAX_KBPS, RECORDING_BITRATE_MIN_KBPS,
+};
 use srs_client::{
     Event, Session,
     receive::Monitor,
@@ -325,6 +328,10 @@ impl Worker<'_> {
                 &settings.base_dir,
                 settings.mixdown,
                 settings.format,
+                settings.bitrate_kbps.clamp(
+                    srs_audio::RECORDING_BITRATE_MIN_KBPS,
+                    srs_audio::RECORDING_BITRATE_MAX_KBPS,
+                ),
             );
             self.stats.recording_dir = self
                 .recording_writer
