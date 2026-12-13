@@ -16,6 +16,9 @@ pub struct Intent {
 pub struct UiInput {
     keys: [HeldPtt; 3],
     background: srs_input::Gate,
+    /// Joystick modifier currently held with the background
+    /// button: routes the background hold to the intercom radio.
+    background_intercom: bool,
     owner: Option<usize>,
     generation: u64,
     last_tick: Instant,
@@ -27,6 +30,7 @@ impl UiInput {
         Self {
             keys: [HeldPtt::default(), HeldPtt::default(), HeldPtt::default()],
             background: srs_input::Gate::default(),
+            background_intercom: false,
             owner: None,
             generation: 0,
             last_tick: now,
@@ -36,6 +40,7 @@ impl UiInput {
     }
     pub fn invalidate(&mut self, now: Instant) {
         self.background.invalidate_at(now);
+        self.background_intercom = false;
         for key in &mut self.keys {
             key.event(Input::Invalidate, now);
         }
@@ -66,6 +71,7 @@ impl UiInput {
     }
     pub fn invalidate_background(&mut self) {
         self.background.invalidate();
+        self.background_intercom = false;
         if self.owner == Some(3) {
             self.owner = None;
             self.generation = self.generation.wrapping_add(1);
@@ -78,6 +84,7 @@ impl UiInput {
             self.background
                 .update(sample, now, std::time::SystemTime::now());
         }
+        self.background_intercom = sample.intercom && self.background.held();
         if self.background.held() {
             match self.owner {
                 None => {
@@ -164,9 +171,16 @@ impl UiInput {
         }
     }
     pub fn intent(&self, radio: usize, now: Instant) -> Intent {
+        // Joystick modifier + background button routes to the
+        // intercom (slot 0), like the foreground intercom PTT.
+        let held_radio = match self.owner {
+            Some(3) if self.background_intercom => Some(0),
+            Some(_) => Some(radio),
+            None => None,
+        };
         Intent {
             generation: self.generation,
-            radio: self.owner.map(|_| radio),
+            radio: held_radio,
             at: now,
             selected: radio,
         }
@@ -268,6 +282,48 @@ mod tests {
         assert_eq!(ui.intent(1, now).radio, Some(1));
         ui.invalidate_background();
         assert_eq!(ui.intent(1, now).radio, None);
+    }
+    #[test]
+    fn joystick_modifier_routes_background_hold_to_intercom() {
+        let start = Instant::now();
+        let mut ui = UiInput::new(start);
+        for ms in [50, 100, 150, 200] {
+            ui.tick(start + Duration::from_millis(ms));
+        }
+        let now = start + Duration::from_millis(200);
+        let mut sample = srs_input::Snapshot {
+            at: now,
+            state: srs_input::State::Ready,
+            level: srs_input::Level::Released,
+            ..Default::default()
+        };
+        ui.background(&sample, now);
+        sample.level = srs_input::Level::Held;
+        sample.sequence += 1;
+        ui.background(&sample, now);
+        assert_eq!(
+            ui.intent(2, now).radio,
+            Some(2),
+            "plain background hold uses the selected radio"
+        );
+        sample.intercom = true;
+        sample.sequence += 1;
+        ui.background(&sample, now);
+        assert_eq!(
+            ui.intent(2, now).radio,
+            Some(0),
+            "modifier held routes to the intercom"
+        );
+        sample.intercom = false;
+        sample.sequence += 1;
+        ui.background(&sample, now);
+        assert_eq!(
+            ui.intent(2, now).radio,
+            Some(2),
+            "modifier release returns to the selected radio"
+        );
+        ui.invalidate_background();
+        assert_eq!(ui.intent(2, now).radio, None);
     }
     #[test]
     fn wall_clock_resume_releases_focused_keyboard_even_if_monotonic_did_not_advance() {
