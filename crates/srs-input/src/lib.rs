@@ -38,6 +38,11 @@ pub enum Mode {
         /// with `button`, the press routes to the intercom radio
         /// (upstream modifier-binding role, e.g. ModifierIntercomPTT).
         modifier: Option<u32>,
+        /// Optional axis trigger (ORed with the button): the press
+        /// also holds while this axis exceeds +0.5. POV hats surface
+        /// as paired axes on most SDL devices; no separate hat
+        /// handling exists (documented simplification).
+        axis: Option<u32>,
     },
 }
 impl Mode {
@@ -54,10 +59,14 @@ impl Mode {
                     && description.len() <= 512
             }
             Self::Joystick {
-                button, modifier, ..
+                button,
+                modifier,
+                axis,
+                ..
             } => {
                 *button < 128
                     && modifier.is_none_or(|modifier| modifier < 128 && modifier != *button)
+                    && axis.is_none_or(|axis| axis < 128)
             }
             _ => true,
         }
@@ -87,6 +96,7 @@ pub struct Device {
     pub guid: String,
     pub name: String,
     pub buttons: u32,
+    pub axes: u32,
 }
 #[derive(Clone, Debug)]
 pub struct Snapshot {

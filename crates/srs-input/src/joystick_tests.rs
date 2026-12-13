@@ -17,7 +17,7 @@ async fn virtual_joystick_button_and_disconnect() {
     let (sender, mut view) = tokio::sync::watch::channel(crate::Snapshot::default());
     let mut publisher = Publisher::new(sender, 1);
     assert_eq!(
-        run(&mut slot, id, 127, None, &mut publisher).await,
+        run(&mut slot, id, 127, None, None, &mut publisher).await,
         Err(State::Failed)
     );
     async fn wait(view: &mut tokio::sync::watch::Receiver<crate::Snapshot>, level: Level) {
@@ -50,7 +50,7 @@ async fn virtual_joystick_button_and_disconnect() {
         drop(connection);
     };
     let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        tokio::join!(run(&mut slot, id, 0, None, &mut publisher), drive)
+        tokio::join!(run(&mut slot, id, 0, None, None, &mut publisher), drive)
     })
     .await
     .unwrap();
