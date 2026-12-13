@@ -1481,6 +1481,24 @@ impl App {
             None,
         )
     }
+    /// Apply a typed guard frequency (MHz text; blank = off) to
+    /// the selected radio through the validated guard path
+    /// (overlay entry field, mirroring the editor semantics).
+    fn apply_guard_text(&mut self, ui: &MainWindow, text: &str) -> Result<(), Problem> {
+        let hz = if text.trim().is_empty() {
+            1.0
+        } else {
+            frequency(text)?
+        };
+        let slot = ui.get_selected() as usize;
+        let Some(radio) = self.radios.get(slot) else {
+            return Err(Problem::Radio);
+        };
+        if radio.modulation == Modulation::MIDS {
+            return Err(Problem::Radio);
+        }
+        self.apply_edit(ui, RadioChange::Guard { slot, hz }.into(), None, None)
+    }
     fn profile_change(&mut self, ui: &MainWindow, action: i32) -> Result<(), Problem> {
         let mut data = self.profiles.clone();
         let server_index = usize::try_from(ui.get_server_index()).map_err(|_| Problem::Profile);
@@ -1804,6 +1822,14 @@ impl App {
                 && let Some(radio) = self.radios.get(ui.get_selected() as usize)
             {
                 overlay.set_freq_text(format!("{:.6}", radio.frequency_hz / 1e6).into());
+                overlay.set_guard_text(
+                    if radio.guard_hz > 10_000.0 {
+                        format!("{:.6}", radio.guard_hz / 1e6)
+                    } else {
+                        String::new()
+                    }
+                    .into(),
+                );
             }
             overlay.set_selected(ui.get_selected());
             overlay.set_radios(rows(&self.radios, &self.monitor, &self.rx_active));
@@ -2004,6 +2030,16 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_tune(move |code| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.radio_button(&main, code);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_apply_guard(move |text| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    let result = state.apply_guard_text(&main, &text);
+                    main.set_problem(result.err().unwrap_or(Problem::None) as i32);
                 }
             });
         }
