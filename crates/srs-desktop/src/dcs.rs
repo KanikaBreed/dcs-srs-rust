@@ -70,6 +70,7 @@ pub struct ListenerSinks {
     pub position: watch::Sender<Option<[f64; 3]>>,
     pub hot_mic: watch::Sender<bool>,
     pub ambient: watch::Sender<Option<srs_client::AmbientState>>,
+    pub simultaneous: watch::Sender<bool>,
 }
 
 pub async fn listener(
@@ -87,6 +88,7 @@ pub async fn listener(
         position,
         hot_mic,
         ambient,
+        simultaneous,
     } = sinks;
     let mut buffer = vec![0u8; MAX_DATAGRAM_BYTES];
     let mut last_sent: Option<[Radio; srs_client::RADIO_COUNT]> = None;
@@ -129,6 +131,9 @@ pub async fn listener(
                                 if *ambient.borrow() != reported {
                                     ambient.send_replace(reported);
                                 }
+                                if *simultaneous.borrow() != state.simultaneous_transmission {
+                                    simultaneous.send_replace(state.simultaneous_transmission);
+                                }
                                 if *position.borrow() != state.position {
                                     position.send_replace(state.position);
                                 }
@@ -155,6 +160,9 @@ pub async fn listener(
                             }
                             if ambient.borrow().is_some() {
                                 ambient.send_replace(None);
+                            }
+                            if *simultaneous.borrow() {
+                                simultaneous.send_replace(false);
                             }
                         }
                     }
@@ -651,7 +659,7 @@ mod tests {
         serde_json::json!({
             "radios": [
                 {"freq": 1, "modulation": 2},
-                {"freq": freq, "modulation": 0, "secFreq": 243000000, "enc": true, "encKey": 7}
+                {"freq": freq, "modulation": 0, "secFreq": 243000000, "enc": true, "encKey": 7, "simul": true}
             ],
             "selected": 1,
             "ptt": true,
@@ -675,6 +683,7 @@ mod tests {
         let (ptt_tx, mut ptt_rx) = watch::channel(false);
         let (hot_mic_tx, hot_mic_rx) = watch::channel(false);
         let (ambient_tx, ambient_rx) = watch::channel(None);
+        let (simultaneous_tx, simultaneous_rx) = watch::channel(false);
         let (position_tx, position_rx) = watch::channel(None);
         let task = tokio::spawn(listener(
             socket,
@@ -688,6 +697,7 @@ mod tests {
                 position: position_tx,
                 hot_mic: hot_mic_tx,
                 ambient: ambient_tx,
+                simultaneous: simultaneous_tx,
             },
             Timing {
                 tick: Duration::from_millis(20),
@@ -785,6 +795,10 @@ mod tests {
             }),
             "Lua ambient publishes with the datagram"
         );
+        assert!(
+            *simultaneous_rx.borrow(),
+            "simul radio turns the global toggle on"
+        );
         // Silence past freshness unlinks (state stays applied) and
         // drops cockpit PTT with it.
         let unlinked = timeout(Duration::from_secs(2), async {
@@ -803,6 +817,10 @@ mod tests {
             *ambient_rx.borrow(),
             None,
             "stale cockpit reports no ambient"
+        );
+        assert!(
+            !*simultaneous_rx.borrow(),
+            "stale cockpit drops the simultaneous toggle"
         );
         stop_tx.send_replace(true);
         let _ = timeout(Duration::from_secs(2), task).await;
