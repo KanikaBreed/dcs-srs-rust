@@ -64,6 +64,14 @@ pub struct Reception {
     /// is a global lobby frequency. Such segments skip the radio
     /// effects chain and are exempt from FM capture (see srs-client).
     pub no_audio_effects: bool,
+    /// Incoming segment frequency (Hz) this reception matched on,
+    /// stamped at routing time. Used to resolve the sender's radio
+    /// model for effects preset selection (upstream uses the
+    /// sender's model; ours falls back to the receiving radio's).
+    pub frequency_hz: f64,
+    /// Incoming segment modulation, stamped at routing time
+    /// alongside `frequency_hz`.
+    pub modulation: Modulation,
 }
 
 /// Standalone SRS exposes 11 radio slots. `match_radio` scans at most this
@@ -105,6 +113,8 @@ pub fn match_radio(
             los_loss: 0.0,
             power_strength: 0.0,
             no_audio_effects: false,
+            frequency_hz: incoming.hz,
+            modulation: incoming.modulation,
         };
         if radio.modulation == Modulation::INTERCOM && incoming.modulation == Modulation::INTERCOM {
             if sender_unit > 0
