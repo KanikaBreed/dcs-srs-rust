@@ -755,6 +755,8 @@ export component OverlayWindow inherits Window {
     callback toggle-modulation(int);
     in-out property<string> freq-text;
     callback apply-freq(string);
+    in-out property<string> guard-text;
+    callback apply-guard(string);
     in-out property<string> preset-name;
     callback save-preset(string);
     in property<[string]> presets;
@@ -809,7 +811,11 @@ export component OverlayWindow inherits Window {
             }
             HorizontalLayout {
                 spacing: 6px;
+                LineEdit { text <=> root.guard-text; placeholder-text: Strings.guard; accessible-label: Strings.guard; horizontal-stretch: 1;
+                    accepted(text) => { root.apply-guard(text); }
+                }
                 Button { text: Strings.guard-toggle; clicked => { root.tune(2); } }
+                Button { text: Strings.enc-toggle; clicked => { root.tune(3); } }
                 Button { text: Strings.enc-dec; clicked => { root.tune(4); } }
                 Label { text: root.radios[root.selected - 1].key == "" ? Strings.overlay-key-off : root.radios[root.selected - 1].key; color: Theme.text; vertical-alignment: center; }
                 Button { text: Strings.enc-inc; clicked => { root.tune(5); } }
