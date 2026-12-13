@@ -252,6 +252,7 @@ async fn private_portal_order_denial_cancellation_and_disconnect() {
         description: "Private test shortcut".into(),
         key: 8,
         modifiers: 2,
+        intercom: None,
     };
     let revision = worker.configure(binding.clone()).unwrap();
     state(&mut worker, revision, State::Ready, Level::Unknown).await;

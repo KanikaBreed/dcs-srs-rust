@@ -145,31 +145,6 @@ impl Publisher {
         self.previous = now;
         self.wall = wall;
     }
-    // Used by the Linux portal and Windows keyboard adapters;
-    // macOS has no keyboard background adapter yet.
-    #[allow(dead_code)]
-    pub fn sample(&mut self, level: Level) {
-        let now = Instant::now();
-        let wall = SystemTime::now();
-        let stalled = now.saturating_duration_since(self.previous) >= FRESHNESS
-            || !wall
-                .duration_since(self.wall)
-                .is_ok_and(|age| age < FRESHNESS);
-        self.sender.send_modify(|s| {
-            if stalled {
-                s.epoch += 1;
-            }
-            if s.level != level {
-                s.sequence += 1;
-            }
-            s.level = level;
-            s.state = State::Ready;
-            s.at = now;
-            s.wall = wall;
-        });
-        self.previous = now;
-        self.wall = wall;
-    }
 }
 async fn run(
     mode: Mode,
@@ -197,6 +172,7 @@ async fn run(
             key,
             modifiers,
             description,
+            intercom,
         } => {
             let _ = &description;
             #[cfg(target_os = "linux")]
@@ -204,18 +180,18 @@ async fn run(
                 if std::env::var_os("WAYLAND_DISPLAY").is_some()
                     || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
                 {
-                    crate::portal::run(key, modifiers, &description, publisher).await
+                    crate::portal::run(key, modifiers, intercom, &description, publisher).await
                 } else {
-                    crate::x11::run(key, modifiers, publisher).await
+                    crate::x11::run(key, modifiers, intercom, publisher).await
                 }
             }
             #[cfg(target_os = "windows")]
             {
-                crate::windows::run(key, modifiers, publisher).await
+                crate::windows::run(key, modifiers, intercom, publisher).await
             }
             #[cfg(not(any(target_os = "windows", target_os = "linux")))]
             {
-                let _ = (key, modifiers, publisher);
+                let _ = (key, modifiers, intercom, publisher);
                 Err(State::Unavailable)
             }
         }

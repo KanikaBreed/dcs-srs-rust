@@ -3,7 +3,12 @@ use std::time::Duration;
 use x11rb_async::{
     connection::Connection, protocol::xproto::ConnectionExt, rust_connection::RustConnection,
 };
-pub(crate) async fn run(key: u8, modifiers: u8, publisher: &mut Publisher) -> Result<(), State> {
+pub(crate) async fn run(
+    key: u8,
+    modifiers: u8,
+    intercom: Option<(u8, u8)>,
+    publisher: &mut Publisher,
+) -> Result<(), State> {
     let (connection, _, drive) =
         tokio::time::timeout(Duration::from_secs(3), RustConnection::connect(None))
             .await
@@ -46,6 +51,16 @@ pub(crate) async fn run(key: u8, modifiers: u8, publisher: &mut Publisher) -> Re
         if selected.is_empty() {
             return Err(State::Unavailable);
         }
+        let intercom_codes = match intercom {
+            Some((ikey, _)) => {
+                let selected = codes(&[0xffbd + u32::from(ikey)]);
+                if selected.is_empty() {
+                    return Err(State::Unavailable);
+                }
+                Some(selected)
+            }
+            None => None,
+        };
         let modifier_codes = [
             codes(&[0xffe1, 0xffe2]),
             codes(&[0xffe3, 0xffe4]),
@@ -75,13 +90,32 @@ pub(crate) async fn run(key: u8, modifiers: u8, publisher: &mut Publisher) -> Re
                 .fold(0, |mask, (bit, codes)| {
                     mask | (u8::from(down(codes)) << bit)
                 });
-            publisher.sample(if !down(&selected) {
-                Level::Released
-            } else if actual == modifiers {
-                Level::Held
-            } else {
-                Level::Unknown
-            });
+            let chord = |selected: &[u8], modifiers: u8| {
+                if !down(selected) {
+                    Level::Released
+                } else if actual == modifiers {
+                    Level::Held
+                } else {
+                    Level::Unknown
+                }
+            };
+            let main = chord(&selected, modifiers);
+            let (level, icom) = match (&intercom_codes, intercom) {
+                (Some(codes), Some((_, imods))) => {
+                    let other = chord(codes, imods);
+                    if other == Level::Held {
+                        (Level::Held, true)
+                    } else if main == Level::Held {
+                        (Level::Held, false)
+                    } else if main == Level::Unknown || other == Level::Unknown {
+                        (Level::Unknown, false)
+                    } else {
+                        (Level::Released, false)
+                    }
+                }
+                _ => (main, false),
+            };
+            publisher.sample_intercom(level, icom && level == Level::Held);
             tokio::time::sleep(POLL).await;
         }
     };

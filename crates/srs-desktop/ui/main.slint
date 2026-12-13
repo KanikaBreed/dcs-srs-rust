@@ -71,6 +71,11 @@ export component MainWindow inherits Window {
     in-out property<int> background-mode;
     in-out property<int> background-key: 7;
     in-out property<bool> background-shift;
+    in-out property<int> background-intercom-key: 0;
+    in-out property<bool> background-intercom-shift;
+    in-out property<bool> background-intercom-ctrl;
+    in-out property<bool> background-intercom-alt;
+    in-out property<bool> background-intercom-super;
     in-out property<bool> background-ctrl;
     in-out property<bool> background-alt;
     in-out property<bool> background-super;
@@ -460,6 +465,16 @@ export component MainWindow inherits Window {
                         CheckBox { text: Strings.modifier-ctrl; checked <=> root.background-ctrl; toggled => { root.background-action(0); } }
                         CheckBox { text: Strings.modifier-alt; checked <=> root.background-alt; toggled => { root.background-action(0); } }
                         CheckBox { text: Strings.modifier-super; checked <=> root.background-super; toggled => { root.background-action(0); } }
+                    }
+                    HorizontalLayout { spacing: 12px;
+                        Label { text: Strings.background-intercom; vertical-alignment: center; }
+                        ComboBox { model: [Strings.background-intercom-off, "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"]; current-index <=> root.background-intercom-key; accessible-label: Strings.background-intercom;
+                            selected(value) => { root.background-action(0); }
+                        }
+                        CheckBox { text: Strings.modifier-shift; checked <=> root.background-intercom-shift; toggled => { root.background-action(0); } }
+                        CheckBox { text: Strings.modifier-ctrl; checked <=> root.background-intercom-ctrl; toggled => { root.background-action(0); } }
+                        CheckBox { text: Strings.modifier-alt; checked <=> root.background-intercom-alt; toggled => { root.background-action(0); } }
+                        CheckBox { text: Strings.modifier-super; checked <=> root.background-intercom-super; toggled => { root.background-action(0); } }
                     }
                 }
                 if root.background-mode == 2: HorizontalLayout { spacing: 12px;
