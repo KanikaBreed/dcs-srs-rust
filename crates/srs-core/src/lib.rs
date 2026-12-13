@@ -11,6 +11,11 @@ pub struct ReceiveRadio {
     pub guard_hz: f64,
     pub modulation: Modulation,
     pub encryption_key: Option<u8>,
+    /// Retransmission-node role for this radio (upstream
+    /// `RadioInfo.retransmit`): matched decryptable audio received
+    /// here may be relayed onwards on other retransmit radios.
+    /// Matching itself ignores this flag.
+    pub retransmit: bool,
     pub intercom_unit_id: u32,
     /// Cockpit model name (effects preset selection only; never sent
     /// on the voice wire by this struct's consumer).
@@ -24,6 +29,7 @@ impl Default for ReceiveRadio {
             guard_hz: 1.0,
             modulation: Modulation::DISABLED,
             encryption_key: None,
+            retransmit: false,
             intercom_unit_id: 0,
             model: String::new(),
         }

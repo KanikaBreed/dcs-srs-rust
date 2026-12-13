@@ -19,6 +19,7 @@ fn independent_upstream_matcher_cases() {
                 guard_hz: r["guard"].as_f64().unwrap(),
                 modulation: Modulation(u(&r["modulation"]) as u8),
                 encryption_key: r["key"].as_u64().map(|n| n as u8),
+                retransmit: false,
                 intercom_unit_id: u(&r["intercom"]) as u32,
                 model: String::new(),
             })
