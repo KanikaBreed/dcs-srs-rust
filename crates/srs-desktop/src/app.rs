@@ -31,6 +31,11 @@ struct App {
     handle: Option<Handle>,
     diagnostic: Option<srs_device::diagnostic::Probe>,
     ptt: UiInput,
+    /// Dedicated intercom PTT hold (bound action 18): while held,
+    /// published intents press slot 0, taking precedence over the
+    /// normal foreground PTT intent (upstream `PTTPressed` order).
+    intercom_held: bool,
+    intercom_generation: u64,
     background: Option<srs_input::Worker>,
     background_revision: u64,
     joysticks: Vec<srs_input::Device>,
@@ -775,13 +780,60 @@ impl App {
 
     fn publish(&self, ui: &MainWindow) {
         if let Some(handle) = &self.handle {
-            handle
-                .input
-                .send_replace(self.ptt.intent(ui.get_selected() as usize, Instant::now()));
+            let selected = ui.get_selected() as usize;
+            let intent = if self.intercom_held {
+                crate::input::Intent {
+                    generation: self.intercom_generation,
+                    radio: Some(0),
+                    at: Instant::now(),
+                    selected,
+                }
+            } else {
+                self.ptt.intent(selected, Instant::now())
+            };
+            handle.input.send_replace(intent);
+        }
+    }
+    /// Release any held intercom PTT, bumping its generation so a
+    /// queued intent can never re-press (mirrors `UiInput` rules).
+    fn release_intercom(&mut self) {
+        if self.intercom_held {
+            self.intercom_held = false;
+            self.intercom_generation = self.intercom_generation.wrapping_add(1);
+        }
+    }
+    /// Hold-style intercom PTT edges from the bound-action key.
+    /// Presses need an authorized-looking session (same guards as
+    /// `event`) and slot 0 configured as INTERCOM (upstream checks
+    /// `radios[0]` the same way); releases are always honored.
+    fn intercom_ptt_event(&mut self, ui: &MainWindow, event: Input) {
+        match event {
+            Input::Press => {
+                if self.transfer != 0
+                    || self.pending.is_some()
+                    || self.stopping
+                    || !ui.get_ready()
+                    || self.radios[0].modulation != Modulation::INTERCOM
+                {
+                    self.invalidate(ui);
+                    return;
+                }
+                if !self.intercom_held {
+                    self.intercom_held = true;
+                    self.intercom_generation = self.intercom_generation.wrapping_add(1);
+                    self.publish(ui);
+                }
+            }
+            Input::Release if self.intercom_held => {
+                self.release_intercom();
+                self.publish(ui);
+            }
+            _ => {}
         }
     }
     fn invalidate(&mut self, ui: &MainWindow) {
         self.ptt.invalidate(Instant::now());
+        self.release_intercom();
         self.publish(ui);
         ui.set_armed(false);
         ui.set_armed_background(false);
@@ -1571,6 +1623,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         handle: None,
         diagnostic: None,
         ptt: UiInput::new(Instant::now()),
+        intercom_held: false,
+        intercom_generation: 0,
         background: srs_input::Worker::spawn().ok(),
         background_revision: 0,
         joysticks: vec![],
@@ -1740,6 +1794,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             match event {
                 WindowEvent::Focused(focused) => {
                     state.ptt.focus(*focused, Instant::now());
+                    state.release_intercom();
                     state.publish(&window);
                 }
                 WindowEvent::ModifiersChanged(modifiers) => {
@@ -1749,11 +1804,13 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                     state.alt = modifiers.state().alt_key();
                     if state.modifiers {
                         state.ptt.invalidate_foreground(Instant::now());
+                        state.release_intercom();
                         state.publish(&window);
                     }
                 }
                 WindowEvent::Occluded(true) => {
                     state.ptt.invalidate_foreground(Instant::now());
+                    state.release_intercom();
                     state.publish(&window);
                 }
                 WindowEvent::KeyboardInput {
@@ -1788,8 +1845,21 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                         state.alt,
                         &state.bindings,
                     ) {
+                        // Intercom PTT is hold-style: press and
+                        // release edges both dispatch (repeats never).
+                        if matches!(bound, keyboard::BoundAction::IntercomPtt) {
+                            let input = match (event.state, event.repeat, is_synthetic) {
+                                (ElementState::Released, _, _) => Input::Release,
+                                (_, true, _) | (_, _, true) => Input::Repeat,
+                                _ => Input::Press,
+                            };
+                            state.intercom_ptt_event(&window, input);
+                            return EventResult::PreventDefault;
+                        }
                         if event.state == ElementState::Pressed && !event.repeat && !is_synthetic {
                             match bound {
+                                // Hold-style: dispatched above.
+                                keyboard::BoundAction::IntercomPtt => {}
                                 keyboard::BoundAction::Next => {
                                     let selected = window.get_selected();
                                     state.select_radio(
