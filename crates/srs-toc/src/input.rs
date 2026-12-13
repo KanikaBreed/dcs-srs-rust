@@ -317,6 +317,7 @@ pub struct Controller {
     dcs_name: watch::Sender<Option<String>>,
     ambient: watch::Sender<AmbientNoise>,
     ambient_speakers: watch::Sender<Vec<(srs_protocol::voice::ClientId, f32)>>,
+    hot_mic: watch::Sender<bool>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -333,6 +334,7 @@ pub struct InputEvents(
     pub(crate) watch::Receiver<Option<String>>,
     pub(crate) watch::Receiver<AmbientNoise>,
     pub(crate) watch::Receiver<Vec<(srs_protocol::voice::ClientId, f32)>>,
+    pub(crate) watch::Receiver<bool>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -353,6 +355,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (dcs_name, dcs_name_rx) = watch::channel(None);
     let (ambient, ambient_settings) = watch::channel(AmbientNoise::default());
     let (ambient_speakers, ambient_speakers_rx) = watch::channel(Vec::new());
+    let (hot_mic, hot_mic_rx) = watch::channel(false);
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -371,6 +374,7 @@ pub fn controls() -> (Controller, InputEvents) {
             dcs_name,
             ambient,
             ambient_speakers,
+            hot_mic,
         },
         InputEvents(
             receiver,
@@ -387,6 +391,7 @@ pub fn controls() -> (Controller, InputEvents) {
             dcs_name_rx,
             ambient_settings,
             ambient_speakers_rx,
+            hot_mic_rx,
         ),
     )
 }
@@ -409,6 +414,18 @@ impl Controller {
     /// transmission releases it immediately in the worker (see drive).
     pub fn set_vox(&mut self, settings: VoxSettings) {
         self.vox.send_replace(settings);
+    }
+
+    /// Latest DCS hot-mic intercom capability (Lua
+    /// `capabilities.intercomHotMic`, forced false whenever the
+    /// cockpit link is stale). When on, voice-detected frames open
+    /// transmission on the intercom radio while no PTT intent is
+    /// held and another radio is selected, using the VOX
+    /// threshold/hold; otherwise inert. Never grants transmit by
+    /// itself — the worker still requires voice level and an
+    /// authorized intercom channel.
+    pub fn set_hot_mic(&mut self, on: bool) {
+        self.hot_mic.send_replace(on);
     }
 
     /// Latest local cue-tone settings. Receive-only: never retunes,
