@@ -44,6 +44,10 @@ struct App {
     /// Last overlay size (physical px), captured/restored with the
     /// position; persisted in preferences.
     overlay_size: Option<(u32, u32)>,
+    /// Main window position/size (physical px), captured each tick
+    /// and restored after preferences load; persisted likewise.
+    main_position: Option<(i32, i32)>,
+    main_size: Option<(u32, u32)>,
     /// Last main-window preset index mirrored into the overlay
     /// picker (-2 = never synced): local overlay selections are
     /// not overwritten by the tick sync while the main index is
@@ -596,6 +600,10 @@ impl App {
             overlay_y: self.overlay_position.map(|(_, y)| y),
             overlay_w: self.overlay_size.map(|(w, _)| w),
             overlay_h: self.overlay_size.map(|(_, h)| h),
+            main_x: self.main_position.map(|(x, _)| x),
+            main_y: self.main_position.map(|(_, y)| y),
+            main_w: self.main_size.map(|(w, _)| w),
+            main_h: self.main_size.map(|(_, h)| h),
             ambient_enabled: ui.get_ambient_enabled(),
             ambient_intercom_enabled: ui.get_ambient_intercom_enabled(),
             ambient_volume: self.ambient(ui).volume,
@@ -1715,6 +1723,26 @@ impl App {
                         (Some(w), Some(h)) => Some((w, h)),
                         _ => None,
                     };
+                    self.main_position = match (prefs.main_x, prefs.main_y) {
+                        (Some(x), Some(y)) => Some((x, y)),
+                        _ => None,
+                    };
+                    self.main_size = match (prefs.main_w, prefs.main_h) {
+                        (Some(w), Some(h)) => Some((w, h)),
+                        _ => None,
+                    };
+                    if let Some((width, height)) = self.main_size {
+                        ui.window()
+                            .set_size(slint::WindowSize::Physical(slint::PhysicalSize {
+                                width,
+                                height,
+                            }));
+                    }
+                    if let Some((x, y)) = self.main_position {
+                        ui.window().set_position(slint::WindowPosition::Physical(
+                            slint::PhysicalPosition { x, y },
+                        ));
+                    }
                     self.set_overlay_visible(prefs.overlay_enabled);
                     ui.set_ambient_enabled(prefs.ambient_enabled);
                     ui.set_ambient_intercom_enabled(prefs.ambient_intercom_enabled);
@@ -1762,6 +1790,12 @@ impl App {
         self.poll_diagnostic(ui);
         self.poll_devices(ui);
         self.poll_storage(ui);
+        // Keep the live main-window geometry current for the next
+        // Save controls (restored after prefs load above).
+        let position = ui.window().position();
+        self.main_position = Some((position.x, position.y));
+        let size = ui.window().size();
+        self.main_size = Some((size.width, size.height));
         let now = Instant::now();
         self.ptt.tick(now);
         let background = self.poll_background(ui);
@@ -2011,6 +2045,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         overlay: None,
         overlay_position: None,
         overlay_size: None,
+        main_position: None,
+        main_size: None,
         overlay_preset_synced: -2,
         overlay_ptt_held: false,
         overlay_generation: 0,
