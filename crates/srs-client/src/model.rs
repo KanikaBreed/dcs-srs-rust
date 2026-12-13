@@ -145,10 +145,20 @@ pub fn disabled_radios() -> [Radio; RADIO_COUNT] {
     std::array::from_fn(|_| Radio::default())
 }
 
+/// Own ambient level/type reported to peers in client state
+/// (upstream `RadioInfo.ambient`): volume 0..=1 plus an opaque
+/// type tag. Silent (0.0 / "") until the cockpit reports one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AmbientState {
+    pub vol: f32,
+    pub ab_type: String,
+}
+
 pub(crate) fn client_wire(
     identity: &Identity,
     coalition: Option<Coalition>,
     radios: &[Radio; RADIO_COUNT],
+    ambient: &AmbientState,
 ) -> Map<String, Value> {
     let mut client = Map::new();
     client.insert(
@@ -170,7 +180,7 @@ pub(crate) fn client_wire(
         "unit": if coalition.is_some() { "EAM" } else { "" },
         "unitId": if coalition.is_some() { identity.unit_id } else { 0 },
         "radios": radios.iter().map(Radio::wire).collect::<Vec<_>>(),
-        "ambient": {"vol": 0.0, "abType": ""},
+        "ambient": {"vol": ambient.vol, "abType": ambient.ab_type},
         "iff": {"control": 2, "mic": -1, "mode1": -1, "mode2": -1, "mode3": -1, "mode4": false, "status": 0},
     }));
     client
@@ -178,8 +188,27 @@ pub(crate) fn client_wire(
 
 #[cfg(test)]
 mod tests {
-    use super::Identity;
+    use super::{AmbientState, Identity, client_wire, disabled_radios};
     use srs_protocol::voice::ClientId;
+
+    #[test]
+    fn client_wire_reports_ambient_state() {
+        let identity = Identity::new(
+            ClientId::from_bytes(b"AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
+            "Pilot",
+        );
+        let radios = disabled_radios();
+        let silent = client_wire(&identity, None, &radios, &AmbientState::default());
+        assert_eq!(silent["RadioInfo"]["ambient"]["vol"], 0.0);
+        assert_eq!(silent["RadioInfo"]["ambient"]["abType"], "");
+        let ambient = AmbientState {
+            vol: 0.5,
+            ab_type: "helo".into(),
+        };
+        let loud = client_wire(&identity, None, &radios, &ambient);
+        assert_eq!(loud["RadioInfo"]["ambient"]["vol"], 0.5);
+        assert_eq!(loud["RadioInfo"]["ambient"]["abType"], "helo");
+    }
 
     #[test]
     fn set_callsign_validates_like_identity() {
