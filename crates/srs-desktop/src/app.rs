@@ -345,6 +345,20 @@ impl App {
         }
         ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
     }
+    fn background(&self, ui: &MainWindow) -> srs_toc::BackgroundNoise {
+        srs_toc::BackgroundNoise::new(
+            ui.get_background_noise_enabled(),
+            ui.get_noise_gain().round().clamp(-40.0, 20.0) as i8,
+            ui.get_hf_noise_gain().round().clamp(-40.0, 20.0) as i8,
+        )
+        .unwrap_or_default()
+    }
+    fn noise_action(&mut self, ui: &MainWindow) {
+        if let Some(handle) = &self.handle {
+            handle.background.send_replace(self.background(ui));
+        }
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
     fn controls(&self, ui: &MainWindow) -> profiles::Preferences {
         profiles::Preferences {
             ptt_key: self.ptt_key,
@@ -373,6 +387,9 @@ impl App {
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
             dcs_enabled: ui.get_dcs_enabled(),
+            background_noise_enabled: ui.get_background_noise_enabled(),
+            noise_gain_db: self.background(ui).gain_db,
+            hf_noise_gain_db: self.background(ui).hf_gain_db,
         }
     }
     fn stop_background(&mut self, ui: &MainWindow) {
@@ -871,6 +888,7 @@ impl App {
             config.master = self.master_levels(ui);
             config.vox = self.vox(ui);
             config.tones = self.tones(ui);
+            config.background = self.background(ui);
             config.dcs_enabled = ui.get_dcs_enabled();
             config.allow_server_preset = ui.get_allow_server_preset();
             config.retry = ui.get_retry();
@@ -1198,10 +1216,14 @@ impl App {
                     ui.set_tone_nato(tones.nato);
                     ui.set_tone_havequick(tones.havequick);
                     ui.set_dcs_enabled(prefs.dcs_enabled);
+                    ui.set_background_noise_enabled(prefs.background_noise_enabled);
+                    ui.set_noise_gain(f32::from(prefs.noise_gain_db));
+                    ui.set_hf_noise_gain(f32::from(prefs.hf_noise_gain_db));
                     if let Some(handle) = &self.handle {
                         handle.master.send_replace(self.master_levels(ui));
                         handle.vox.send_replace(self.vox(ui));
                         handle.tones.send_replace(self.tones(ui));
+                        handle.background.send_replace(self.background(ui));
                     }
                     self.wanted_joystick = prefs.joystick_guid.clone();
                 }
@@ -1509,6 +1531,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_tone_action, |state, window| {
         state.tone_action(&window);
+    });
+    callback!(on_noise_action, |state, window| {
+        state.noise_action(&window);
     });
     callback!(on_radio_adjust, |state, window, code| {
         state.radio_button(&window, code);

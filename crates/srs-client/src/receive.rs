@@ -305,6 +305,22 @@ pub struct Mix {
     /// Last decoded speaker this tick, if any (concealed PLC frames excluded).
     pub last_speaker: Option<SpeakerTransmission>,
 }
+/// Locally generated band noise mixed under reception (upstream
+/// `RadioBackgroundNoiseEffect` role). Off by default here (upstream
+/// defaults it on); gain offsets are the user's NoiseGainDB /
+/// HFNoiseGainDB equivalents in dB.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BackgroundNoise {
+    pub enabled: bool,
+    /// V/UHF gain offset in dB (-40..=20).
+    pub gain_db: i8,
+    /// HF (≤25 MHz) gain offset in dB (-40..=20).
+    pub hf_gain_db: i8,
+}
+impl BackgroundNoise {
+    pub const MIN_DB: i8 = -40;
+    pub const MAX_DB: i8 = 20;
+}
 struct Stream {
     speaker: ClientId,
     last_received: Instant,
@@ -313,6 +329,11 @@ struct Stream {
     /// seeded from the speaker identity so replays are reproducible.
     /// Advances only while noise is actually emitted for this stream.
     noise_state: u64,
+    /// Separate generator/filter state for background noise so tuning
+    /// it never perturbs encryption-noise sequences.
+    bg_state: u64,
+    bg_pink: [f32; 3],
+    bg_lowpass: f32,
 }
 /// Next uniform sample in [-4096, 4096), upstream's ±1/8 full-scale
 /// encryption-failure noise amplitude (`RandomFloat` in
@@ -348,6 +369,70 @@ fn loss_scale(metadata: &Reception, modulation: Modulation) -> f32 {
     };
     (power * los).clamp(0.0, 1.0)
 }
+/// Upstream background-noise gain in dB for a reception frequency:
+/// `-ln(freq_MHz) * 5` plus the band offset (HF ≤25 MHz uses the HF
+/// offset, V/UHF the other). Per-model `NoiseGain` is 0 in our
+/// synthesized equivalent (no per-model pipeline yet).
+fn background_gain_db(frequency_hz: f64, settings: BackgroundNoise) -> f64 {
+    if !frequency_hz.is_finite() || frequency_hz <= 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    let hf = frequency_hz <= 25e6;
+    let offset = if hf {
+        settings.hf_gain_db
+    } else {
+        settings.gain_db
+    };
+    -(frequency_hz / 1e6).ln() * 5.0 + f64::from(offset)
+}
+/// Add synthesized band noise into decoded samples in place.
+/// HF (≤25 MHz) gets pink-ish noise (three-pole Kellet approximation);
+/// V/UHF gets white noise; both then pass upstream's 800 Hz one-pole
+/// lowpass. MIDS/SATCOM/intercom are exempt (upstream applies the
+/// noise chain only outside the intercom-like branch); undecryptable
+/// frames still receive it on top of their static, matching upstream
+/// pipeline order. Gains clamp to a sane ceiling so a hostile offset
+/// cannot blast the mix.
+fn add_background_noise(
+    stream: &mut Stream,
+    samples: &mut [i16],
+    frequency_hz: f64,
+    modulation: Modulation,
+    settings: BackgroundNoise,
+) {
+    if !settings.enabled
+        || matches!(
+            modulation,
+            Modulation::MIDS | Modulation::SATCOM | Modulation::INTERCOM
+        )
+    {
+        return;
+    }
+    let gain_db = background_gain_db(frequency_hz, settings);
+    if !gain_db.is_finite() {
+        return;
+    }
+    let linear = (10f64.powf(gain_db / 20.0)).clamp(0.0, 4.0) as f32;
+    if linear <= 0.0 {
+        return;
+    }
+    let hf = frequency_hz <= 25e6;
+    let alpha = 1.0 - (-2.0 * std::f32::consts::PI * 800.0 / 48_000.0).exp();
+    for sample in samples.iter_mut() {
+        let white = noise_sample(&mut stream.bg_state) as f32 / 4096.0;
+        let shaped = if hf {
+            stream.bg_pink[0] = 0.99765 * stream.bg_pink[0] + white * 0.0990460;
+            stream.bg_pink[1] = 0.9851 * stream.bg_pink[1] + white * 0.2965164;
+            stream.bg_pink[2] = 0.9500 * stream.bg_pink[2] + white * 0.1848;
+            (stream.bg_pink[0] + stream.bg_pink[1] + stream.bg_pink[2] + white * 0.2299) * 0.5
+        } else {
+            white
+        };
+        stream.bg_lowpass += alpha * (shaped - stream.bg_lowpass);
+        let noise = stream.bg_lowpass * linear * 32_767.0;
+        *sample = (*sample as f32 + noise).clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+    }
+}
 fn noise_seed(speaker: &ClientId) -> u64 {
     let bytes = speaker.as_bytes();
     let mut seed = 0x243F_6A88_85A3_08D3u64;
@@ -380,6 +465,7 @@ pub(crate) struct ReceiveState {
     monitor: Monitor,
     /// UI-selected slot used by upstream receive-priority scoring.
     selected: usize,
+    background: BackgroundNoise,
     /// Latest LOS snapshot (own position + per-speaker entries).
     los_own: Option<[f64; 3]>,
     los_speakers: std::collections::HashMap<ClientId, LosEntry>,
@@ -393,6 +479,7 @@ impl Default for ReceiveState {
             streams: Vec::new(),
             monitor: DEFAULT_MONITOR,
             selected: 1,
+            background: BackgroundNoise::default(),
             los_own: None,
             los_speakers: std::collections::HashMap::new(),
             smoothed: None,
@@ -413,6 +500,18 @@ impl VoiceConnection {
     /// frames (50 units/frame) instead of stepping instantly.
     pub fn set_monitor(&mut self, monitor: Monitor) {
         self.receive.monitor = monitor;
+    }
+
+    /// Local background-noise settings (synthesized, never sent).
+    /// Offsets clamp to [-40, 20] dB so playout levels stay sane.
+    pub fn set_background_noise(&mut self, mut settings: BackgroundNoise) {
+        settings.gain_db = settings
+            .gain_db
+            .clamp(BackgroundNoise::MIN_DB, BackgroundNoise::MAX_DB);
+        settings.hf_gain_db = settings
+            .hf_gain_db
+            .clamp(BackgroundNoise::MIN_DB, BackgroundNoise::MAX_DB);
+        self.receive.background = settings;
     }
 
     /// Replace the LOS/distance snapshot used at routing time. Own
@@ -522,10 +621,16 @@ impl VoiceConnection {
                 .poll(now, &mut decoded)
                 .map_err(VoiceError::Codec)?
             {
-                if let Some(modulation) = policy
-                    .as_ref()
-                    .map(|policy| policy.radios[frame.metadata.radio].modulation)
-                {
+                let radio_info = policy.as_ref().map(|policy| {
+                    let radio = &policy.radios[frame.metadata.radio];
+                    let hz = if frame.metadata.secondary && radio.guard_hz > 10_000.0 {
+                        radio.guard_hz
+                    } else {
+                        radio.frequency_hz
+                    };
+                    (radio.modulation, hz)
+                });
+                if let Some((modulation, _)) = radio_info {
                     let factor = loss_scale(&frame.metadata, modulation);
                     if factor != 1.0 {
                         for sample in decoded.iter_mut() {
@@ -544,6 +649,15 @@ impl VoiceConnection {
                     for sample in decoded.iter_mut() {
                         *sample = noise_sample(&mut stream.noise_state);
                     }
+                }
+                if let Some((modulation, hz)) = radio_info {
+                    add_background_noise(
+                        stream,
+                        &mut decoded,
+                        hz,
+                        modulation,
+                        self.receive.background,
+                    );
                 }
                 mix.speakers += 1;
                 let level = self.receive.monitor[frame.metadata.radio];
@@ -691,6 +805,9 @@ impl VoiceConnection {
                 last_received: now,
                 buffer: JitterBuffer::new().map_err(VoiceError::Codec)?,
                 noise_state: noise_seed(&packet.original_client_id),
+                bg_state: noise_seed(&packet.original_client_id) ^ 0xA076_1D64_78BD_642F,
+                bg_pink: [0.0; 3],
+                bg_lowpass: 0.0,
             });
             self.receive.streams.len() - 1
         };
@@ -753,10 +870,16 @@ impl VoiceConnection {
             .poll(now, pcm)
             .map_err(VoiceError::Codec)?
             .map(|frame| {
-                if let Some(modulation) = policy
-                    .as_ref()
-                    .map(|policy| policy.radios[frame.metadata.radio].modulation)
-                {
+                let radio_info = policy.as_ref().map(|policy| {
+                    let radio = &policy.radios[frame.metadata.radio];
+                    let hz = if frame.metadata.secondary && radio.guard_hz > 10_000.0 {
+                        radio.guard_hz
+                    } else {
+                        radio.frequency_hz
+                    };
+                    (radio.modulation, hz)
+                });
+                if let Some((modulation, _)) = radio_info {
                     let factor = loss_scale(&frame.metadata, modulation);
                     if factor != 1.0 {
                         for sample in pcm.iter_mut() {
@@ -769,6 +892,15 @@ impl VoiceConnection {
                     for sample in pcm.iter_mut() {
                         *sample = noise_sample(&mut stream.noise_state);
                     }
+                }
+                if let Some((modulation, hz)) = radio_info {
+                    add_background_noise(
+                        stream,
+                        &mut pcm[..],
+                        hz,
+                        modulation,
+                        self.receive.background,
+                    );
                 }
                 let gain = smoothed[frame.metadata.radio].gain;
                 for sample in pcm {
@@ -787,7 +919,9 @@ impl VoiceConnection {
 
 #[cfg(test)]
 mod tests {
-    use super::{noise_sample, noise_seed};
+    use super::{
+        BackgroundNoise, add_background_noise, background_gain_db, noise_sample, noise_seed,
+    };
     use srs_protocol::voice::ClientId;
 
     #[test]
@@ -809,5 +943,82 @@ mod tests {
             (1800.0..3000.0).contains(&rms),
             "uniform +/-4096 rms {rms} near 2365"
         );
+    }
+    fn test_stream() -> super::Stream {
+        let speaker = ClientId::from_bytes(b"BBBBBBBBBBBBBBBBBBBBBB").unwrap();
+        super::Stream {
+            speaker,
+            last_received: tokio::time::Instant::from_std(std::time::Instant::now()),
+            buffer: srs_audio::jitter::JitterBuffer::new().unwrap(),
+            noise_state: noise_seed(&speaker),
+            bg_state: noise_seed(&speaker) ^ 0xA076_1D64_78BD_642F,
+            bg_pink: [0.0; 3],
+            bg_lowpass: 0.0,
+        }
+    }
+    fn rms(samples: &[i16]) -> f64 {
+        (samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
+    }
+    #[test]
+    fn background_gain_follows_upstream_band_formula() {
+        let settings = BackgroundNoise {
+            enabled: true,
+            gain_db: 3,
+            hf_gain_db: -2,
+        };
+        // -ln(251)*5 + 3 ≈ -24.6 dB at 251 MHz.
+        let vhf = background_gain_db(251e6, settings);
+        assert!((vhf + 24.5).abs() < 0.3, "{vhf}");
+        // HF uses its own offset: -ln(3)*5 - 2 ≈ -7.5 dB at 3 MHz.
+        let hf = background_gain_db(3e6, settings);
+        assert!((hf + 7.5).abs() < 0.3, "{hf}");
+        assert!(background_gain_db(0.0, settings).is_infinite());
+        assert!(background_gain_db(f64::NAN, settings).is_infinite());
+    }
+    #[test]
+    fn background_noise_levels_and_exemptions() {
+        use srs_protocol::voice::Modulation;
+        let enabled = BackgroundNoise {
+            enabled: true,
+            gain_db: 0,
+            hf_gain_db: 0,
+        };
+        // Disabled: samples untouched.
+        let mut stream = test_stream();
+        let mut samples = [1000i16; 1920];
+        add_background_noise(
+            &mut stream,
+            &mut samples,
+            251e6,
+            Modulation::AM,
+            BackgroundNoise::default(),
+        );
+        assert!(samples.iter().all(|s| *s == 1000));
+        // VHF on silence: subtle hiss (gain -27.6 dB through LP800).
+        let mut stream = test_stream();
+        let mut samples = [0i16; 19200];
+        add_background_noise(&mut stream, &mut samples, 251e6, Modulation::AM, enabled);
+        let vhf_rms = rms(&samples);
+        assert!((50.0..800.0).contains(&vhf_rms), "VHF rms {vhf_rms}");
+        // HF on silence: markedly louder pink-ish roar.
+        let mut stream = test_stream();
+        let mut samples = [0i16; 19200];
+        add_background_noise(&mut stream, &mut samples, 3e6, Modulation::AM, enabled);
+        let hf_rms = rms(&samples);
+        assert!(hf_rms > vhf_rms * 4.0, "HF {hf_rms} vs VHF {vhf_rms}");
+        // Exempt modulations stay clean.
+        for modulation in [Modulation::MIDS, Modulation::SATCOM, Modulation::INTERCOM] {
+            let mut stream = test_stream();
+            let mut samples = [0i16; 1920];
+            add_background_noise(&mut stream, &mut samples, 3e6, modulation, enabled);
+            assert!(samples.iter().all(|s| *s == 0), "{modulation:?} exempt");
+        }
+        // Deterministic per stream seed.
+        let mut a = test_stream();
+        let mut b = test_stream();
+        let (mut sa, mut sb) = ([0i16; 480], [0i16; 480]);
+        add_background_noise(&mut a, &mut sa, 251e6, Modulation::FM, enabled);
+        add_background_noise(&mut b, &mut sb, 251e6, Modulation::FM, enabled);
+        assert_eq!(sa, sb);
     }
 }

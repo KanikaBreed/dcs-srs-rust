@@ -188,6 +188,43 @@ pub struct LosState {
     pub own: Option<[f64; 3]>,
     pub speakers: Vec<(srs_protocol::voice::ClientId, Option<[f64; 3]>, f32)>,
 }
+/// Synthesized background-noise settings mixed under reception
+/// (upstream `RadioBackgroundNoiseEffect` role). Disabled by default
+/// here (upstream defaults it on); offsets clamp to [-40, 20] dB.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BackgroundNoise {
+    pub enabled: bool,
+    pub gain_db: i8,
+    pub hf_gain_db: i8,
+}
+impl BackgroundNoise {
+    pub const MIN_DB: i8 = -40;
+    pub const MAX_DB: i8 = 20;
+    pub fn new(enabled: bool, gain_db: i8, hf_gain_db: i8) -> Option<Self> {
+        ((Self::MIN_DB..=Self::MAX_DB).contains(&gain_db)
+            && (Self::MIN_DB..=Self::MAX_DB).contains(&hf_gain_db))
+        .then_some(Self {
+            enabled,
+            gain_db,
+            hf_gain_db,
+        })
+    }
+    fn clamped(self) -> Self {
+        Self {
+            gain_db: self.gain_db.clamp(Self::MIN_DB, Self::MAX_DB),
+            hf_gain_db: self.hf_gain_db.clamp(Self::MIN_DB, Self::MAX_DB),
+            ..self
+        }
+    }
+    pub(crate) fn to_client(self) -> srs_client::receive::BackgroundNoise {
+        let clamped = self.clamped();
+        srs_client::receive::BackgroundNoise {
+            enabled: clamped.enabled,
+            gain_db: clamped.gain_db,
+            hf_gain_db: clamped.hf_gain_db,
+        }
+    }
+}
 /// Not cloneable: dropping the sole owner shuts down its session.
 pub struct Controller {
     sender: watch::Sender<Intent>,
@@ -198,6 +235,7 @@ pub struct Controller {
     vox: watch::Sender<VoxSettings>,
     tones: watch::Sender<ToneSettings>,
     los: watch::Sender<LosState>,
+    background: watch::Sender<BackgroundNoise>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -207,6 +245,7 @@ pub struct InputEvents(
     pub(crate) watch::Receiver<VoxSettings>,
     pub(crate) watch::Receiver<ToneSettings>,
     pub(crate) watch::Receiver<LosState>,
+    pub(crate) watch::Receiver<BackgroundNoise>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -220,6 +259,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (vox, vox_settings) = watch::channel(VoxSettings::default());
     let (tones, tone_settings) = watch::channel(ToneSettings::default());
     let (los, los_state) = watch::channel(LosState::default());
+    let (background, background_settings) = watch::channel(BackgroundNoise::default());
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -231,6 +271,7 @@ pub fn controls() -> (Controller, InputEvents) {
             vox,
             tones,
             los,
+            background,
         },
         InputEvents(
             receiver,
@@ -240,6 +281,7 @@ pub fn controls() -> (Controller, InputEvents) {
             vox_settings,
             tone_settings,
             los_state,
+            background_settings,
         ),
     )
 }
@@ -275,6 +317,11 @@ impl Controller {
     /// applies it at ingest like upstream's per-client loss values.
     pub fn set_los_state(&mut self, state: LosState) {
         self.los.send_replace(state);
+    }
+
+    /// Latest synthesized background-noise settings. Receive-only.
+    pub fn set_background_noise(&mut self, settings: BackgroundNoise) {
+        self.background.send_replace(settings);
     }
     /// Sender clone for the desktop LOS exchange task, which owns
     /// publishing while the controller remains the session owner.

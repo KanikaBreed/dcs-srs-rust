@@ -93,6 +93,9 @@ export component MainWindow inherits Window {
     in-out property<bool> tone-mids: false;
     in-out property<bool> tone-nato: false;
     in-out property<bool> tone-havequick: false;
+    in-out property<bool> background-noise-enabled: false;
+    in-out property<float> noise-gain: 0;
+    in-out property<float> hf-noise-gain: 0;
     in property<[string]> joysticks;
     in property<bool> background-enabled;
     in property<int> background-state;
@@ -101,6 +104,7 @@ export component MainWindow inherits Window {
     callback master-action();
     callback vox-action();
     callback tone-action();
+    callback noise-action();
     callback radio-adjust(int);
     in property<bool> diagnostic-active;
     in property<int> diagnostic-mode;
@@ -505,6 +509,24 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.tone-nato; checked <=> root.tone-nato; toggled => { root.tone-action(); } }
                 CheckBox { text: Strings.tone-havequick; checked <=> root.tone-havequick; toggled => { root.tone-action(); } }
                 Label { text: Strings.tones-help; wrap: word-wrap; }
+                CheckBox { text: Strings.background-noise; checked <=> root.background-noise-enabled; toggled => { root.noise-action(); } }
+                if root.background-noise-enabled: VerticalLayout { spacing: 8px;
+                    HorizontalLayout { spacing: 12px;
+                        Label { text: Strings.noise-gain; vertical-alignment: center; }
+                        Slider { minimum: -40; maximum: 20; step: 1; value <=> root.noise-gain; accessible-label: Strings.noise-gain;
+                            changed(value) => { root.noise-action(); }
+                        }
+                        Label { text: Strings.decibels(round(root.noise-gain)); vertical-alignment: center; }
+                    }
+                    HorizontalLayout { spacing: 12px;
+                        Label { text: Strings.hf-noise-gain; vertical-alignment: center; }
+                        Slider { minimum: -40; maximum: 20; step: 1; value <=> root.hf-noise-gain; accessible-label: Strings.hf-noise-gain;
+                            changed(value) => { root.noise-action(); }
+                        }
+                        Label { text: Strings.decibels(round(root.hf-noise-gain)); vertical-alignment: center; }
+                    }
+                    Label { text: Strings.background-noise-help; wrap: word-wrap; }
+                }
                 Label { text: root.storage-status == 0 ? (root.controls-saved ? Strings.controls-saved : Strings.controls-unsaved) : Strings.storage(root.storage-status); wrap: word-wrap; }
             } }
         }
