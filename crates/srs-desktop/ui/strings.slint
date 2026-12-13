@@ -151,6 +151,8 @@ export global Strings {
     out property<string> pan-help: @tr("monitor.pan-help" => "Center keeps full level in each ear; the extremes play only in one ear. Mono output mixes every radio at its usual level. Changes release PTT and clear queued playback.");
     public pure function pan-name(pan: int) -> string { pan == 0 ? @tr("monitor.pan-center" => "Center") : pan < 0 ? @tr("monitor.pan-left" => "Left {0}%", -pan) : @tr("monitor.pan-right" => "Right {0}%", pan) }
     out property<string> monitor-help: @tr("monitor.help" => "Receive only • Volume and mute do not disable transmit");
+    out property<string> simul: @tr("radio.simul" => "Also transmit simultaneously");
+    out property<string> rx-only: @tr("radio.rx-only" => "Receive only (never transmit)");
     public pure function receive-volume(percent: int) -> string { @tr("monitor.percent" => "Receive volume: {0}%", percent) }
     public pure function monitor-state(percent: int, muted: bool, rx: bool) -> string {
         (rx ? @tr("monitor.rx" => "RX • ") : "") + (muted ? @tr("monitor.muted" => "MUTED") : root.receive-volume(percent))

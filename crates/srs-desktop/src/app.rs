@@ -1006,6 +1006,8 @@ impl App {
             };
             ui.set_volume(level.percent() as f32);
             ui.set_muted(level.muted());
+            ui.set_simul(radio.simul);
+            ui.set_rx_only(radio.rx_only);
             ui.set_pan(f32::from(level.pan()));
             ui.set_modulation(i32::from(radio.modulation == Modulation::FM));
         }
@@ -1115,6 +1117,14 @@ impl App {
                 }
             }
             3 => Ok(RadioChange::Disable { slot }),
+            5 => Ok(RadioChange::Simul {
+                slot,
+                simul: ui.get_simul(),
+            }),
+            6 => Ok(RadioChange::RxOnly {
+                slot,
+                rx_only: ui.get_rx_only(),
+            }),
             _ => Err(Problem::Radio),
         };
         let change = if kind == 4 {
