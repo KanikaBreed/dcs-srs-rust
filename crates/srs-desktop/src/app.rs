@@ -41,6 +41,9 @@ struct App {
     /// Last on-screen overlay position (physical px), captured on
     /// hide and restored on show; persisted in preferences.
     overlay_position: Option<(i32, i32)>,
+    /// Last overlay size (physical px), captured/restored with the
+    /// position; persisted in preferences.
+    overlay_size: Option<(u32, u32)>,
     /// Last main-window preset index mirrored into the overlay
     /// picker (-2 = never synced): local overlay selections are
     /// not overwritten by the tick sync while the main index is
@@ -425,6 +428,14 @@ impl App {
     fn set_overlay_visible(&mut self, on: bool) {
         if let Some(window) = &self.overlay {
             if on {
+                if let Some((width, height)) = self.overlay_size {
+                    window
+                        .window()
+                        .set_size(slint::WindowSize::Physical(slint::PhysicalSize {
+                            width,
+                            height,
+                        }));
+                }
                 if let Some((x, y)) = self.overlay_position {
                     window
                         .window()
@@ -437,6 +448,8 @@ impl App {
             } else {
                 let position = window.window().position();
                 self.overlay_position = Some((position.x, position.y));
+                let size = window.window().size();
+                self.overlay_size = Some((size.width, size.height));
                 let _ = window.hide();
             }
         }
@@ -581,6 +594,8 @@ impl App {
             overlay_enabled: ui.get_overlay(),
             overlay_x: self.overlay_position.map(|(x, _)| x),
             overlay_y: self.overlay_position.map(|(_, y)| y),
+            overlay_w: self.overlay_size.map(|(w, _)| w),
+            overlay_h: self.overlay_size.map(|(_, h)| h),
             ambient_enabled: ui.get_ambient_enabled(),
             ambient_intercom_enabled: ui.get_ambient_intercom_enabled(),
             ambient_volume: self.ambient(ui).volume,
@@ -1696,6 +1711,10 @@ impl App {
                         (Some(x), Some(y)) => Some((x, y)),
                         _ => None,
                     };
+                    self.overlay_size = match (prefs.overlay_w, prefs.overlay_h) {
+                        (Some(w), Some(h)) => Some((w, h)),
+                        _ => None,
+                    };
                     self.set_overlay_visible(prefs.overlay_enabled);
                     ui.set_ambient_enabled(prefs.ambient_enabled);
                     ui.set_ambient_intercom_enabled(prefs.ambient_intercom_enabled);
@@ -1991,6 +2010,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         intercom_generation: 0,
         overlay: None,
         overlay_position: None,
+        overlay_size: None,
         overlay_preset_synced: -2,
         overlay_ptt_held: false,
         overlay_generation: 0,
