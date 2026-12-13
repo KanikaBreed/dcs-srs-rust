@@ -96,6 +96,8 @@ export component MainWindow inherits Window {
     in-out property<bool> background-noise-enabled: false;
     in-out property<float> noise-gain: 0;
     in-out property<float> hf-noise-gain: 0;
+    in-out property<float> effects-amount: 0;
+    in-out property<bool> effects-encryption: true;
     in property<[string]> joysticks;
     in property<bool> background-enabled;
     in property<int> background-state;
@@ -105,6 +107,7 @@ export component MainWindow inherits Window {
     callback vox-action();
     callback tone-action();
     callback noise-action();
+    callback effects-action();
     callback radio-adjust(int);
     in property<bool> diagnostic-active;
     in property<int> diagnostic-mode;
@@ -527,6 +530,16 @@ export component MainWindow inherits Window {
                     }
                     Label { text: Strings.background-noise-help; wrap: word-wrap; }
                 }
+                Text { text: Strings.radio-effects; color: Theme.accent; font-weight: 700; }
+                HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.effects-amount; vertical-alignment: center; }
+                    Slider { minimum: 0; maximum: 100; step: 1; value <=> root.effects-amount; accessible-label: Strings.effects-amount;
+                        changed(value) => { root.effects-action(); }
+                    }
+                    Label { text: Strings.percent(round(root.effects-amount)); vertical-alignment: center; }
+                }
+                CheckBox { text: Strings.effects-encryption; checked <=> root.effects-encryption; toggled => { root.effects-action(); } }
+                Label { text: Strings.effects-help; wrap: word-wrap; }
                 Label { text: root.storage-status == 0 ? (root.controls-saved ? Strings.controls-saved : Strings.controls-unsaved) : Strings.storage(root.storage-status); wrap: word-wrap; }
             } }
         }

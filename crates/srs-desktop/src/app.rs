@@ -353,6 +353,19 @@ impl App {
         )
         .unwrap_or_default()
     }
+    fn radio_effects(&self, ui: &MainWindow) -> srs_toc::RadioEffectsSettings {
+        srs_toc::RadioEffectsSettings::new(
+            ui.get_effects_amount().round().clamp(0.0, 100.0) as u8,
+            ui.get_effects_encryption(),
+        )
+        .unwrap_or_default()
+    }
+    fn effects_action(&mut self, ui: &MainWindow) {
+        if let Some(handle) = &self.handle {
+            handle.effects.send_replace(self.radio_effects(ui));
+        }
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
     fn noise_action(&mut self, ui: &MainWindow) {
         if let Some(handle) = &self.handle {
             handle.background.send_replace(self.background(ui));
@@ -390,6 +403,8 @@ impl App {
             background_noise_enabled: ui.get_background_noise_enabled(),
             noise_gain_db: self.background(ui).gain_db,
             hf_noise_gain_db: self.background(ui).hf_gain_db,
+            effects_amount: self.radio_effects(ui).amount,
+            effects_encryption: self.radio_effects(ui).encryption,
         }
     }
     fn stop_background(&mut self, ui: &MainWindow) {
@@ -889,6 +904,7 @@ impl App {
             config.vox = self.vox(ui);
             config.tones = self.tones(ui);
             config.background = self.background(ui);
+            config.effects = self.radio_effects(ui);
             config.dcs_enabled = ui.get_dcs_enabled();
             config.allow_server_preset = ui.get_allow_server_preset();
             config.retry = ui.get_retry();
@@ -1219,6 +1235,8 @@ impl App {
                     ui.set_background_noise_enabled(prefs.background_noise_enabled);
                     ui.set_noise_gain(f32::from(prefs.noise_gain_db));
                     ui.set_hf_noise_gain(f32::from(prefs.hf_noise_gain_db));
+                    ui.set_effects_amount(f32::from(prefs.effects_amount));
+                    ui.set_effects_encryption(prefs.effects_encryption);
                     if let Some(handle) = &self.handle {
                         handle.master.send_replace(self.master_levels(ui));
                         handle.vox.send_replace(self.vox(ui));
@@ -1534,6 +1552,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_noise_action, |state, window| {
         state.noise_action(&window);
+    });
+    callback!(on_effects_action, |state, window| {
+        state.effects_action(&window);
     });
     callback!(on_radio_adjust, |state, window, code| {
         state.radio_button(&window, code);
