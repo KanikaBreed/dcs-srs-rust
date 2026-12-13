@@ -43,11 +43,14 @@ pub(crate) async fn run(
     slot: &mut Option<Context>,
     instance: u32,
     button: u32,
+    modifier: Option<u32>,
     publisher: &mut Publisher,
 ) -> Result<(), State> {
     let context = context(slot)?;
     let device = context.open(instance)?;
-    if button >= device.num_buttons() {
+    if button >= device.num_buttons()
+        || modifier.is_some_and(|modifier| modifier >= device.num_buttons())
+    {
         return Err(State::Failed);
     }
     loop {
@@ -56,7 +59,13 @@ pub(crate) async fn run(
             return Err(State::Disconnected);
         }
         let held = device.button(button).map_err(|_| State::Disconnected)?;
-        publisher.sample(if held { Level::Held } else { Level::Released });
+        let intercom = modifier.is_some_and(|modifier| {
+            device
+                .button(modifier)
+                .map_err(|_| State::Disconnected)
+                .unwrap_or(false)
+        });
+        publisher.sample_intercom(if held { Level::Held } else { Level::Released }, intercom);
         tokio::time::sleep(POLL).await;
     }
 }
