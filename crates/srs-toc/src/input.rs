@@ -345,6 +345,7 @@ pub struct Controller {
             Vec<crate::observation::SenderRadio>,
         )>,
     >,
+    transponder: watch::Sender<Option<srs_client::TransponderState>>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -370,6 +371,7 @@ pub struct InputEvents(
             Vec<crate::observation::SenderRadio>,
         )>,
     >,
+    pub(crate) watch::Receiver<Option<srs_client::TransponderState>>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -394,6 +396,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (own_ambient, own_ambient_rx) = watch::channel(None);
     let (simultaneous, simultaneous_rx) = watch::channel(false);
     let (sender_models, sender_models_rx) = watch::channel(Vec::new());
+    let (transponder, transponder_rx) = watch::channel(None);
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -416,6 +419,7 @@ pub fn controls() -> (Controller, InputEvents) {
             own_ambient,
             simultaneous,
             sender_models,
+            transponder,
         },
         InputEvents(
             receiver,
@@ -436,6 +440,7 @@ pub fn controls() -> (Controller, InputEvents) {
             own_ambient_rx,
             simultaneous_rx,
             sender_models_rx,
+            transponder_rx,
         ),
     )
 }
@@ -491,6 +496,14 @@ impl Controller {
     /// Latest per-speaker advertised radios (frequency, modulation,
     /// model) for sender-model effects preset selection. Bounded
     /// again at the voice connection.
+    /// Latest own transponder state reported to peers
+    /// (Lua-sourced when DCS-linked; `None` = disabled). Applied
+    /// by the pump to the session client state; invalid values
+    /// are ignored there.
+    pub fn set_transponder(&mut self, transponder: Option<srs_client::TransponderState>) {
+        self.transponder.send_replace(transponder);
+    }
+
     pub fn set_sender_models(
         &mut self,
         models: Vec<(
