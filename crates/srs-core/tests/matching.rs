@@ -53,6 +53,8 @@ fn independent_upstream_matcher_cases() {
             los_loss: 0.0,
             power_strength: 0.0,
             no_audio_effects: false,
+            frequency_hz: case["hz"].as_f64().unwrap(),
+            modulation: Modulation(u(&case["modulation"]) as u8),
         });
         if case["name"] == "guard-fallback-inherited-key" {
             assert!(
