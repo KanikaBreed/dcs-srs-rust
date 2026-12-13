@@ -48,10 +48,15 @@ pub enum RadioAction {
     ToggleEncryption,
     EncKeyUp,
     EncKeyDown,
+    /// Step the selected radio's local receive level up 10%
+    /// (unmutes). Local-only: never retunes or transmits.
+    VolumeUp,
+    /// Step the selected radio's local receive level down 10%.
+    VolumeDown,
 }
 /// Action resolved from a stored binding table (index order:
 /// next, previous, freq-up x5 magnitudes, freq-down x5, guard,
-/// encryption toggle, key up, key down).
+/// encryption toggle, key up, key down, volume up, volume down).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BoundAction {
     Next,
@@ -78,6 +83,8 @@ pub fn bound_action(
         13 => BoundAction::Adjust(RadioAction::ToggleEncryption),
         14 => BoundAction::Adjust(RadioAction::EncKeyUp),
         15 => BoundAction::Adjust(RadioAction::EncKeyDown),
+        16 => BoundAction::Adjust(RadioAction::VolumeUp),
+        17 => BoundAction::Adjust(RadioAction::VolumeDown),
         _ => return None,
     })
 }
@@ -273,6 +280,21 @@ mod tests {
         assert_eq!(
             bound_action(&Key::Character("e".into()), true, false, true, &bindings),
             Some(BoundAction::Adjust(RadioAction::EncKeyDown))
+        );
+        // Volume actions resolve once assigned (unbound by default).
+        let mut volume = crate::profiles::default_bindings();
+        assert_eq!(volume.len(), 18);
+        assert_eq!(volume[16], None, "volume up unbound by default");
+        assert_eq!(volume[17], None, "volume down unbound by default");
+        volume[16] = capture_binding(&Key::Character("+".into()), true, false, false);
+        volume[17] = capture_binding(&Key::Character("-".into()), true, false, false);
+        assert_eq!(
+            bound_action(&Key::Character("+".into()), true, false, false, &volume),
+            Some(BoundAction::Adjust(RadioAction::VolumeUp))
+        );
+        assert_eq!(
+            bound_action(&Key::Character("-".into()), true, false, false, &volume),
+            Some(BoundAction::Adjust(RadioAction::VolumeDown))
         );
         // Unbound actions never fire.
         let mut unbound = crate::profiles::default_bindings();

@@ -817,6 +817,21 @@ impl App {
         if !(1..=10).contains(&slot) {
             return;
         }
+        // Volume steps are local receive-level changes on the
+        // selected slot (same path as the editor slider): they
+        // apply to intercom/disabled slots too and never retune.
+        if matches!(action, Action::VolumeUp | Action::VolumeDown) {
+            let Some(level) = self.monitor.get(slot as usize).copied() else {
+                return;
+            };
+            let (percent, muted) = if matches!(action, Action::VolumeUp) {
+                (level.percent().saturating_add(10).min(100), false)
+            } else {
+                (level.percent().saturating_sub(10), level.muted())
+            };
+            self.edit_monitor(ui, i32::from(percent), muted);
+            return;
+        }
         let slot = slot as usize;
         let Some(radio) = self.radios.get(slot) else {
             return;
@@ -831,6 +846,8 @@ impl App {
             return;
         }
         let change = match action {
+            // Handled above via edit_monitor; never reaches here.
+            Action::VolumeUp | Action::VolumeDown => return,
             Action::FreqUp(delta) | Action::FreqDown(delta) => {
                 let delta = if matches!(action, Action::FreqDown(_)) {
                     -delta
