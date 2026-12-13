@@ -76,6 +76,7 @@ export component MainWindow inherits Window {
     in-out property<bool> background-super;
     in-out property<int> joystick-index: -1;
     in-out property<int> joystick-button: 1;
+    in-out property<int> joystick-modifier-button: 0;
     in-out property<float> mic-gain: 100;
     in-out property<float> output-gain: 100;
     in-out property<float> balance: 0;
@@ -461,6 +462,10 @@ export component MainWindow inherits Window {
                     }
                     Label { text: Strings.joystick-button; vertical-alignment: center; }
                     SpinBox { value <=> root.joystick-button; minimum: 1; maximum: 128; accessible-label: Strings.joystick-button;
+                        edited(value) => { root.background-action(0); }
+                    }
+                    Label { text: Strings.joystick-modifier-button; vertical-alignment: center; }
+                    SpinBox { value <=> root.joystick-modifier-button; minimum: 0; maximum: 128; accessible-label: Strings.joystick-modifier-button;
                         edited(value) => { root.background-action(0); }
                     }
                     Button { text: Strings.refresh-joysticks; clicked => { root.background-action(2); } }

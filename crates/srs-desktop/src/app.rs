@@ -431,6 +431,10 @@ impl App {
                 .get(ui.get_joystick_index() as usize)
                 .map_or_else(|| self.wanted_joystick.clone(), |d| d.guid.clone()),
             joystick_button: (ui.get_joystick_button().clamp(1, 128) - 1) as u8,
+            joystick_modifier_button: {
+                let value = ui.get_joystick_modifier_button().clamp(0, 128);
+                if value == 0 { 255 } else { (value - 1) as u8 }
+            },
             mic_gain: Self::gain_percent(ui.get_mic_gain()),
             output_gain: Self::gain_percent(ui.get_output_gain()),
             balance: ui.get_balance().round().clamp(-100.0, 100.0) as i16,
@@ -494,13 +498,18 @@ impl App {
                     ui.set_background_state(6);
                     return;
                 };
-                if u32::from(controls.joystick_button) >= device.buttons {
+                if u32::from(controls.joystick_button) >= device.buttons
+                    || (controls.joystick_modifier_button != 255
+                        && u32::from(controls.joystick_modifier_button) >= device.buttons)
+                {
                     ui.set_background_state(6);
                     return;
                 }
                 srs_input::Mode::Joystick {
                     instance: device.instance,
                     button: u32::from(controls.joystick_button),
+                    modifier: (controls.joystick_modifier_button != 255)
+                        .then(|| u32::from(controls.joystick_modifier_button)),
                 }
             }
             2 => srs_input::Mode::ScanJoysticks,
@@ -1355,6 +1364,11 @@ impl App {
                     ui.set_background_alt(prefs.background_modifiers & 4 != 0);
                     ui.set_background_super(prefs.background_modifiers & 8 != 0);
                     ui.set_joystick_button(i32::from(prefs.joystick_button) + 1);
+                    ui.set_joystick_modifier_button(if prefs.joystick_modifier_button == 255 {
+                        0
+                    } else {
+                        i32::from(prefs.joystick_modifier_button) + 1
+                    });
                     ui.set_mic_gain(f32::from(prefs.mic_gain));
                     ui.set_output_gain(f32::from(prefs.output_gain));
                     ui.set_balance(f32::from(prefs.balance));
