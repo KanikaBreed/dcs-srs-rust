@@ -774,6 +774,10 @@ export component OverlayWindow inherits Window {
     in property<bool> instructor-active;
     in-out property<string> instructor-unit;
     callback instructor-toggle(int, string);
+    in property<string> txp-text;
+    in property<bool> txp-enabled;
+    /// 0 = power, 1 = ident, 2 = mode 4 (toggle semantics applied app-side).
+    callback txp-action(int);
     callback ptt-changed(bool);
     VerticalLayout {
         padding: 8px; spacing: 4px;
@@ -880,6 +884,13 @@ export component OverlayWindow inherits Window {
                 enabled: root.instructor-active || root.instructor-allowed;
                 clicked => { root.instructor-toggle(root.selected, root.instructor-unit); }
             }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Label { text: root.txp-text != "" ? root.txp-text : Strings.overlay-txp-off; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+            Button { text: Strings.txp-power; enabled: root.txp-enabled; clicked => { root.txp-action(0); } }
+            Button { text: Strings.txp-ident; enabled: root.txp-enabled; clicked => { root.txp-action(1); } }
+            Button { text: Strings.txp-mode4; enabled: root.txp-enabled; clicked => { root.txp-action(2); } }
         }
         Label { text: Strings.overlay-help; wrap: word-wrap; }
     }
