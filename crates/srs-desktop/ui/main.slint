@@ -778,6 +778,8 @@ export component OverlayWindow inherits Window {
     in property<bool> txp-enabled;
     /// 0 = power, 1 = ident, 2 = mode 4 (toggle semantics applied app-side).
     callback txp-action(int);
+    /// Mode-code steppers (0 = Mode 1, 1 = Mode 2, 2 = Mode 3; ±1).
+    callback txp-step(int, int);
     callback ptt-changed(bool);
     VerticalLayout {
         padding: 8px; spacing: 4px;
@@ -891,6 +893,18 @@ export component OverlayWindow inherits Window {
             Button { text: Strings.txp-power; enabled: root.txp-enabled; clicked => { root.txp-action(0); } }
             Button { text: Strings.txp-ident; enabled: root.txp-enabled; clicked => { root.txp-action(1); } }
             Button { text: Strings.txp-mode4; enabled: root.txp-enabled; clicked => { root.txp-action(2); } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Label { text: "M1"; color: Theme.muted; vertical-alignment: center; }
+            Button { text: "−"; min-width: 22px; enabled: root.txp-enabled; clicked => { root.txp-step(0, -1); } }
+            Button { text: "+"; min-width: 22px; enabled: root.txp-enabled; clicked => { root.txp-step(0, 1); } }
+            Label { text: "M2"; color: Theme.muted; vertical-alignment: center; }
+            Button { text: "−"; min-width: 22px; enabled: root.txp-enabled; clicked => { root.txp-step(1, -1); } }
+            Button { text: "+"; min-width: 22px; enabled: root.txp-enabled; clicked => { root.txp-step(1, 1); } }
+            Label { text: "M3"; color: Theme.muted; vertical-alignment: center; }
+            Button { text: "−"; min-width: 22px; enabled: root.txp-enabled; clicked => { root.txp-step(2, -1); } }
+            Button { text: "+"; min-width: 22px; enabled: root.txp-enabled; clicked => { root.txp-step(2, 1); } }
         }
         Label { text: Strings.overlay-help; wrap: word-wrap; }
     }
