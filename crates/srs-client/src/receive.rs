@@ -10,7 +10,9 @@ use srs_audio::{
     OUTPUT_SAMPLES,
     jitter::{FrameKind, JitterBuffer, Push},
 };
-use srs_core::{ReceiveRadio, Reception, blocks_while_transmitting, match_radio};
+use srs_core::{
+    ReceiveRadio, Reception, blocks_while_transmitting, frequency_matches, match_radio,
+};
 use srs_protocol::voice::{ClientId, Frequency, Modulation};
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
@@ -89,6 +91,11 @@ pub(crate) struct Policy {
     /// `no_audio_effects` stamped (upstream leaves their flag unset
     /// otherwise, even for global frequencies).
     pub(crate) radio_effect_override: bool,
+    /// Server `RETRANSMISSION_NODE_LIMIT` hop ceiling for relaying
+    /// received packets onwards (0 when absent; radios only carry
+    /// their retransmit flag into a policy when the live session
+    /// allowed it, matching the existing edit-path gating).
+    pub(crate) retransmit_node_limit: i64,
 }
 
 /// One roster speaker's LOS inputs: validated position when known and
@@ -144,6 +151,7 @@ impl Session {
                     guard_hz: radio.guard_hz,
                     modulation: radio.modulation,
                     encryption_key: radio.encryption_key,
+                    retransmit: radio.retransmit,
                     intercom_unit_id: radio.intercom_unit_id,
                     model: radio.model.clone(),
                 }
@@ -160,6 +168,7 @@ impl Session {
                 false,
             )?,
             radio_effect_override: Self::setting_bool_in(settings, "RADIO_EFFECT_OVERRIDE", false)?,
+            retransmit_node_limit: Self::retransmit_limit(settings)?.unwrap_or(0),
         }))
     }
 }
@@ -410,6 +419,75 @@ fn noise_sample(state: &mut u64) -> i16 {
     z ^= z >> 31;
     (((z >> 40) & 0x1FFF) as i32 - 4096) as i16
 }
+/// Build a retransmission-node relay packet for one received packet,
+/// upstream `UDPClientAudioProcessor.RetransmitAudio` at `d01f540c`
+/// (GPLv3): when a decryptable (or unencrypted) segment arrives on a
+/// non-guard, non-global-close retransmit radio, re-emit the same
+/// encoded audio under our own identity on every other retransmit
+/// radio whose frequency does not close-match a receiving segment
+/// (loop prevention), with the hop count incremented (wrapping, as
+/// upstream's byte cast) and the original packet number/sender kept.
+/// Own packets and packets already past the server hop limit never
+/// relay. Returns the encoded datagram for `send_relay`.
+fn build_relay(
+    policy: &Policy,
+    own_id: &ClientId,
+    packet: &ReceivedVoice,
+    routes: &[Reception],
+) -> Option<Vec<u8>> {
+    if packet.client_id == *own_id {
+        return None;
+    }
+    if policy.retransmit_node_limit < i64::from(packet.retransmission_count) {
+        return None;
+    }
+    let receiving: Vec<&Reception> = routes
+        .iter()
+        .filter(|route| {
+            let radio = &policy.radios[route.radio];
+            (route.decryptable || !route.encrypted)
+                && radio.retransmit
+                && !route.secondary
+                && !policy
+                    .global
+                    .iter()
+                    .any(|&g| frequency_matches(radio.frequency_hz, g))
+        })
+        .collect();
+    if receiving.is_empty() {
+        return None;
+    }
+    let outgoing: Vec<Frequency> = policy
+        .radios
+        .iter()
+        .filter(|radio| {
+            radio.retransmit
+                && radio.modulation != Modulation::DISABLED
+                && receiving.iter().all(|route| {
+                    !frequency_matches(radio.frequency_hz, policy.radios[route.radio].frequency_hz)
+                })
+        })
+        .map(|radio| Frequency {
+            hz: radio.frequency_hz,
+            modulation: radio.modulation,
+            encryption: radio.encryption_key.unwrap_or(0),
+        })
+        .collect();
+    if outgoing.is_empty() {
+        return None;
+    }
+    srs_protocol::voice::VoicePacket {
+        audio: &packet.audio,
+        frequencies: outgoing,
+        unit_id: policy.unit,
+        packet_number: packet.packet_number,
+        retransmission_count: packet.retransmission_count.wrapping_add(1),
+        original_client_id: packet.original_client_id,
+        client_id: *own_id,
+    }
+    .encode()
+    .ok()
+}
 /// Indices of the receptions that actually contribute to a mix tick,
 /// upstream `ClientEffectsPipeline.ProcessSegments` at `d01f540c`
 /// (GPLv3): with IRL interference on, FM segments without
@@ -653,6 +731,10 @@ pub(crate) struct ReceiveState {
     los_speakers: std::collections::HashMap<ClientId, LosEntry>,
     effects: RadioEffects,
     smoothed: Option<[SmoothedLevel; RADIO_COUNT]>,
+    /// Encoded relay packet waiting for the async sender (built in
+    /// `buffer_voice`, drained via `take_relay`); cleared with the
+    /// streams on authorization-epoch boundaries.
+    pending_relay: Option<Vec<u8>>,
 }
 impl Default for ReceiveState {
     fn default() -> Self {
@@ -670,6 +752,7 @@ impl Default for ReceiveState {
             los_speakers: std::collections::HashMap::new(),
             effects: RadioEffects::default(),
             smoothed: None,
+            pending_relay: None,
         }
     }
 }
@@ -678,6 +761,7 @@ impl ReceiveState {
         self.streams.clear();
         self.stamp = None;
         self.smoothed = None;
+        self.pending_relay = None;
     }
 }
 impl VoiceConnection {
@@ -1038,6 +1122,10 @@ impl VoiceConnection {
         if routes.is_empty() {
             return Ok(QueueOutcome::Ineligible);
         }
+        // Retransmission-node relay is decided from every matched
+        // route (before interference truncation below); the encoded
+        // packet waits in `pending_relay` for the async sender.
+        self.receive.pending_relay = build_relay(&policy, &self.id, packet, &routes);
         // Upstream queues only the priority winner unless
         // IRL_RADIO_RX_INTERFERENCE duplicates the packet onto every
         // matched radio (`UDPClientAudioProcessor` at d01f540c).
@@ -1101,6 +1189,14 @@ impl VoiceConnection {
             Push::Late => QueueOutcome::Late,
         })
     }
+    /// Take a relay packet built by the last `buffer_voice` call, if
+    /// that packet qualified as a retransmission node (see
+    /// `build_relay`). The caller hands it to `send_relay` promptly;
+    /// a newer buffered packet replaces an untaken relay.
+    pub fn take_relay(&mut self) -> Option<Vec<u8>> {
+        self.receive.pending_relay.take()
+    }
+
     /// Poll at this deadline alongside `next_event`; both APIs are caller-driven.
     pub fn audio_deadline(&mut self) -> Result<Option<Instant>, VoiceError> {
         self.sync_receive()?;

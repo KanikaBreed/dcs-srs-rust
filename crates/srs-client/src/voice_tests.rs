@@ -33,6 +33,7 @@ fn authorization() -> Authorization {
         distance_enabled: false,
         irl_rx_interference: false,
         radio_effect_override: false,
+        retransmit_node_limit: 0,
     }));
     auth
 }
@@ -604,6 +605,83 @@ async fn irl_interference_duplicates_am_and_captures_fm() {
         0,
         "radio 3 still captured out"
     );
+}
+
+#[tokio::test]
+async fn retransmit_relay_reemits_on_other_retransmit_radios() {
+    use crate::receive::QueueOutcome;
+    let (mut voice, server, _peer, auth, _live) = registered().await;
+    tokio::time::pause();
+    let speaker_b = ClientId::from_bytes(b"BBBBBBBBBBBBBBBBBBBBBB").unwrap();
+    update_policy(&auth, |p| {
+        p.retransmit_node_limit = 3;
+        p.radios[1].retransmit = true;
+        p.radios[2] = srs_core::ReceiveRadio {
+            frequency_hz: 252_000_000.0,
+            encryption_key: Some(7),
+            modulation: Modulation::AM,
+            retransmit: true,
+            ..srs_core::ReceiveRadio::default()
+        };
+    });
+    // Decryptable packet on retransmit radio 1 relays onto radio 2:
+    // same audio/number/original sender, own client id, hop +1.
+    let packet = audio_packet(&voice, 1);
+    assert!(matches!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Queued | QueueOutcome::Resynchronized
+    ));
+    let relay = voice.take_relay().expect("relay built");
+    let decoded = srs_protocol::voice::VoicePacket::decode(&relay).unwrap();
+    assert_eq!(decoded.frequencies.len(), 1);
+    assert_eq!(decoded.frequencies[0].hz, 252_000_000.0);
+    assert_eq!(decoded.frequencies[0].modulation, Modulation::AM);
+    assert_eq!(decoded.frequencies[0].encryption, 7);
+    assert_eq!(decoded.packet_number, 1);
+    assert_eq!(decoded.retransmission_count, 1);
+    assert_eq!(decoded.original_client_id, speaker_b);
+    assert_eq!(decoded.client_id, voice.id);
+    assert_eq!(decoded.audio, packet.audio.as_slice());
+    assert!(voice.take_relay().is_none(), "relay taken once");
+    // The async sender delivers it to the bound server socket.
+    voice.send_relay(&relay).await;
+    let mut buf = [0u8; 8192];
+    let (n, _) = timeout(Duration::from_secs(2), server.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    let sent = srs_protocol::voice::VoicePacket::decode(&buf[..n]).unwrap();
+    assert_eq!(sent.client_id, voice.id);
+    assert_eq!(sent.retransmission_count, 1);
+    // Hop limit: count 4 > limit 3 never relays (audio still queues).
+    let mut packet = audio_packet(&voice, 2);
+    packet.retransmission_count = 4;
+    voice.buffer_voice(&packet).unwrap();
+    assert!(voice.take_relay().is_none(), "past hop limit");
+    // Own packets never relay.
+    let mut packet = audio_packet(&voice, 3);
+    packet.client_id = voice.id;
+    voice.buffer_voice(&packet).unwrap();
+    assert!(voice.take_relay().is_none(), "own packet");
+    // Receiving radio without the retransmit role never relays.
+    update_policy(&auth, |p| p.radios[1].retransmit = false);
+    let packet = audio_packet(&voice, 4);
+    voice.buffer_voice(&packet).unwrap();
+    assert!(voice.take_relay().is_none(), "receiver not a relay radio");
+    // Wrong-key reception never relays (decryptable gate).
+    update_policy(&auth, |p| p.radios[1].retransmit = true);
+    let mut packet = audio_packet(&voice, 5);
+    packet.frequencies[0].encryption = 8;
+    voice.buffer_voice(&packet).unwrap();
+    assert!(voice.take_relay().is_none(), "undecryptable");
+    // Guard (secondary) reception never relays.
+    update_policy(&auth, |p| {
+        p.radios[1].frequency_hz = 305_000_000.0;
+        p.radios[1].guard_hz = 251_000_000.0;
+    });
+    let packet = audio_packet(&voice, 6);
+    voice.buffer_voice(&packet).unwrap();
+    assert!(voice.take_relay().is_none(), "secondary reception");
 }
 
 #[tokio::test]

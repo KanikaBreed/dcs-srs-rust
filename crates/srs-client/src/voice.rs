@@ -301,6 +301,37 @@ impl VoiceConnection {
         Ok(sequence)
     }
 
+    /// Best-effort send of one encoded retransmission-relay datagram
+    /// (from `take_relay`). Like upstream's relay send, failures are
+    /// dropped silently: a lost relay only loses that hop, while
+    /// session death still surfaces through `check` on the next
+    /// worker iteration. No PTT state is touched.
+    pub async fn send_relay(&mut self, packet: &[u8]) {
+        if packet.is_empty() {
+            return;
+        }
+        if self.check().is_err() {
+            self.close();
+            return;
+        }
+        let Some(socket) = self.socket.as_ref() else {
+            return;
+        };
+        // No authorization-change arm: `check()` above already
+        // validated the session, and a still-unobserved authorization
+        // notification must not spuriously cancel the relay (the
+        // packet was built under the policy current at receipt).
+        tokio::select! {
+            biased;
+            _ = self.control_alive.changed() => {},
+            _ = sleep_until(self.last_received + VOICE_TIMEOUT) => {},
+            _ = tokio::time::sleep(SEND_DEADLINE) => {},
+            result = socket.send(packet) => {
+                let _ = result;
+            }
+        };
+    }
+
     /// Cancellation-safe read: callers may select this against input events.
     /// Keep polling for 15-second keepalives; any valid datagram from the connected
     /// server resets the 42-second deadline. No automatic socket restart.
