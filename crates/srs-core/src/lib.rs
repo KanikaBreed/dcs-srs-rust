@@ -20,6 +20,11 @@ pub struct ReceiveRadio {
     /// Cockpit model name (effects preset selection only; never sent
     /// on the voice wire by this struct's consumer).
     pub model: String,
+    /// Simultaneous-transmission membership (local TX list policy;
+    /// matching ignores it like upstream).
+    pub simul: bool,
+    /// Receive-only: excluded from transmission lists.
+    pub rx_only: bool,
 }
 
 impl Default for ReceiveRadio {
@@ -32,6 +37,8 @@ impl Default for ReceiveRadio {
             retransmit: false,
             intercom_unit_id: 0,
             model: String::new(),
+            simul: false,
+            rx_only: false,
         }
     }
 }

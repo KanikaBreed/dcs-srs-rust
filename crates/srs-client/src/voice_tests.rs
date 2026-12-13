@@ -685,6 +685,58 @@ async fn retransmit_relay_reemits_on_other_retransmit_radios() {
 }
 
 #[tokio::test]
+async fn simultaneous_press_sends_one_packet_on_all_slots() {
+    let (mut voice, server, _peer, auth, _live) = registered().await;
+    auth.send_modify(|auth| {
+        auth.revision += 1;
+        auth.channels[2] = Some(Channel {
+            frequency: Frequency {
+                hz: 252_000_000.0,
+                modulation: Modulation::AM,
+                encryption: 7,
+            },
+            unit_id: 100_000_001,
+        });
+        let policy = std::sync::Arc::make_mut(auth.receive.as_mut().unwrap());
+        policy.radios[2] = srs_core::ReceiveRadio {
+            frequency_hz: 252_000_000.0,
+            encryption_key: Some(7),
+            modulation: Modulation::AM,
+            simul: true,
+            ..srs_core::ReceiveRadio::default()
+        };
+    });
+    // Toggle off: selected only. On: selected + simul members.
+    assert_eq!(voice.transmit_slots(1, false), vec![1]);
+    assert_eq!(voice.transmit_slots(1, true), vec![1, 2]);
+    voice
+        .press_ptt_many(&voice.transmit_slots(1, true))
+        .unwrap();
+    assert!(voice.is_transmitting());
+    assert_eq!(voice.transmitting_radio(), Some(1), "primary is selected");
+    voice.send_frame(&[1, 2]).await.unwrap();
+    let mut bytes = [0; 8192];
+    let (n, _) = server.recv_from(&mut bytes).await.unwrap();
+    let packet = VoicePacket::decode(&bytes[..n]).unwrap();
+    assert_eq!(packet.frequencies.len(), 2, "one packet, two segments");
+    assert_eq!(packet.frequencies[0].hz, 251_000_000.0);
+    assert_eq!(packet.frequencies[1].hz, 252_000_000.0);
+    // Receive-only selected radio drops out; simul members remain.
+    auth.send_modify(|auth| {
+        auth.revision += 1;
+        let policy = std::sync::Arc::make_mut(auth.receive.as_mut().unwrap());
+        policy.radios[1].rx_only = true;
+    });
+    assert_eq!(voice.transmit_slots(1, true), vec![2]);
+    // Duplicates collapse; release clears everything.
+    voice.press_ptt_many(&[2, 2]).unwrap();
+    assert_eq!(voice.transmitting_radio(), Some(2));
+    voice.release_ptt();
+    assert!(!voice.is_transmitting());
+    assert_eq!(voice.transmitting_radio(), None);
+}
+
+#[tokio::test]
 async fn los_and_distance_gate_and_scale_matched_audio() {
     use crate::receive::{LosEntry, LosState, QueueOutcome};
     let (mut voice, _server, _peer, auth, _live) = registered().await;

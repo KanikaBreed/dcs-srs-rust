@@ -299,6 +299,7 @@ struct DriveWatches {
     ambient: watch::Receiver<input::AmbientNoise>,
     ambient_speakers: watch::Receiver<Vec<(srs_protocol::voice::ClientId, f32)>>,
     hot_mic: watch::Receiver<bool>,
+    simultaneous: watch::Receiver<bool>,
 }
 
 struct Worker<'a> {
@@ -311,6 +312,9 @@ struct Worker<'a> {
     /// True while the current transmission permit was started by VOX (the
     /// hold timer, not a manual intent, ends it).
     vox_tx: bool,
+    /// Slots the current transmission actually sends on (selected
+    /// first, then simul members when the toggle is on).
+    tx_slots: Vec<usize>,
     /// Local cue-tone edge detection and pending synthesized samples.
     /// Survives `release()` flushes (TX end tones play after release)
     /// but is cleared on authorization-epoch changes.
@@ -379,6 +383,7 @@ impl Worker<'_> {
         self.permit = None;
         self.vox_permit = None;
         self.vox_tx = false;
+        self.tx_slots.clear();
         if let Some(voice) = &mut self.voice {
             voice.release_ptt();
         }
@@ -417,6 +422,7 @@ impl Worker<'_> {
             mut ambient,
             mut ambient_speakers,
             mut hot_mic,
+            mut simultaneous,
         } = watches;
         let capture_signal = self.capture.stop_signal();
         let playback_signal = self.playback.stop_signal();
@@ -495,6 +501,7 @@ impl Worker<'_> {
                 self.playback.flush()?;
             }
             let hot_mic_on = *hot_mic.borrow_and_update();
+            let simultaneous_on = *simultaneous.borrow_and_update();
             let latest_vox = *vox.borrow_and_update();
             if latest_vox != vox_settings {
                 vox_settings = latest_vox;
@@ -597,15 +604,29 @@ impl Worker<'_> {
                 generation = intent.generation;
                 self.release()?;
                 if let Some((radio, _)) = intent.held.filter(|(_, until)| *until > now) {
-                    self.voice
-                        .as_mut()
-                        .ok_or(VoiceError::NotReady)?
-                        .press_ptt(radio)?;
-                    self.stats.transmitting_radio = Some(radio as u8);
-                    self.permit = Some(self.capture.begin(now.into_std())?);
-                    encoder.reset()?;
-                    self.stats.phase = Phase::Transmitting;
-                    self.publish();
+                    let voice = self.voice.as_mut().ok_or(VoiceError::NotReady)?;
+                    let slots = voice.transmit_slots(radio, simultaneous_on);
+                    if slots.is_empty() {
+                        // Receive-only (or simul-only with an
+                        // untransmittable selection): no transmission,
+                        // no session error. Authorized-but-unusable
+                        // selections keep the historical error path.
+                        if !voice
+                            .radio_tx_flags(radio)
+                            .is_some_and(|(_, rx_only)| rx_only)
+                        {
+                            voice.press_ptt(radio)?;
+                        }
+                    } else {
+                        voice.press_ptt_many(&slots)?;
+                        self.tx_slots = slots;
+                        self.stats.transmitting_radio =
+                            self.tx_slots.first().map(|slot| *slot as u8);
+                        self.permit = Some(self.capture.begin(now.into_std())?);
+                        encoder.reset()?;
+                        self.stats.phase = Phase::Transmitting;
+                        self.publish();
+                    }
                 }
             }
             // Manual transmissions end with their intent lease; VOX
@@ -648,8 +669,14 @@ impl Worker<'_> {
                             &mut samples,
                             f64::from(master_levels.mic_percent) / 100.0 * gate,
                         );
-                        let tx_slot = self.stats.transmitting_radio.unwrap_or(selected as u8);
-                        self.tap_own_tx(&samples, tx_slot);
+                        if self.tx_slots.is_empty() {
+                            let tx_slot = self.stats.transmitting_radio.unwrap_or(selected as u8);
+                            self.tap_own_tx(&samples, tx_slot);
+                        } else {
+                            for slot in &self.tx_slots.clone() {
+                                self.tap_own_tx(&samples, *slot as u8);
+                            }
+                        }
                         let n = encoder.encode(&samples, &mut encoded)?;
                         self.capture
                             .validate_frame(&frame, Instant::now().into_std())?;
@@ -727,23 +754,41 @@ impl Worker<'_> {
                         .as_ref()
                         .and_then(|voice| voice.radio_info(0))
                         .map(|(modulation, _)| modulation);
-                    if let Some(target) = vox_target(
+                    let target = vox_target(
                         hot_mic_on,
                         vox_settings.enabled,
                         intent.selected,
                         intent.held.is_some(),
                         slot0_modulation,
-                    ) && self
-                        .voice
-                        .as_mut()
-                        .ok_or(VoiceError::NotReady)?
-                        .press_ptt(target)
-                        .is_ok()
+                    );
+                    // Hot-mic retargeting stays intercom-only
+                    // (upstream early return); other triggers use
+                    // the simultaneous slot list.
+                    let slots: Vec<usize> = match target {
+                        Some(0) if hot_mic_on && intent.selected != 0 => vec![0],
+                        Some(selected) => self
+                            .voice
+                            .as_ref()
+                            .map(|voice| voice.transmit_slots(selected, simultaneous_on))
+                            .unwrap_or_default(),
+                        None => Vec::new(),
+                    };
+                    if !slots.is_empty()
+                        && self
+                            .voice
+                            .as_mut()
+                            .ok_or(VoiceError::NotReady)?
+                            .press_ptt_many(&slots)
+                            .is_ok()
                     {
                         self.vox_permit = None;
                         self.permit = Some(self.capture.begin(now.into_std())?);
-                        self.stats.transmitting_radio = Some(target as u8);
-                        self.tap_own_tx(&samples, target as u8);
+                        self.tx_slots = slots;
+                        self.stats.transmitting_radio =
+                            self.tx_slots.first().map(|slot| *slot as u8);
+                        for slot in &self.tx_slots.clone() {
+                            self.tap_own_tx(&samples, *slot as u8);
+                        }
                         self.vox_tx = true;
                         vox_until = now + Duration::from_millis(u64::from(vox_settings.hold_ms));
                         self.stats.phase = Phase::Transmitting;
@@ -1139,6 +1184,7 @@ pub async fn run_with_views(
         permit: None,
         vox_permit: None,
         vox_tx: false,
+        tx_slots: Vec::new(),
         tone_engine: tones::ToneEngine::new(input::ToneSettings::default()),
         recording_writer: None,
         recording_allowed: Vec::new(),
@@ -1166,11 +1212,12 @@ pub async fn run_with_views(
         ambient_speakers,
         hot_mic,
         own_ambient,
+        simultaneous,
     ) = inputs;
     tokio::select! {
         biased;
         result = pump(session, sender, updates, radios, details, dcs_name, own_ambient) => { result?; Err(VoiceError::ControlDisconnected.into()) },
-        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed, ambient, ambient_speakers, hot_mic }) => result,
+        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed, ambient, ambient_speakers, hot_mic, simultaneous }) => result,
     }
 }
 

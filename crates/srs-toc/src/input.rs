@@ -334,6 +334,7 @@ pub struct Controller {
     ambient_speakers: watch::Sender<Vec<(srs_protocol::voice::ClientId, f32)>>,
     hot_mic: watch::Sender<bool>,
     own_ambient: watch::Sender<Option<srs_client::AmbientState>>,
+    simultaneous: watch::Sender<bool>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -352,6 +353,7 @@ pub struct InputEvents(
     pub(crate) watch::Receiver<Vec<(srs_protocol::voice::ClientId, f32)>>,
     pub(crate) watch::Receiver<bool>,
     pub(crate) watch::Receiver<Option<srs_client::AmbientState>>,
+    pub(crate) watch::Receiver<bool>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -374,6 +376,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (ambient_speakers, ambient_speakers_rx) = watch::channel(Vec::new());
     let (hot_mic, hot_mic_rx) = watch::channel(false);
     let (own_ambient, own_ambient_rx) = watch::channel(None);
+    let (simultaneous, simultaneous_rx) = watch::channel(false);
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -394,6 +397,7 @@ pub fn controls() -> (Controller, InputEvents) {
             ambient_speakers,
             hot_mic,
             own_ambient,
+            simultaneous,
         },
         InputEvents(
             receiver,
@@ -412,6 +416,7 @@ pub fn controls() -> (Controller, InputEvents) {
             ambient_speakers_rx,
             hot_mic_rx,
             own_ambient_rx,
+            simultaneous_rx,
         ),
     )
 }
@@ -453,6 +458,15 @@ impl Controller {
     /// the session client state; invalid values are ignored there.
     pub fn set_own_ambient(&mut self, ambient: Option<srs_client::AmbientState>) {
         self.own_ambient.send_replace(ambient);
+    }
+
+    /// Latest global simultaneous-transmission toggle (Lua
+    /// `simultaneousTransmission` resolution; forced false when
+    /// the cockpit link is stale or absent). When on, PTT also
+    /// transmits on every simul-flagged radio (see
+    /// `VoiceConnection::transmit_slots`).
+    pub fn set_simultaneous(&mut self, on: bool) {
+        self.simultaneous.send_replace(on);
     }
 
     /// Latest local cue-tone settings. Receive-only: never retunes,

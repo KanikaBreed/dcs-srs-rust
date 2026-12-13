@@ -65,6 +65,12 @@ pub struct CockpitState {
     /// (`ambient`), echoed to peers in our client state like
     /// upstream; `None` when Lua reports no usable ambient.
     pub ambient: Option<Ambient>,
+    /// Effective global simultaneous-transmission toggle:
+    /// upstream sets it (under EXTERNAL_DCS_CONTROL) when any
+    /// Lua-reported radio carries `simul`. Under internal SRS
+    /// control there is no AWACS panel modeled here, so it stays
+    /// off and Lua `simul` flags are dropped (documented).
+    pub simultaneous_transmission: bool,
 }
 
 /// Cockpit ambient level/type (upstream `Ambient` on
@@ -92,6 +98,8 @@ struct PlayerRadioInfo {
     capabilities: Option<CapabilitiesIn>,
     #[serde(default)]
     ambient: Option<AmbientIn>,
+    #[serde(default, rename = "simultaneousTransmissionControl")]
+    simultaneous_transmission_control: Option<i64>,
 }
 #[derive(Deserialize)]
 struct AmbientIn {
@@ -221,6 +229,18 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
         let candidate = [lat_lng.lat?, lat_lng.lng?, lat_lng.alt.unwrap_or(0.0)];
         srs_core::position_valid(candidate).then_some(candidate)
     });
+    // Simultaneous toggle resolution mirrors upstream
+    // DCSRadioSyncHandler: only EXTERNAL_DCS_CONTROL (0, the
+    // default) copies Lua simul flags and derives the global
+    // toggle from any flagged radio; internal control keeps
+    // simul off here (no AWACS panel is modeled standalone).
+    let external_simul = info.simultaneous_transmission_control.unwrap_or(0) == 0;
+    let simultaneous_transmission = external_simul && info.radios.iter().any(|radio| radio.simul);
+    if !external_simul {
+        for radio in &mut radios {
+            radio.simul = false;
+        }
+    }
     let ambient = info.ambient.and_then(|ambient| {
         let vol = ambient.vol.filter(|v| v.is_finite())?;
         Some(Ambient {
@@ -236,6 +256,7 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
         intercom_hot_mic: info.capabilities.is_some_and(|c| c.intercom_hot_mic),
         position,
         ambient,
+        simultaneous_transmission,
     })
 }
 
@@ -629,6 +650,31 @@ mod tests {
         let bare = br#"{"radios":[]}"#;
         let state = parse_player_radio_info(bare).unwrap();
         assert!(!state.intercom_hot_mic, "no capabilities block stays off");
+    }
+
+    #[test]
+    fn resolves_simultaneous_toggle_from_control_and_flags() {
+        // Default control (absent = EXTERNAL_DCS_CONTROL 0): any
+        // flagged radio turns the global toggle on, flags copied.
+        let external = br#"{"radios":[{"freq":251000000,"modulation":0,"simul":true}]}"#;
+        let state = parse_player_radio_info(external).unwrap();
+        assert!(state.simultaneous_transmission);
+        assert!(state.radios[0].simul);
+        // Explicit external control, no flagged radios: off.
+        let external_off =
+            br#"{"radios":[{"freq":251000000,"modulation":0}],"simultaneousTransmissionControl":0}"#;
+        let state = parse_player_radio_info(external_off).unwrap();
+        assert!(!state.simultaneous_transmission);
+        // Internal SRS controls (1): toggle off, Lua simul dropped.
+        let internal = br#"{"radios":[{"freq":251000000,"modulation":0,"simul":true}],"simultaneousTransmissionControl":1}"#;
+        let state = parse_player_radio_info(internal).unwrap();
+        assert!(!state.simultaneous_transmission);
+        assert!(!state.radios[0].simul, "internal control drops Lua simul");
+        // Unknown control values behave as internal (upstream enum
+        // comparison is exact).
+        let unknown = br#"{"radios":[{"freq":251000000,"modulation":0,"simul":true}],"simultaneousTransmissionControl":7}"#;
+        let state = parse_player_radio_info(unknown).unwrap();
+        assert!(!state.simultaneous_transmission);
     }
 
     #[test]

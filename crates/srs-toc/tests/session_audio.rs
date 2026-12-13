@@ -48,12 +48,15 @@ impl Harness {
         Self::with_channels(held_before_ready, 1).await
     }
     async fn with_intercom(held_before_ready: bool) -> Self {
-        Self::build(held_before_ready, 1, true).await
+        Self::build(held_before_ready, 1, true, false).await
+    }
+    async fn with_simul(held_before_ready: bool) -> Self {
+        Self::build(held_before_ready, 1, false, true).await
     }
     async fn with_channels(held_before_ready: bool, channels: u16) -> Self {
-        Self::build(held_before_ready, channels, false).await
+        Self::build(held_before_ready, channels, false, false).await
     }
-    async fn build(held_before_ready: bool, channels: u16, intercom: bool) -> Self {
+    async fn build(held_before_ready: bool, channels: u16, intercom: bool, simul: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let udp = UdpSocket::bind(address).await.unwrap();
@@ -79,6 +82,11 @@ impl Harness {
             radios[1] = Radio::tuned(251e6, Modulation::AM);
             if intercom {
                 radios[0] = Radio::tuned(30e6, Modulation::INTERCOM);
+            }
+            if simul {
+                let mut radio2 = Radio::tuned(252e6, Modulation::AM);
+                radio2.simul = true;
+                radios[2] = radio2;
             }
             s.set_radios(radios).await.unwrap();
             s
@@ -962,6 +970,36 @@ async fn hot_mic_transmits_on_intercom_when_voice_detected() {
     h.feed(8).await;
     sleep(Duration::from_millis(100)).await;
     assert!(h.udp.try_recv_from(&mut byte).is_err());
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn simultaneous_toggle_sends_one_packet_on_selected_and_simul_radios() {
+    let mut h = Harness::with_simul(false).await;
+    let owner = h.owner.as_mut().unwrap();
+    owner.set_selected(1);
+    owner.set_simultaneous(true);
+    h.press().await;
+    h.feed(4).await;
+    let packet = h.packet().await;
+    let wire = VoicePacket::decode(&packet).unwrap();
+    assert_eq!(wire.frequencies.len(), 2, "selected + simul member");
+    assert_eq!(wire.frequencies[0].hz, 251e6, "selected first");
+    assert_eq!(wire.frequencies[1].hz, 252e6, "then simul radio");
+    h.phase(Phase::Transmitting).await;
+    assert_eq!(h.status.borrow().transmitting_radio, Some(1));
+    h.owner.as_mut().unwrap().release().unwrap();
+    h.phase(Phase::Receiving).await;
+    // Toggle off: single-frequency transmission resumes.
+    h.owner.as_mut().unwrap().set_simultaneous(false);
+    h.press().await;
+    h.feed(4).await;
+    let packet = h.packet().await;
+    let wire = VoicePacket::decode(&packet).unwrap();
+    assert_eq!(wire.frequencies.len(), 1);
+    assert_eq!(wire.frequencies[0].hz, 251e6);
+    h.owner.as_mut().unwrap().release().unwrap();
+    h.phase(Phase::Receiving).await;
     h.stop().await;
 }
 
