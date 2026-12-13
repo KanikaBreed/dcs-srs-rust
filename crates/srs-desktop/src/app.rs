@@ -956,12 +956,15 @@ impl App {
     }
 
     fn edit_pan(&mut self, ui: &MainWindow, pan: i32) {
+        self.edit_pan_slot(ui, ui.get_selected() as usize, pan);
+    }
+    fn edit_pan_slot(&mut self, ui: &MainWindow, slot: usize, pan: i32) {
         self.invalidate(ui);
         if self.pending.is_some() || (self.handle.is_some() && !ui.get_ready()) {
             return;
         }
         let pan = pan.clamp(-100, 100) as i16;
-        let Some(level) = self.monitor.get_mut(ui.get_selected() as usize) else {
+        let Some(level) = self.monitor.get_mut(slot) else {
             return;
         };
         *level = level.with_pan(pan);
@@ -969,7 +972,9 @@ impl App {
             handle.monitor.send_replace(self.monitor);
         }
         self.refresh_rows(ui);
-        ui.set_pan(f32::from(pan));
+        if slot == ui.get_selected() as usize {
+            ui.set_pan(f32::from(pan));
+        }
     }
 
     fn publish(&self, ui: &MainWindow) {
@@ -1857,6 +1862,9 @@ impl App {
                     }
                     .into(),
                 );
+                if let Some(level) = self.monitor.get(ui.get_selected() as usize) {
+                    overlay.set_pan_value(f32::from(level.pan()));
+                }
             }
             overlay.set_selected(ui.get_selected());
             overlay.set_radios(rows(&self.radios, &self.monitor, &self.rx_active));
@@ -2106,6 +2114,15 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_tune_slot(move |slot, code| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.radio_button_on(&main, slot, code);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_pan_changed(move |pan| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.edit_pan(&main, pan);
                 }
             });
         }
