@@ -129,6 +129,10 @@ struct CockpitRadio {
     enc_key: Option<u32>,
     #[serde(default)]
     retransmit: bool,
+    #[serde(default)]
+    simul: bool,
+    #[serde(default, rename = "rxOnly")]
+    rx_only: bool,
     #[serde(default, rename = "IntercomUnitId")]
     intercom_unit_id: Option<u32>,
     #[serde(default)]
@@ -182,6 +186,8 @@ fn convert_radio(raw: &CockpitRadio) -> Radio {
         modulation,
         encryption_key,
         retransmit: raw.retransmit,
+        simul: raw.simul,
+        rx_only: raw.rx_only,
         intercom_unit_id: raw.intercom_unit_id.unwrap_or(0),
         name: clean_label(raw.name.clone()),
         model: clean_label(raw.model.clone()),
@@ -600,7 +606,7 @@ mod tests {
                 {"freq": 252000000, "modulation": 9, "secFreq": 1},
                 {"freq": 0, "modulation": 0},
                 {"freq": 305000000, "modulation": 1, "enc": false, "encKey": 0,
-                 "retransmit": true, "IntercomUnitId": 100000042}
+                 "retransmit": true, "simul": true, "rxOnly": true, "IntercomUnitId": 100000042}
             ],
             "selected": 2,
             "unitId": 100000001,
@@ -682,6 +688,8 @@ mod tests {
         assert_eq!(fm.modulation, Modulation::FM);
         assert_eq!(fm.encryption_key, None);
         assert!(fm.retransmit);
+        assert!(fm.simul, "Lua simul flag parsed");
+        assert!(fm.rx_only, "Lua rxOnly flag parsed");
         assert_eq!(fm.intercom_unit_id, 100_000_042);
         // Trailing slots pad disabled.
         assert_eq!(state.radios[10].modulation, Modulation::DISABLED);
