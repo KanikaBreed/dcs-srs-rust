@@ -50,6 +50,18 @@ pub struct SessionDetails {
     /// Per-speaker cockpit ambient volumes (0..1) from roster
     /// metadata, for synthesized ambient noise. Internal only.
     pub ambient_vols: Vec<(String, f32)>,
+    /// Per-speaker advertised radios (frequency, modulation, model
+    /// name) from roster metadata, for sender-model effects preset
+    /// selection. Internal only — never displayed.
+    pub sender_models: Vec<(String, Vec<SenderRadio>)>,
+}
+
+/// One roster-advertised radio of a peer client.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SenderRadio {
+    pub frequency_hz: f64,
+    pub modulation: srs_protocol::voice::Modulation,
+    pub model: String,
 }
 fn ambient_vols(
     peers: &std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
@@ -64,6 +76,51 @@ fn ambient_vols(
                 .and_then(serde_json::Value::as_f64)
                 .filter(|vol| vol.is_finite())?;
             Some((id.clone(), vol.clamp(0.0, 1.0) as f32))
+        })
+        .collect()
+}
+/// Advertised per-peer radios (frequency/modulation/model) for
+/// sender-model effects selection. Bounds mirror the roster caps:
+/// at most DISPLAY_CLIENT_LIMIT peers, 11 radios each, finite
+/// positive frequencies only; model names are display-sanitized.
+fn sender_models(
+    peers: &std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
+) -> Vec<(String, Vec<SenderRadio>)> {
+    peers
+        .iter()
+        .take(DISPLAY_CLIENT_LIMIT)
+        .filter_map(|(id, peer)| {
+            let radios = peer
+                .get("RadioInfo")
+                .and_then(|info| info.get("radios"))
+                .and_then(serde_json::Value::as_array)?;
+            let models: Vec<SenderRadio> = radios
+                .iter()
+                .take(11)
+                .filter_map(|radio| {
+                    let frequency_hz = radio
+                        .get("freq")
+                        .and_then(serde_json::Value::as_f64)
+                        .filter(|hz| hz.is_finite() && *hz > 0.0)?;
+                    let modulation = radio
+                        .get("modulation")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|value| u8::try_from(value).ok())
+                        .map(srs_protocol::voice::Modulation)?;
+                    let model = display_name(
+                        radio
+                            .get("Model")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default(),
+                    );
+                    Some(SenderRadio {
+                        frequency_hz,
+                        modulation,
+                        model,
+                    })
+                })
+                .collect();
+            (!models.is_empty()).then(|| (id.clone(), models))
         })
         .collect()
 }
@@ -220,6 +277,7 @@ impl SessionDetails {
                 .collect(),
             record_allowed: record_allowed_ids(session.clients()),
             ambient_vols: ambient_vols(session.clients()),
+            sender_models: sender_models(session.clients()),
         }
     }
 }
@@ -263,6 +321,40 @@ mod tests {
             "SHOW_TUNED_COUNT=false zeroes every count"
         );
     }
+    #[test]
+    fn sender_models_extract_advertised_radios() {
+        let mut peers = std::collections::BTreeMap::new();
+        peers.insert(
+            "AAAAAAAAAAAAAAAAAAAAAA".to_string(),
+            serde_json::json!({
+                "RadioInfo": {"radios": [
+                    {"freq": 251000000.0, "modulation": 1, "Model": "arc210"},
+                    {"freq": -5.0, "modulation": 0, "Model": "bogus"},
+                    {"freq": 252000000.0, "modulation": 0},
+                ]}
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        peers.insert(
+            "BBBBBBBBBBBBBBBBBBBBBB".to_string(),
+            serde_json::json!({"Name": "NoRadios"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let models = sender_models(&peers);
+        assert_eq!(models.len(), 1, "only peers with usable radios listed");
+        let (id, radios) = &models[0];
+        assert_eq!(id, "AAAAAAAAAAAAAAAAAAAAAA");
+        assert_eq!(radios.len(), 2, "non-finite/negative freq dropped");
+        assert_eq!(radios[0].frequency_hz, 251_000_000.0);
+        assert_eq!(radios[0].modulation, srs_protocol::voice::Modulation(1));
+        assert_eq!(radios[0].model, "arc210");
+        assert_eq!(radios[1].model, "", "missing model stays empty");
+    }
+
     #[test]
     fn peer_positions_validate_roster_coordinates() {
         let valid =
