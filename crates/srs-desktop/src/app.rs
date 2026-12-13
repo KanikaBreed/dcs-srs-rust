@@ -435,6 +435,10 @@ impl App {
                 let value = ui.get_joystick_modifier_button().clamp(0, 128);
                 if value == 0 { 255 } else { (value - 1) as u8 }
             },
+            joystick_axis: {
+                let value = ui.get_joystick_axis().clamp(0, 32);
+                if value == 0 { 255 } else { (value - 1) as u8 }
+            },
             mic_gain: Self::gain_percent(ui.get_mic_gain()),
             output_gain: Self::gain_percent(ui.get_output_gain()),
             balance: ui.get_balance().round().clamp(-100.0, 100.0) as i16,
@@ -501,6 +505,8 @@ impl App {
                 if u32::from(controls.joystick_button) >= device.buttons
                     || (controls.joystick_modifier_button != 255
                         && u32::from(controls.joystick_modifier_button) >= device.buttons)
+                    || (controls.joystick_axis != 255
+                        && u32::from(controls.joystick_axis) >= device.axes)
                 {
                     ui.set_background_state(6);
                     return;
@@ -510,6 +516,8 @@ impl App {
                     button: u32::from(controls.joystick_button),
                     modifier: (controls.joystick_modifier_button != 255)
                         .then(|| u32::from(controls.joystick_modifier_button)),
+                    axis: (controls.joystick_axis != 255)
+                        .then(|| u32::from(controls.joystick_axis)),
                 }
             }
             2 => srs_input::Mode::ScanJoysticks,
@@ -1368,6 +1376,11 @@ impl App {
                         0
                     } else {
                         i32::from(prefs.joystick_modifier_button) + 1
+                    });
+                    ui.set_joystick_axis(if prefs.joystick_axis == 255 {
+                        0
+                    } else {
+                        i32::from(prefs.joystick_axis) + 1
                     });
                     ui.set_mic_gain(f32::from(prefs.mic_gain));
                     ui.set_output_gain(f32::from(prefs.output_gain));

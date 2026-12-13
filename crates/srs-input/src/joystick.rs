@@ -28,6 +28,7 @@ impl Context {
                     guid: device.guid().to_string(),
                     name: crate::clean(&device.name()),
                     buttons: device.num_buttons().min(128),
+                    axes: device.num_axes().min(128),
                 });
             }
         }
@@ -44,12 +45,14 @@ pub(crate) async fn run(
     instance: u32,
     button: u32,
     modifier: Option<u32>,
+    axis: Option<u32>,
     publisher: &mut Publisher,
 ) -> Result<(), State> {
     let context = context(slot)?;
     let device = context.open(instance)?;
     if button >= device.num_buttons()
         || modifier.is_some_and(|modifier| modifier >= device.num_buttons())
+        || axis.is_some_and(|axis| axis >= device.num_axes())
     {
         return Err(State::Failed);
     }
@@ -58,7 +61,16 @@ pub(crate) async fn run(
         if !device.connected() {
             return Err(State::Disconnected);
         }
-        let held = device.button(button).map_err(|_| State::Disconnected)?;
+        let button_held = device.button(button).map_err(|_| State::Disconnected)?;
+        let axis_held = axis.is_some_and(|axis| {
+            // SDL axes report i16 (-32768..=32767); +0.5 ≈ 16383.
+            device
+                .axis(axis)
+                .map_err(|_| State::Disconnected)
+                .unwrap_or(0)
+                > 16383
+        });
+        let held = button_held || axis_held;
         let intercom = modifier.is_some_and(|modifier| {
             device
                 .button(modifier)
