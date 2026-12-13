@@ -760,6 +760,8 @@ export component OverlayWindow inherits Window {
     callback apply-freq(string);
     in-out property<string> guard-text;
     callback apply-guard(string);
+    in-out property<float> pan-value;
+    callback pan-changed(int);
     in-out property<string> preset-name;
     callback save-preset(string);
     in property<[string]> presets;
@@ -824,6 +826,14 @@ export component OverlayWindow inherits Window {
                 Button { text: Strings.enc-dec; clicked => { root.tune(4); } }
                 Label { text: root.radios[root.selected - 1].key == "" ? Strings.overlay-key-off : root.radios[root.selected - 1].key; color: Theme.text; vertical-alignment: center; }
                 Button { text: Strings.enc-inc; clicked => { root.tune(5); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Label { text: Strings.pan; vertical-alignment: center; }
+                Slider { minimum: -100; maximum: 100; step: 1; value <=> root.pan-value; accessible-label: Strings.pan; horizontal-stretch: 1;
+                    changed(value) => { root.pan-changed(round(value)); }
+                }
+                Label { text: Strings.pan-name(root.pan-value); vertical-alignment: center; }
             }
         }
         Rectangle {
