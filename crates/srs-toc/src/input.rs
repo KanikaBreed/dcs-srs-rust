@@ -346,6 +346,7 @@ pub struct Controller {
         )>,
     >,
     transponder: watch::Sender<Option<srs_client::TransponderState>>,
+    intercom_channel: watch::Sender<Option<u32>>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -372,6 +373,7 @@ pub struct InputEvents(
         )>,
     >,
     pub(crate) watch::Receiver<Option<srs_client::TransponderState>>,
+    pub(crate) watch::Receiver<Option<u32>>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -397,6 +399,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (simultaneous, simultaneous_rx) = watch::channel(false);
     let (sender_models, sender_models_rx) = watch::channel(Vec::new());
     let (transponder, transponder_rx) = watch::channel(None);
+    let (intercom_channel, intercom_channel_rx) = watch::channel(None);
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -420,6 +423,7 @@ pub fn controls() -> (Controller, InputEvents) {
             simultaneous,
             sender_models,
             transponder,
+            intercom_channel,
         },
         InputEvents(
             receiver,
@@ -441,6 +445,7 @@ pub fn controls() -> (Controller, InputEvents) {
             simultaneous_rx,
             sender_models_rx,
             transponder_rx,
+            intercom_channel_rx,
         ),
     )
 }
@@ -549,6 +554,14 @@ impl Controller {
     /// caller; applied to the session identity by the pump).
     pub fn set_dcs_name(&mut self, name: Option<String>) {
         self.dcs_name.send_replace(name);
+    }
+    /// Latest intercom (SUIT/SATCOM) seat channel requested via the
+    /// 9040 command listener (already gated on a current DCS link
+    /// whose Lua unit id is at/above the intercom offset, upstream
+    /// `RadioHelper.SetIntercom` at d01f540c); applied to the
+    /// session identity by the pump.
+    pub fn set_intercom_channel(&mut self, channel: Option<u32>) {
+        self.intercom_channel.send_replace(channel);
     }
     /// Latest synthesized ambient-noise settings.
     pub fn set_ambient_noise(&mut self, settings: AmbientNoise) {

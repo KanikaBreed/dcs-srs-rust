@@ -8,6 +8,9 @@ use crate::Error;
 
 pub const RADIO_COUNT: usize = srs_core::MAX_RECEIVE_RADIOS;
 pub const EAM_UNIT_ID: u32 = 100_000_001;
+/// Upstream `DCSPlayerRadioInfo.UnitIdOffset` (d01f540c): intercom
+/// (SUIT/SATCOM) seats live at offset + channel number.
+pub const INTERCOM_UNIT_ID_OFFSET: u32 = 100_000_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Coalition {
@@ -55,6 +58,21 @@ impl Identity {
             return Err(Error::InvalidIdentity);
         }
         self.callsign = name.to_owned();
+        Ok(())
+    }
+
+    /// Retarget the advertised unit id to an intercom (SUIT/SATCOM)
+    /// seat: upstream `RadioHelper.SetIntercom` sets
+    /// `unitId = UnitIdOffset + chan` (d01f540c). Checked arithmetic;
+    /// the result must still satisfy identity validation (channel 0
+    /// would land below `EAM_UNIT_ID` and is rejected, keeping the
+    /// previous unit id).
+    pub fn set_intercom_channel(&mut self, channel: u32) -> Result<(), Error> {
+        let unit_id = INTERCOM_UNIT_ID_OFFSET
+            .checked_add(channel)
+            .filter(|unit_id| *unit_id >= EAM_UNIT_ID)
+            .ok_or(Error::InvalidIdentity)?;
+        self.unit_id = unit_id;
         Ok(())
     }
 
@@ -248,7 +266,10 @@ pub(crate) fn client_wire(
 
 #[cfg(test)]
 mod tests {
-    use super::{AmbientState, Identity, TransponderState, client_wire, disabled_radios};
+    use super::{
+        AmbientState, EAM_UNIT_ID, INTERCOM_UNIT_ID_OFFSET, Identity, TransponderState,
+        client_wire, disabled_radios,
+    };
     use srs_protocol::voice::ClientId;
 
     #[test]
@@ -318,5 +339,21 @@ mod tests {
             );
             assert_eq!(identity.callsign, "Viper 1-1", "unchanged on rejection");
         }
+    }
+
+    #[test]
+    fn set_intercom_channel_retargets_unit_id_above_offset() {
+        let mut identity = Identity::new(
+            ClientId::from_bytes(b"AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
+            "Old",
+        );
+        assert_eq!(identity.unit_id, EAM_UNIT_ID);
+        assert!(identity.set_intercom_channel(42).is_ok());
+        assert_eq!(identity.unit_id, INTERCOM_UNIT_ID_OFFSET + 42);
+        // Channel 0 lands below the EAM floor; overflow is rejected
+        // too. Both keep the previous unit id.
+        assert!(identity.set_intercom_channel(0).is_err());
+        assert!(identity.set_intercom_channel(u32::MAX).is_err());
+        assert_eq!(identity.unit_id, INTERCOM_UNIT_ID_OFFSET + 42);
     }
 }

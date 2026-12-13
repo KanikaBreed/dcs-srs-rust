@@ -1676,6 +1676,8 @@ impl App {
             &self.monitor,
             false,
             Some(state),
+            false,
+            None,
         ) && let Some(handle) = &self.handle
         {
             handle.transponder.send_replace(Some(next));
@@ -1709,6 +1711,8 @@ impl App {
             &self.monitor,
             false,
             Some(state),
+            false,
+            None,
         ) && let Some(handle) = &self.handle
         {
             handle.transponder.send_replace(Some(next));

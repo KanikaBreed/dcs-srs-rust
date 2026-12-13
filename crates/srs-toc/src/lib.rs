@@ -1142,6 +1142,7 @@ async fn pump(
     mut names: watch::Receiver<Option<String>>,
     mut own_ambient: watch::Receiver<Option<srs_client::AmbientState>>,
     mut transponder: watch::Receiver<Option<srs_client::TransponderState>>,
+    mut intercom_channel: watch::Receiver<Option<u32>>,
 ) -> Result<(), Error> {
     loop {
         if names.has_changed().unwrap_or(false)
@@ -1164,6 +1165,15 @@ async fn pump(
             // `None` (stale cockpit link) resets to silent.
             let value = own_ambient.borrow_and_update().clone();
             let _ = session.set_ambient(value);
+        }
+        if intercom_channel.has_changed().unwrap_or(false)
+            && let Some(channel) = *intercom_channel.borrow_and_update()
+        {
+            // Invalid channels (0/overflow) keep the previous unit
+            // id; valid ones ride the next periodic client refresh
+            // or radio update. `None` (no request yet / cleared)
+            // leaves the identity unchanged.
+            let _ = session.set_intercom_channel(channel);
         }
         let event = session
             .next_event_with_updates(&mut updates)
@@ -1277,10 +1287,11 @@ pub async fn run_with_views(
         simultaneous,
         sender_models,
         transponder,
+        intercom_channel,
     ) = inputs;
     tokio::select! {
         biased;
-        result = pump(session, sender, updates, radios, details, dcs_name, own_ambient, transponder) => { result?; Err(VoiceError::ControlDisconnected.into()) },
+        result = pump(session, sender, updates, radios, details, dcs_name, own_ambient, transponder, intercom_channel) => { result?; Err(VoiceError::ControlDisconnected.into()) },
         result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed, ambient, ambient_speakers, hot_mic, simultaneous, sender_models }) => result,
     }
 }
