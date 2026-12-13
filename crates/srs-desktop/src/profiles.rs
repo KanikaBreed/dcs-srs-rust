@@ -73,6 +73,10 @@ struct PresetRadio {
     key: Option<u8>,
     volume: u8,
     muted: bool,
+    /// Simultaneous-transmission member flag (local-only).
+    simul: bool,
+    /// Receive-only flag (local-only).
+    rx_only: bool,
 }
 impl From<LegacyRoutingRadio> for PresetRadio {
     fn from(old: LegacyRoutingRadio) -> Self {
@@ -85,6 +89,8 @@ impl From<LegacyRoutingRadio> for PresetRadio {
             key: old.key,
             volume: old.volume,
             muted: old.muted,
+            simul: false,
+            rx_only: false,
         }
     }
 }
@@ -97,6 +103,50 @@ struct LegacyRoutingPreset {
 }
 impl From<LegacyRoutingPreset> for Preset {
     fn from(old: LegacyRoutingPreset) -> Self {
+        Self {
+            name: old.name,
+            selected: old.selected,
+            radios: old.radios.map(Into::into),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyPresetRadioV3 {
+    pan: i16,
+    name: String,
+    frequency_hz: f64,
+    guard_hz: f64,
+    mode: Mode,
+    key: Option<u8>,
+    volume: u8,
+    muted: bool,
+}
+impl From<LegacyPresetRadioV3> for PresetRadio {
+    fn from(old: LegacyPresetRadioV3) -> Self {
+        Self {
+            pan: old.pan,
+            name: old.name,
+            frequency_hz: old.frequency_hz,
+            guard_hz: old.guard_hz,
+            mode: old.mode,
+            key: old.key,
+            volume: old.volume,
+            muted: old.muted,
+            simul: false,
+            rx_only: false,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyPresetV3 {
+    name: String,
+    selected: usize,
+    radios: [LegacyPresetRadioV3; 10],
+}
+impl From<LegacyPresetV3> for Preset {
+    fn from(old: LegacyPresetV3) -> Self {
         Self {
             name: old.name,
             selected: old.selected,
@@ -393,6 +443,8 @@ impl Preset {
                     key: r.encryption_key,
                     volume: monitor[index + 1].percent(),
                     muted: monitor[index + 1].muted(),
+                    simul: r.simul,
+                    rx_only: r.rx_only,
                 }
             }),
         };
@@ -446,6 +498,8 @@ impl Preset {
                     Mode::Fm => Modulation::FM,
                 },
                 encryption_key: r.key,
+                simul: r.simul,
+                rx_only: r.rx_only,
                 ..Radio::default()
             };
         }
@@ -609,6 +663,8 @@ impl From<LegacyMonitorPreset> for Preset {
                 key: r.key,
                 volume: r.volume,
                 muted: r.muted,
+                simul: false,
+                rx_only: false,
                 pan: 0,
             }),
         }
@@ -1872,6 +1928,8 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                             key: r.key,
                             volume: 100,
                             muted: false,
+                            simul: false,
+                            rx_only: false,
                         }),
                     })
                     .collect(),
@@ -2243,6 +2301,13 @@ struct Bundle {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LegacyBundleV3 {
+    format: String,
+    version: u32,
+    presets: Vec<LegacyPresetV3>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LegacyBundle {
     format: String,
     version: u32,
@@ -2272,7 +2337,7 @@ fn import_presets(path: &Path, mut data: Data) -> Result<Data, StoreError> {
             }
             Bundle {
                 format: old.format,
-                version: 3,
+                version: 4,
                 presets: old.presets.into_iter().map(Into::into).collect(),
             }
         }
@@ -2284,14 +2349,26 @@ fn import_presets(path: &Path, mut data: Data) -> Result<Data, StoreError> {
             }
             Bundle {
                 format: old.format,
-                version: 3,
+                version: 4,
                 presets: old.presets.into_iter().map(Into::into).collect(),
             }
         }
-        3 => serde_json::from_slice(&bytes).map_err(|_| StoreError::Invalid)?,
+        3 => {
+            let old: LegacyBundleV3 =
+                serde_json::from_slice(&bytes).map_err(|_| StoreError::Invalid)?;
+            if old.version != 3 {
+                return Err(StoreError::Invalid);
+            }
+            Bundle {
+                format: old.format,
+                version: 4,
+                presets: old.presets.into_iter().map(Into::into).collect(),
+            }
+        }
+        4 => serde_json::from_slice(&bytes).map_err(|_| StoreError::Invalid)?,
         _ => return Err(StoreError::Invalid),
     };
-    if bundle.format != BUNDLE_FORMAT || bundle.version != 3 {
+    if bundle.format != BUNDLE_FORMAT || bundle.version != 4 {
         return Err(StoreError::Invalid);
     }
     let incoming = Data {
@@ -2329,7 +2406,7 @@ fn export_presets(path: &Path, data: &Data) -> Result<(), StoreError> {
     }
     let bytes = serde_json::to_vec_pretty(&Bundle {
         format: BUNDLE_FORMAT.into(),
-        version: 3,
+        version: 4,
         presets: data.presets.clone(),
     })
     .map_err(|_| StoreError::Invalid)?;
@@ -2513,6 +2590,8 @@ mod tests {
         for radio in value["presets"][0]["radios"].as_array_mut().unwrap() {
             let radio = radio.as_object_mut().unwrap();
             radio.remove("pan");
+            radio.remove("simul");
+            radio.remove("rx_only");
             radio.insert("routing".into(), "both".into());
         }
     }
@@ -2520,6 +2599,16 @@ mod tests {
     fn v2_migration_preserves_radios_and_adds_explicit_saved_ptt_binding() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 2.into();
+        for radio in old["presets"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .flat_map(|preset| preset["radios"].as_array_mut().unwrap().iter_mut())
+        {
+            let radio = radio.as_object_mut().unwrap();
+            radio.remove("simul");
+            radio.remove("rx_only");
+        }
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
         }
@@ -2571,7 +2660,10 @@ mod tests {
         legacy["version"] = 3.into();
         legacy["preferences"] = serde_json::json!({"ptt_key": 12});
         for radio in legacy["presets"][0]["radios"].as_array_mut().unwrap() {
-            radio.as_object_mut().unwrap().remove("pan");
+            let radio = radio.as_object_mut().unwrap();
+            radio.remove("pan");
+            radio.remove("simul");
+            radio.remove("rx_only");
         }
         let migrated = decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
         assert_eq!(migrated.preferences.ptt_key, 12);
@@ -2589,7 +2681,10 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         bundle["version"] = 1.into();
         for radio in bundle["presets"][0]["radios"].as_array_mut().unwrap() {
-            radio.as_object_mut().unwrap().remove("pan");
+            let radio = radio.as_object_mut().unwrap();
+            radio.remove("pan");
+            radio.remove("simul");
+            radio.remove("rx_only");
         }
         std::fs::write(&path, serde_json::to_vec(&bundle).unwrap()).unwrap();
         let migrated = import_presets(&path, Data::default()).unwrap();
@@ -2611,6 +2706,33 @@ mod tests {
             Err(StoreError::Invalid)
         );
     }
+    #[test]
+    fn bundle_v3_import_migrates_with_simul_and_rx_only_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("presets-v3.json");
+        let data = example();
+        export_presets(&path, &data).unwrap();
+        let mut bundle: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(bundle["version"], 4, "export writes bundle v4");
+        bundle["version"] = 3.into();
+        for radio in bundle["presets"][0]["radios"].as_array_mut().unwrap() {
+            let radio = radio.as_object_mut().unwrap();
+            radio.remove("simul");
+            radio.remove("rx_only");
+        }
+        std::fs::write(&path, serde_json::to_vec(&bundle).unwrap()).unwrap();
+        let imported = import_presets(&path, Data::default()).unwrap();
+        assert_eq!(imported.presets, data.presets, "v3 bundle migrates cleanly");
+        assert!(
+            imported.presets[0]
+                .radios
+                .iter()
+                .all(|r| !r.simul && !r.rx_only),
+            "flags default off after migration"
+        );
+    }
+
     #[test]
     fn preset_transfer_omits_connections_and_never_overwrites_files_or_name_conflicts() {
         let dir = tempfile::tempdir().unwrap();
@@ -2774,6 +2896,16 @@ mod tests {
         let path = dir.path().join("profiles.json");
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 1.into();
+        for radio in old["presets"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .flat_map(|preset| preset["radios"].as_array_mut().unwrap().iter_mut())
+        {
+            let radio = radio.as_object_mut().unwrap();
+            radio.remove("simul");
+            radio.remove("rx_only");
+        }
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
         }
@@ -2840,6 +2972,16 @@ mod tests {
     fn v5_migrates_to_v6_with_default_master_gains() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 5.into();
+        for radio in old["presets"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .flat_map(|preset| preset["radios"].as_array_mut().unwrap().iter_mut())
+        {
+            let radio = radio.as_object_mut().unwrap();
+            radio.remove("simul");
+            radio.remove("rx_only");
+        }
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
         }
@@ -2890,6 +3032,16 @@ mod tests {
     fn v6_migrates_to_v7_with_default_vox_and_preserved_gains() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 6.into();
+        for radio in old["presets"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .flat_map(|preset| preset["radios"].as_array_mut().unwrap().iter_mut())
+        {
+            let radio = radio.as_object_mut().unwrap();
+            radio.remove("simul");
+            radio.remove("rx_only");
+        }
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
         }
@@ -2942,6 +3094,16 @@ mod tests {
     fn v7_migrates_to_v8_with_default_dsp_and_preserved_vox() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 7.into();
+        for radio in old["presets"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .flat_map(|preset| preset["radios"].as_array_mut().unwrap().iter_mut())
+        {
+            let radio = radio.as_object_mut().unwrap();
+            radio.remove("simul");
+            radio.remove("rx_only");
+        }
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
         }
@@ -2996,6 +3158,16 @@ mod tests {
     fn v8_migrates_to_v9_with_preset_allowed_and_preserved_dsp() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 8.into();
+        for radio in old["presets"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .flat_map(|preset| preset["radios"].as_array_mut().unwrap().iter_mut())
+        {
+            let radio = radio.as_object_mut().unwrap();
+            radio.remove("simul");
+            radio.remove("rx_only");
+        }
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
         }
@@ -3046,6 +3218,16 @@ mod tests {
     fn v9_migrates_to_v10_mapping_routing_to_pan() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 9.into();
+        for radio in old["presets"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .flat_map(|preset| preset["radios"].as_array_mut().unwrap().iter_mut())
+        {
+            let radio = radio.as_object_mut().unwrap();
+            radio.remove("simul");
+            radio.remove("rx_only");
+        }
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
         }

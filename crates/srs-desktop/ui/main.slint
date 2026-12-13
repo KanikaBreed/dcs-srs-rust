@@ -47,6 +47,8 @@ export component MainWindow inherits Window {
     in-out property<float> volume: 100;
     in-out property<bool> muted;
     in-out property<float> pan;
+    in-out property<bool> simul;
+    in-out property<bool> rx-only;
     in-out property<string> frequency: "251.000";
     in-out property<string> guard;
     in-out property<string> key;
@@ -362,6 +364,14 @@ export component MainWindow inherits Window {
                         }
                         Label { text: Strings.pan-help; wrap: word-wrap; }
                         Label { text: Strings.monitor-help; wrap: word-wrap; }
+                        HorizontalLayout { spacing: 12px;
+                            CheckBox { text: Strings.simul; checked <=> root.simul; enabled: root.can-edit;
+                                toggled => { root.edit-radio(5); }
+                            }
+                            CheckBox { text: Strings.rx-only; checked <=> root.rx-only; enabled: root.can-edit;
+                                toggled => { root.edit-radio(6); }
+                            }
+                        }
                     }
                     HorizontalLayout { spacing: 12px;
                         LineEdit { text <=> root.radio-name; placeholder-text: Strings.radio-name; accessible-label: Strings.radio-name; enabled: root.can-edit; }

@@ -26,6 +26,17 @@ pub enum RadioChange {
     Disable {
         slot: usize,
     },
+    /// Set the local simultaneous-transmission flag (consumed by
+    /// the TX engine when the global toggle is on).
+    Simul {
+        slot: usize,
+        simul: bool,
+    },
+    /// Set the local receive-only flag (excluded from TX lists).
+    RxOnly {
+        slot: usize,
+        rx_only: bool,
+    },
 }
 pub struct RadioSnapshot {
     pub radios: [Radio; RADIO_COUNT],
@@ -101,7 +112,9 @@ impl RadioEdit {
                     RadioChange::Tune { slot, .. }
                     | RadioChange::Guard { slot, .. }
                     | RadioChange::Key { slot, .. }
-                    | RadioChange::Disable { slot } => slot,
+                    | RadioChange::Disable { slot }
+                    | RadioChange::Simul { slot, .. }
+                    | RadioChange::RxOnly { slot, .. } => slot,
                 };
                 let radio = radios.get_mut(slot).ok_or(Error::InvalidRadio)?;
                 match change {
@@ -112,6 +125,8 @@ impl RadioEdit {
                     RadioChange::Guard { hz, .. } => radio.guard_hz = hz,
                     RadioChange::Key { key, .. } => radio.encryption_key = key,
                     RadioChange::Disable { .. } => *radio = Radio::default(),
+                    RadioChange::Simul { simul, .. } => radio.simul = simul,
+                    RadioChange::RxOnly { rx_only, .. } => radio.rx_only = rx_only,
                 }
                 radios
             }

@@ -78,6 +78,13 @@ pub struct Radio {
     pub modulation: Modulation,
     pub encryption_key: Option<u8>,
     pub retransmit: bool,
+    /// Simultaneous-transmission flag (upstream `DCSRadio.simul`):
+    /// when the global simultaneous toggle is on, this radio also
+    /// transmits on PTT. Local-only state; never serialized.
+    pub simul: bool,
+    /// Receive-only flag (upstream `DCSRadio.rxOnly`): excluded
+    /// from transmission lists. Local-only; never serialized.
+    pub rx_only: bool,
     pub intercom_unit_id: u32,
     pub name: String,
     pub model: String,
@@ -91,6 +98,8 @@ impl Default for Radio {
             modulation: Modulation::DISABLED,
             encryption_key: None,
             retransmit: false,
+            simul: false,
+            rx_only: false,
             intercom_unit_id: 0,
             name: String::new(),
             model: String::new(),
