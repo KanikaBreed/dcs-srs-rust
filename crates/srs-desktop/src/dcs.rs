@@ -305,6 +305,8 @@ pub(crate) enum CommandAction {
         monitor: Option<srs_client::receive::Monitor>,
     },
     Select(usize),
+    /// Set the global simultaneous-transmission toggle.
+    Simultaneous(bool),
 }
 
 fn tunable(radio: &Radio) -> bool {
@@ -318,17 +320,28 @@ fn in_band(hz: f64) -> bool {
 }
 
 /// Translate one parsed command against current radios/monitor.
-/// Unsupported commands (channel presets, transponder, simultaneous,
-/// intercom channel, unknown) return `None` and are ignored, as are
+/// Unsupported commands (channel presets, transponder, intercom
+/// channel, unknown) return `None` and are ignored, as are
 /// out-of-range slots/frequencies — the session edit path revalidates
 /// everything downstream regardless.
 pub(crate) fn translate_command(
     command: &srs_dcs::InterfaceCommand,
     radios: &[Radio; srs_client::RADIO_COUNT],
     monitor: &srs_client::receive::Monitor,
+    simultaneous: bool,
 ) -> Option<CommandAction> {
     use srs_client::commands::{RadioChange, RadioEdit};
     use srs_dcs::UdpCommand;
+    // Global simultaneous commands carry no slot.
+    match command.command {
+        UdpCommand::GlobalSimultaneous => {
+            return Some(CommandAction::Simultaneous(command.enabled));
+        }
+        UdpCommand::ToggleGlobalSimultaneous => {
+            return Some(CommandAction::Simultaneous(!simultaneous));
+        }
+        _ => {}
+    }
     let slot = usize::try_from(command.radio_id).ok()?;
     if !(1..srs_client::RADIO_COUNT).contains(&slot) {
         return None;
@@ -415,6 +428,20 @@ pub(crate) fn translate_command(
             })
         }
         UdpCommand::ActiveRadio => Some(CommandAction::Select(slot)),
+        UdpCommand::Simultaneous => Some(edit(
+            RadioChange::Simul {
+                slot,
+                simul: command.enabled,
+            },
+            None,
+        )),
+        UdpCommand::ToggleSimultaneous => Some(edit(
+            RadioChange::Simul {
+                slot,
+                simul: !radio.simul,
+            },
+            None,
+        )),
         _ => None,
     }
 }
@@ -431,6 +458,7 @@ pub async fn command_listener(
     radios: watch::Receiver<[Radio; srs_client::RADIO_COUNT]>,
     monitor: watch::Receiver<srs_client::receive::Monitor>,
     selected: watch::Sender<Option<usize>>,
+    simultaneous: watch::Sender<bool>,
 ) {
     let mut buffer = vec![0u8; srs_dcs::MAX_DATAGRAM_BYTES + 1024];
     let mut next_id = COMMAND_EDIT_BASE;
@@ -449,11 +477,19 @@ pub async fn command_listener(
                 let action = {
                     let radios_now = radios.borrow();
                     let monitor_now = monitor.borrow();
-                    translate_command(&command, &radios_now, &monitor_now)
+                    translate_command(
+                        &command,
+                        &radios_now,
+                        &monitor_now,
+                        *simultaneous.borrow(),
+                    )
                 };
                 match action {
                     Some(CommandAction::Select(slot)) => {
                         selected.send_replace(Some(slot));
+                    }
+                    Some(CommandAction::Simultaneous(on)) => {
+                        simultaneous.send_replace(on);
                     }
                     Some(CommandAction::Edit { change, monitor }) => {
                         let edit = Edit {
@@ -908,6 +944,7 @@ mod tests {
         let (radios_tx, radios_rx) = watch::channel(radios);
         let (monitor_tx, monitor_rx) = watch::channel(srs_client::receive::DEFAULT_MONITOR);
         let (selected_tx, mut selected_rx) = watch::channel(None);
+        let (simultaneous_tx, mut simultaneous_rx) = watch::channel(false);
         let task = tokio::spawn(command_listener(
             socket,
             stop_rx,
@@ -915,6 +952,7 @@ mod tests {
             radios_rx,
             monitor_rx,
             selected_tx,
+            simultaneous_tx,
         ));
         drop(radios_tx);
         drop(monitor_tx);
@@ -992,6 +1030,56 @@ mod tests {
         })
         .await;
         assert!(selected.is_ok());
+        // Global simultaneous set/toggle drive the toggle watch
+        // (no slot required).
+        send!(r#"{"RadioId":0,"Command":17,"Enabled":true}"#);
+        let on = timeout(Duration::from_secs(2), async {
+            loop {
+                if *simultaneous_rx.borrow() {
+                    break;
+                }
+                simultaneous_rx.changed().await.unwrap();
+            }
+        })
+        .await;
+        assert!(on.is_ok(), "global simultaneous set publishes on");
+        send!(r#"{"RadioId":0,"Command":16}"#);
+        let off = timeout(Duration::from_secs(2), async {
+            loop {
+                if !*simultaneous_rx.borrow() {
+                    break;
+                }
+                simultaneous_rx.changed().await.unwrap();
+            }
+        })
+        .await;
+        assert!(off.is_ok(), "global simultaneous toggle publishes off");
+        // Per-radio simultaneous set/toggle ride ordinary edits.
+        send!(r#"{"RadioId":2,"Command":19,"Enabled":true}"#);
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            edit.change
+                == RadioEdit::Change(RadioChange::Simul {
+                    slot: 2,
+                    simul: true,
+                })
+        );
+        send!(r#"{"RadioId":2,"Command":18}"#);
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            edit.change
+                == RadioEdit::Change(RadioChange::Simul {
+                    slot: 2,
+                    simul: true,
+                }),
+            "toggle reads current watch radios (still unflagged)"
+        );
         // Out-of-range slot and frequency are ignored.
         send!(r#"{"RadioId":99,"Command":12,"Frequency":100}"#);
         send!(r#"{"RadioId":2,"Command":12,"Frequency":0.0001}"#);
