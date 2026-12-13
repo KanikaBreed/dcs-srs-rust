@@ -751,6 +751,8 @@ export component OverlayWindow inherits Window {
     callback toggle-mute(int);
     /// Slot volume step (slot, up).
     callback step-volume(int, bool);
+    /// Slot modulation toggle AM↔FM.
+    callback toggle-modulation(int);
     callback ptt-changed(bool);
     VerticalLayout {
         padding: 8px; spacing: 4px;
@@ -771,6 +773,7 @@ export component OverlayWindow inherits Window {
                 Rectangle { horizontal-stretch: 1; }
                 if radio.enabled: HorizontalLayout {
                     spacing: 4px;
+                    Button { text: radio.mode; min-width: 30px; clicked => { root.toggle-modulation(idx + 1); } }
                     Button { text: "−"; min-width: 22px; clicked => { root.tune-slot(idx + 1, 0); } }
                     Button { text: "+"; min-width: 22px; clicked => { root.tune-slot(idx + 1, 1); } }
                     Button { text: "G"; min-width: 22px; clicked => { root.tune-slot(idx + 1, 2); } }
