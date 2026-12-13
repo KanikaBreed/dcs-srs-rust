@@ -31,6 +31,8 @@ fn authorization() -> Authorization {
         global: vec![],
         los_enabled: false,
         distance_enabled: false,
+        irl_rx_interference: false,
+        radio_effect_override: false,
     }));
     auth
 }
@@ -500,6 +502,108 @@ async fn wrong_key_plays_noise_and_clear_segment_wins_priority() {
         voice.buffer_voice(&packet).unwrap(),
         QueueOutcome::Queued | QueueOutcome::Resynchronized
     ));
+}
+
+#[tokio::test]
+async fn irl_interference_duplicates_am_and_captures_fm() {
+    use crate::receive::QueueOutcome;
+    let (mut voice, _server, _peer, auth, _live) = registered().await;
+    tokio::time::pause();
+    let mut pcm = [0; srs_audio::OUTPUT_SAMPLES];
+    let rms = |samples: &[i16]| {
+        (samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
+    };
+    let segment = |hz, modulation| Frequency {
+        hz,
+        modulation,
+        encryption: 7,
+    };
+    update_policy(&auth, |p| {
+        p.radios[2] = srs_core::ReceiveRadio {
+            frequency_hz: 252_000_000.0,
+            encryption_key: Some(7),
+            modulation: Modulation::AM,
+            ..srs_core::ReceiveRadio::default()
+        };
+        p.irl_rx_interference = true;
+    });
+    // AM duplication: both matched segments play, doubling level.
+    let mut packet = audio_packet(&voice, 1);
+    packet.frequencies = vec![
+        segment(251_000_000.0, Modulation::AM),
+        segment(252_000_000.0, Modulation::AM),
+    ];
+    assert!(matches!(
+        voice.buffer_voice(&packet).unwrap(),
+        QueueOutcome::Queued | QueueOutcome::Resynchronized
+    ));
+    tokio::time::advance(Duration::from_millis(80)).await;
+    let mix = voice.poll_mix(&mut pcm).unwrap();
+    assert_eq!(mix.speakers, 1, "one sender frame");
+    assert_eq!(mix.audible_speakers, 2, "both AM segments audible");
+    assert_ne!(mix.received_radios & (1 << 1), 0);
+    assert_ne!(mix.received_radios & (1 << 2), 0);
+    let duplicated_rms = rms(&pcm);
+    // Interference off: only the priority winner plays (radio 1,
+    // the selected radio), at single level.
+    update_policy(&auth, |p| p.irl_rx_interference = false);
+    let mut packet = audio_packet(&voice, 2);
+    packet.frequencies = vec![
+        segment(251_000_000.0, Modulation::AM),
+        segment(252_000_000.0, Modulation::AM),
+    ];
+    voice.buffer_voice(&packet).unwrap();
+    tokio::time::advance(Duration::from_millis(80)).await;
+    let mix = voice.poll_mix(&mut pcm).unwrap();
+    assert_eq!(mix.audible_speakers, 1);
+    assert_eq!(mix.received_radios, 1 << 1);
+    let single_rms = rms(&pcm);
+    assert!(
+        duplicated_rms > single_rms * 1.7,
+        "duplicated {duplicated_rms} vs single {single_rms}"
+    );
+    // FM capture: with interference on, two FM segments collapse to
+    // the captured one (equal powers → first in priority order,
+    // radio 2 here since neither is the selected radio).
+    update_policy(&auth, |p| {
+        p.irl_rx_interference = true;
+        p.radios[2].modulation = Modulation::FM;
+        p.radios[3] = srs_core::ReceiveRadio {
+            frequency_hz: 253_000_000.0,
+            encryption_key: Some(7),
+            modulation: Modulation::FM,
+            ..srs_core::ReceiveRadio::default()
+        };
+    });
+    let mut packet = audio_packet(&voice, 3);
+    packet.frequencies = vec![
+        segment(252_000_000.0, Modulation::FM),
+        segment(253_000_000.0, Modulation::FM),
+    ];
+    voice.buffer_voice(&packet).unwrap();
+    tokio::time::advance(Duration::from_millis(80)).await;
+    let mix = voice.poll_mix(&mut pcm).unwrap();
+    assert_eq!(mix.audible_speakers, 1, "FM capture collapses the pool");
+    assert_ne!(mix.received_radios & (1 << 2), 0, "captured radio 2");
+    assert_eq!(mix.received_radios & (1 << 3), 0, "radio 3 suppressed");
+    // Mixed pool: the AM segment always mixes alongside the capture.
+    let mut packet = audio_packet(&voice, 4);
+    packet.frequencies = vec![
+        segment(252_000_000.0, Modulation::FM),
+        segment(251_000_000.0, Modulation::AM),
+        segment(253_000_000.0, Modulation::FM),
+    ];
+    voice.buffer_voice(&packet).unwrap();
+    tokio::time::advance(Duration::from_millis(80)).await;
+    let mix = voice.poll_mix(&mut pcm).unwrap();
+    assert_eq!(mix.audible_speakers, 2, "AM segment plus FM capture");
+    assert_ne!(mix.received_radios & (1 << 1), 0, "AM radio 1 mixes");
+    assert_ne!(mix.received_radios & (1 << 2), 0, "captured FM radio 2");
+    assert_eq!(
+        mix.received_radios & (1 << 3),
+        0,
+        "radio 3 still captured out"
+    );
 }
 
 #[tokio::test]
