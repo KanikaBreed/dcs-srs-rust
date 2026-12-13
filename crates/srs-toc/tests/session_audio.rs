@@ -1163,6 +1163,7 @@ async fn recording_writes_consenting_audio_and_tone_for_others() {
             disallowed_tone: false,
             mixdown: false,
             format: srs_toc::RecordingFormat::Wav,
+            bitrate_kbps: 64,
             base_dir: base.to_string_lossy().into_owned(),
         });
     wait_recording(&mut h, true).await;
@@ -1202,6 +1203,7 @@ async fn recording_writes_consenting_audio_and_tone_for_others() {
             disallowed_tone: true,
             mixdown: false,
             format: srs_toc::RecordingFormat::Wav,
+            bitrate_kbps: 64,
             base_dir: base2.to_string_lossy().into_owned(),
         });
     wait_recording(&mut h, true).await;
@@ -1241,6 +1243,7 @@ async fn recording_captures_own_transmissions() {
             disallowed_tone: false,
             mixdown: false,
             format: srs_toc::RecordingFormat::Wav,
+            bitrate_kbps: 64,
             base_dir: base.to_string_lossy().into_owned(),
         });
     timeout(Duration::from_secs(3), async {
