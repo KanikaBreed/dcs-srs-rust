@@ -681,6 +681,7 @@ impl App {
             auto_connect: ui.get_auto_connect(),
             auto_connect_mismatch_prompt: ui.get_auto_connect_mismatch_prompt(),
             light_theme: ui.get_light_theme(),
+            last_server: self.profiles.preferences.last_server.clone(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
             dcs_enabled: ui.get_dcs_enabled(),
@@ -1428,6 +1429,11 @@ impl App {
         let password = ui.get_password().to_string();
         ui.set_password("".into());
         let server = ui.get_server().to_string();
+        if server != self.profiles.preferences.last_server {
+            let mut data = self.profiles.clone();
+            data.preferences.last_server = server.clone();
+            self.store_command(ui, Command::Save(data));
+        }
         let result = self.config(ui, password).and_then(|mut config| {
             config.radios = self.radios.clone();
             config.monitor = self.monitor;
@@ -2153,6 +2159,9 @@ impl App {
                     ui.set_auto_connect(prefs.auto_connect);
                     ui.set_auto_connect_mismatch_prompt(prefs.auto_connect_mismatch_prompt);
                     ui.set_light_theme(prefs.light_theme);
+                    if !prefs.last_server.is_empty() {
+                        ui.set_server(prefs.last_server.as_str().into());
+                    }
                     let tones = srs_toc::ToneSettings::from_bits(prefs.tone_effects);
                     ui.set_tone_rx_start(tones.rx_start);
                     ui.set_tone_rx_end(tones.rx_end);
