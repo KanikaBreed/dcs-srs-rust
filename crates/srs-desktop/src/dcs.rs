@@ -73,6 +73,7 @@ pub struct ListenerSinks {
     pub simultaneous: watch::Sender<bool>,
     pub transponder: watch::Sender<Option<srs_client::TransponderState>>,
     pub control: watch::Sender<i32>,
+    pub control_forces: watch::Receiver<ControlForces>,
 }
 
 pub async fn listener(
@@ -93,6 +94,7 @@ pub async fn listener(
         simultaneous,
         transponder,
         control,
+        control_forces,
     } = sinks;
     let mut buffer = vec![0u8; MAX_DATAGRAM_BYTES];
     let mut last_sent: Option<[Radio; srs_client::RADIO_COUNT]> = None;
@@ -122,8 +124,10 @@ pub async fn listener(
                                 if state.unit_id.is_some() {
                                     unit_id.send_replace(state.unit_id);
                                 }
-                                if *ptt.borrow() != state.ptt {
-                                    ptt.send_replace(state.ptt);
+                                let forces = *control_forces.borrow();
+                                let effective_ptt = state.ptt && forces.2;
+                                if *ptt.borrow() != effective_ptt {
+                                    ptt.send_replace(effective_ptt);
                                 }
                                 if *hot_mic.borrow() != state.intercom_hot_mic {
                                     hot_mic.send_replace(state.intercom_hot_mic);
@@ -141,8 +145,9 @@ pub async fn listener(
                                 if *transponder.borrow() != state.iff {
                                     transponder.send_replace(state.iff);
                                 }
-                                if *control.borrow() != state.control {
-                                    control.send_replace(state.control);
+                                let effective_control = if forces.0 { 0 } else { state.control };
+                                if *control.borrow() != effective_control {
+                                    control.send_replace(effective_control);
                                 }
                                 if *position.borrow() != state.position {
                                     position.send_replace(state.position);
@@ -388,6 +393,11 @@ pub(crate) fn channel_frequency_hz(
 /// ordinal, shared by the UI (publisher) and the 9040 listener.
 pub(crate) type ClientPresets = (Vec<(String, Vec<srs_client::ServerPresetChannel>)>, u8);
 
+/// Live control-force settings (upstream profile keys): force
+/// HOTAS radio-switch control, force transponder overlay control
+/// (unless DISABLED), allow cockpit PTT.
+pub(crate) type ControlForces = (bool, bool, bool);
+
 pub(crate) fn effective_preset_channels(
     client: &[(String, Vec<srs_client::ServerPresetChannel>)],
     server: &[(String, Vec<srs_client::ServerPresetChannel>)],
@@ -580,13 +590,15 @@ pub(crate) fn translate_command(
     lua_unit_id: Option<u32>,
     channels: &[srs_client::ServerPresetChannel],
     control: i32,
+    transponder_force: bool,
 ) -> Option<CommandAction> {
     use srs_client::commands::{RadioChange, RadioEdit};
     use srs_dcs::UdpCommand;
     // Transponder commands carry no slot and mutate only an
     // OVERLAY-controlled state (upstream TransponderHelper gate:
     // COCKPIT-controlled or disabled transponders ignore them).
-    let overlay_transponder = transponder.filter(|state| state.control == 1);
+    let overlay_transponder =
+        transponder.filter(|state| state.control == 1 || (transponder_force && state.control != 2));
     match command.command {
         UdpCommand::TransponderPower => {
             return overlay_transponder.map(|mut state| {
@@ -795,6 +807,7 @@ pub async fn command_listener(
     details: watch::Receiver<srs_toc::observation::SessionDetails>,
     control: watch::Receiver<i32>,
     client_presets: watch::Receiver<ClientPresets>,
+    control_forces: watch::Receiver<ControlForces>,
 ) {
     let mut buffer = vec![0u8; srs_dcs::MAX_DATAGRAM_BYTES + 1024];
     let mut next_id = COMMAND_EDIT_BASE;
@@ -840,6 +853,7 @@ pub async fn command_listener(
                         *unit_id.borrow(),
                         &resolved,
                         *control.borrow(),
+                        control_forces.borrow().1,
                     )
                 };
                 match action {
@@ -1086,7 +1100,8 @@ mod tests {
         let (ambient_tx, ambient_rx) = watch::channel(None);
         let (simultaneous_tx, simultaneous_rx) = watch::channel(false);
         let (transponder_tx, transponder_rx) = watch::channel(None);
-        let (control_tx, control_rx) = watch::channel(0);
+        let (control_tx, mut control_rx) = watch::channel(0);
+        let (forces_tx, forces_rx) = watch::channel((false, false, true));
         let (position_tx, position_rx) = watch::channel(None);
         let task = tokio::spawn(listener(
             socket,
@@ -1103,6 +1118,7 @@ mod tests {
                 simultaneous: simultaneous_tx,
                 transponder: transponder_tx,
                 control: control_tx,
+                control_forces: forces_rx,
             },
             Timing {
                 tick: Duration::from_millis(20),
@@ -1130,6 +1146,40 @@ mod tests {
         };
         assert_eq!(radios[1].frequency_hz, 251_000_000.0);
         assert_eq!(*control_rx.borrow(), 0, "absent control defaults HOTAS");
+        // IN_COCKPIT publishes as-is until HOTAS is forced. The
+        // datagrams reuse the applied 251 MHz radios so no edit
+        // is generated (dedupe flow below stays intact).
+        let cockpit_payload = payload(251_000_000.0).replacen('{', "{\"control\":1,", 1);
+        sender
+            .send_to(cockpit_payload.as_bytes(), address)
+            .await
+            .unwrap();
+        let cockpit = timeout(Duration::from_secs(2), async {
+            loop {
+                if *control_rx.borrow() == 1 {
+                    break;
+                }
+                control_rx.changed().await.unwrap();
+            }
+        })
+        .await;
+        assert!(cockpit.is_ok(), "IN_COCKPIT control publishes");
+        forces_tx.send_replace((true, false, true));
+        sender
+            .send_to(cockpit_payload.as_bytes(), address)
+            .await
+            .unwrap();
+        let forced = timeout(Duration::from_secs(2), async {
+            loop {
+                if *control_rx.borrow() == 0 {
+                    break;
+                }
+                control_rx.changed().await.unwrap();
+            }
+        })
+        .await;
+        assert!(forced.is_ok(), "forced HOTAS republishes control 0");
+        forces_tx.send_replace((false, false, true));
         assert_eq!(radios[1].modulation, Modulation::AM);
         assert_eq!(radios[1].encryption_key, Some(7));
         assert!(
@@ -1169,6 +1219,18 @@ mod tests {
         };
         assert_eq!(radios[1].frequency_hz, 252_000_000.0);
         assert!(!*ptt_rx.borrow(), "no cockpit PTT reported yet");
+        // AllowDCSPTT off suppresses cockpit PTT publication.
+        forces_tx.send_replace((false, false, false));
+        sender
+            .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            !*ptt_rx.borrow(),
+            "disallowed cockpit PTT stays unpublished"
+        );
+        forces_tx.send_replace((false, false, true));
         // Cockpit mic switch publishes PTT state (radios unchanged).
         sender
             .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
@@ -1184,6 +1246,38 @@ mod tests {
         })
         .await;
         assert!(pressed.is_ok(), "cockpit PTT should publish");
+        // AllowDCSPTT off suppresses cockpit PTT publication on
+        // the next datagram; re-enabling publishes it again.
+        forces_tx.send_replace((false, false, false));
+        sender
+            .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
+            .await
+            .unwrap();
+        let suppressed = timeout(Duration::from_secs(2), async {
+            loop {
+                if !*ptt_rx.borrow() {
+                    break;
+                }
+                ptt_rx.changed().await.unwrap();
+            }
+        })
+        .await;
+        assert!(suppressed.is_ok(), "disallowed cockpit PTT unpublished");
+        forces_tx.send_replace((false, false, true));
+        sender
+            .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
+            .await
+            .unwrap();
+        let republished = timeout(Duration::from_secs(2), async {
+            loop {
+                if *ptt_rx.borrow() {
+                    break;
+                }
+                ptt_rx.changed().await.unwrap();
+            }
+        })
+        .await;
+        assert!(republished.is_ok(), "re-allowed cockpit PTT publishes");
         assert_eq!(
             *position_rx.borrow(),
             Some([51.5, -0.12, 300.0]),
@@ -1362,6 +1456,7 @@ mod tests {
             ..Default::default()
         });
         let (control_tx, control_rx) = watch::channel(1);
+        let (forces_tx, forces_rx) = watch::channel((false, false, true));
         let (client_tx, client_rx) =
             watch::channel((vec![(String::new(), vec![preset("Xray", 250.0)])], 2u8));
         let task = tokio::spawn(command_listener(
@@ -1379,6 +1474,7 @@ mod tests {
             details_rx,
             control_rx,
             client_rx,
+            forces_rx,
         ));
         drop(monitor_tx);
         macro_rules! send {
@@ -1548,6 +1644,22 @@ mod tests {
             Some(-1),
             "cockpit control ignores mode commands"
         );
+        // Always-allow-transponder-overlay forces the gate open
+        // (control 0 COCKPIT), but DISABLED (2) stays blocked.
+        forces_tx.send_replace((false, true, true));
+        send!(r#"{"Command":8,"Code":1200}"#);
+        let forced = timeout(Duration::from_secs(2), async {
+            loop {
+                let state = *transponder_rx.borrow();
+                if state.is_some_and(|s| s.mode3 == 1200) {
+                    break state;
+                }
+                transponder_rx.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert!(forced.is_some(), "forced overlay applies mode commands");
         // Intercom-channel commands apply only with a current DCS
         // link whose Lua unit id is at/above the intercom offset
         // (upstream SetIntercom gate); negative channels drop.
