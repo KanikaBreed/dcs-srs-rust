@@ -167,7 +167,10 @@ async fn run(
             button,
             modifier,
             axis,
-        } => crate::joystick::run(joysticks, instance, button, modifier, axis, publisher).await,
+            pov,
+        } => {
+            crate::joystick::run(joysticks, instance, button, modifier, axis, pov, publisher).await
+        }
         Mode::Keyboard {
             key,
             modifiers,

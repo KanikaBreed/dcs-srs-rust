@@ -591,6 +591,15 @@ impl App {
                 let value = ui.get_joystick_axis().clamp(0, 32);
                 if value == 0 { 255 } else { (value - 1) as u8 }
             },
+            joystick_pov: {
+                let hat = ui.get_joystick_pov_hat().clamp(0, 16);
+                let dir = ui.get_joystick_pov_dir().clamp(1, 8);
+                if hat == 0 {
+                    255
+                } else {
+                    ((hat - 1) * 8 + (dir - 1)) as u8
+                }
+            },
             mic_gain: Self::gain_percent(ui.get_mic_gain()),
             output_gain: Self::gain_percent(ui.get_output_gain()),
             balance: ui.get_balance().round().clamp(-100.0, 100.0) as i16,
@@ -677,6 +686,8 @@ impl App {
                         && u32::from(controls.joystick_modifier_button) >= device.buttons)
                     || (controls.joystick_axis != 255
                         && u32::from(controls.joystick_axis) >= device.axes)
+                    || (controls.joystick_pov != 255
+                        && u32::from(controls.joystick_pov / 8) >= device.hats)
                 {
                     ui.set_background_state(6);
                     return;
@@ -688,6 +699,16 @@ impl App {
                         .then(|| u32::from(controls.joystick_modifier_button)),
                     axis: (controls.joystick_axis != 255)
                         .then(|| u32::from(controls.joystick_axis)),
+                    pov: (controls.joystick_pov != 255).then(|| {
+                        // SDL hat direction bitmasks in stored
+                        // direction-index order (Up, Right, Down,
+                        // Left, UpRight, DownRight, DownLeft, UpLeft).
+                        const MASKS: [u8; 8] = [1, 2, 4, 8, 3, 6, 12, 9];
+                        (
+                            u32::from(controls.joystick_pov / 8),
+                            MASKS[usize::from(controls.joystick_pov % 8)],
+                        )
+                    }),
                 }
             }
             2 => srs_input::Mode::ScanJoysticks,
@@ -1808,6 +1829,13 @@ impl App {
                     } else {
                         i32::from(prefs.joystick_axis) + 1
                     });
+                    if prefs.joystick_pov == 255 {
+                        ui.set_joystick_pov_hat(0);
+                        ui.set_joystick_pov_dir(1);
+                    } else {
+                        ui.set_joystick_pov_hat(i32::from(prefs.joystick_pov / 8) + 1);
+                        ui.set_joystick_pov_dir(i32::from(prefs.joystick_pov % 8) + 1);
+                    }
                     ui.set_mic_gain(f32::from(prefs.mic_gain));
                     ui.set_output_gain(f32::from(prefs.output_gain));
                     ui.set_balance(f32::from(prefs.balance));
