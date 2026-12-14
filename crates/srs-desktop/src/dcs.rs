@@ -380,6 +380,40 @@ pub(crate) fn channel_frequency_hz(
 /// (server presets for 9040; merged client+server for UI surfaces)
 /// and apply their own gates (9040: HOTAS control; keyboard:
 /// linked HOTAS).
+/// Effective preset channels for a radio name under a source
+/// selection (upstream `ServerPresetConfiguration` ordinals:
+/// 0 = server only if set, 1 = client only, 2/default = both
+/// client-first).
+/// Live client preset channels plus the source-selection
+/// ordinal, shared by the UI (publisher) and the 9040 listener.
+pub(crate) type ClientPresets = (Vec<(String, Vec<srs_client::ServerPresetChannel>)>, u8);
+
+pub(crate) fn effective_preset_channels(
+    client: &[(String, Vec<srs_client::ServerPresetChannel>)],
+    server: &[(String, Vec<srs_client::ServerPresetChannel>)],
+    selection: u8,
+    radio_name: &str,
+) -> Vec<srs_client::ServerPresetChannel> {
+    let client_list = || srs_client::preset_channels_for(client, radio_name).to_vec();
+    let server_list = || srs_client::preset_channels_for(server, radio_name).to_vec();
+    match selection {
+        1 => client_list(),
+        0 => {
+            let server = server_list();
+            if server.is_empty() {
+                client_list()
+            } else {
+                server
+            }
+        }
+        _ => {
+            let mut channels = client_list();
+            channels.extend(server_list());
+            channels
+        }
+    }
+}
+
 pub(crate) fn channel_step(
     radios: &[Radio; srs_client::RADIO_COUNT],
     slot: usize,
@@ -529,8 +563,9 @@ fn in_band(hz: f64) -> bool {
 /// Translate one parsed command against current radios/monitor.
 /// `linked`/`lua_unit_id` carry the cockpit-link freshness and the
 /// Lua-reported unit id (the upstream `SetIntercom` gate inputs);
-/// `server_presets`/`control` carry the channel up/down inputs
-/// (upstream `RadioChannelUp`/`Down` gate on HOTAS control).
+/// `channels`/`control` carry the channel up/down inputs (the
+/// caller resolves the effective preset list for the command's
+/// slot; upstream `RadioChannelUp`/`Down` gate on HOTAS control).
 /// Unsupported commands (unknown) return `None` and are ignored,
 /// as are out-of-range slots/frequencies — the session edit path
 /// revalidates everything downstream regardless.
@@ -543,7 +578,7 @@ pub(crate) fn translate_command(
     transponder: Option<srs_client::TransponderState>,
     linked: bool,
     lua_unit_id: Option<u32>,
-    server_presets: &[(String, Vec<srs_client::ServerPresetChannel>)],
+    channels: &[srs_client::ServerPresetChannel],
     control: i32,
 ) -> Option<CommandAction> {
     use srs_client::commands::{RadioChange, RadioEdit};
@@ -728,7 +763,7 @@ pub(crate) fn translate_command(
                 radios,
                 slot,
                 command.command == UdpCommand::ChannelUp,
-                srs_client::preset_channels_for(server_presets, &radio.name),
+                channels,
             )
             .map(|change| CommandAction::Edit {
                 change,
@@ -759,6 +794,7 @@ pub async fn command_listener(
     intercom_channel: watch::Sender<Option<u32>>,
     details: watch::Receiver<srs_toc::observation::SessionDetails>,
     control: watch::Receiver<i32>,
+    client_presets: watch::Receiver<ClientPresets>,
 ) {
     let mut buffer = vec![0u8; srs_dcs::MAX_DATAGRAM_BYTES + 1024];
     let mut next_id = COMMAND_EDIT_BASE;
@@ -778,6 +814,22 @@ pub async fn command_listener(
                     let radios_now = radios.borrow();
                     let monitor_now = monitor.borrow();
                     let details_now = details.borrow();
+                    // Resolve the effective preset list for the
+                    // command's slot (client files merged with
+                    // server presets under the current selection).
+                    let resolved = usize::try_from(command.radio_id)
+                        .ok()
+                        .filter(|slot| (1..srs_client::RADIO_COUNT).contains(slot))
+                        .and_then(|slot| radios_now.get(slot))
+                        .map_or_else(Vec::new, |radio| {
+                            let (client, selection) = client_presets.borrow().clone();
+                            effective_preset_channels(
+                                &client,
+                                &details_now.server_presets,
+                                selection,
+                                &radio.name,
+                            )
+                        });
                     translate_command(
                         &command,
                         &radios_now,
@@ -786,7 +838,7 @@ pub async fn command_listener(
                         *transponder.borrow(),
                         *linked.borrow(),
                         *unit_id.borrow(),
-                        &details_now.server_presets,
+                        &resolved,
                         *control.borrow(),
                     )
                 };
@@ -1310,6 +1362,8 @@ mod tests {
             ..Default::default()
         });
         let (control_tx, control_rx) = watch::channel(1);
+        let (client_tx, client_rx) =
+            watch::channel((vec![(String::new(), vec![preset("Xray", 250.0)])], 2u8));
         let task = tokio::spawn(command_listener(
             socket,
             stop_rx,
@@ -1324,6 +1378,7 @@ mod tests {
             intercom_tx,
             details_rx,
             control_rx,
+            client_rx,
         ));
         drop(monitor_tx);
         macro_rules! send {
@@ -1561,10 +1616,10 @@ mod tests {
             edit.change
                 == RadioEdit::Change(RadioChange::Tune {
                     slot: 2,
-                    hz: 251_000_000.0,
+                    hz: 250_000_000.0,
                     modulation: Modulation::FM,
                 }),
-            "channel up wraps to first preset"
+            "channel up wraps to first merged (client) preset"
         );
         let mut moved = srs_client::disabled_radios();
         moved[2] = Radio::tuned(251_000_000.0, Modulation::FM);
@@ -1578,11 +1633,45 @@ mod tests {
             edit.change
                 == RadioEdit::Change(RadioChange::Tune {
                     slot: 2,
-                    hz: 253_000_000.0,
+                    hz: 250_000_000.0,
                     modulation: Modulation::FM,
                 }),
-            "channel down wraps to last preset"
+            "channel down from 251 steps to the client preset ahead of it"
         );
+        // Client presets merge ahead of server presets (both
+        // mode): from 251 the effective list is
+        // [250, 251, 252, 253], so up steps to 252. Client-only
+        // mode then knows only 250 (unknown current -> first).
+        send!(r#"{"RadioId":2,"Command":3}"#);
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            edit.change
+                == RadioEdit::Change(RadioChange::Tune {
+                    slot: 2,
+                    hz: 252_000_000.0,
+                    modulation: Modulation::FM,
+                }),
+            "merged list steps 251 -> 252"
+        );
+        client_tx.send_replace((vec![(String::new(), vec![preset("Xray", 250.0)])], 1));
+        send!(r#"{"RadioId":2,"Command":3}"#);
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            edit.change
+                == RadioEdit::Change(RadioChange::Tune {
+                    slot: 2,
+                    hz: 250_000_000.0,
+                    modulation: Modulation::FM,
+                }),
+            "client-only unknown current goes to first client preset"
+        );
+        client_tx.send_replace((Vec::new(), 2));
         // No presets advertised: channel commands drop.
         details_tx.send_replace(srs_toc::observation::SessionDetails::default());
         send!(r#"{"RadioId":2,"Command":3}"#);
