@@ -790,6 +790,9 @@ export component OverlayWindow inherits Window {
     callback txp-action(int);
     /// Mode-code steppers (0 = Mode 1, 1 = Mode 2, 2 = Mode 3; ±1).
     callback txp-step(int, int);
+    in property<bool> intercom-enabled;
+    in-out property<int> intercom-seat: 1;
+    callback intercom-seat-changed(int);
     callback ptt-changed(bool);
     VerticalLayout {
         padding: 8px; spacing: 4px;
@@ -915,6 +918,13 @@ export component OverlayWindow inherits Window {
             Label { text: "M3"; color: Theme.muted; vertical-alignment: center; }
             Button { text: "−"; min-width: 22px; enabled: root.txp-enabled; clicked => { root.txp-step(2, -1); } }
             Button { text: "+"; min-width: 22px; enabled: root.txp-enabled; clicked => { root.txp-step(2, 1); } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Label { text: Strings.overlay-intercom-seat; color: Theme.muted; vertical-alignment: center; }
+            SpinBox { value <=> root.intercom-seat; minimum: 1; maximum: 30; enabled: root.intercom-enabled; accessible-label: Strings.overlay-intercom-seat;
+                edited(value) => { root.intercom-seat-changed(value); }
+            }
         }
         Label { text: Strings.overlay-help; wrap: word-wrap; }
     }
