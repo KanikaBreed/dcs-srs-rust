@@ -58,7 +58,7 @@ struct App {
     lua_unit_id: Option<u32>,
     dcs_control: i32,
     always_transponder_overlay: bool,
-    control_forces_sent: (bool, bool, bool),
+    control_forces_sent: (bool, bool, bool, bool),
     /// Latest server preset channels mirrored from session
     /// details, plus the overlay channel-combo sync guards
     /// (signature of the last pushed model, frequency bits of
@@ -450,6 +450,7 @@ impl App {
             ui.get_always_allow_hotas_controls(),
             self.always_transponder_overlay,
             ui.get_allow_dcs_ptt(),
+            ui.get_rotary_style_increment(),
         );
         self.control_forces_sent = forces;
         if let Some(handle) = &self.handle {
@@ -701,6 +702,7 @@ impl App {
             always_allow_hotas_controls: ui.get_always_allow_hotas_controls(),
             always_allow_transponder_overlay: ui.get_always_allow_transponder_overlay(),
             allow_dcs_ptt: ui.get_allow_dcs_ptt(),
+            rotary_style_increment: ui.get_rotary_style_increment(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
             dcs_enabled: ui.get_dcs_enabled(),
@@ -1335,6 +1337,11 @@ impl App {
                 } else {
                     delta
                 };
+                let delta = if ui.get_rotary_style_increment() {
+                    crate::dcs::rotary_delta_hz(frequency_hz, delta)
+                } else {
+                    delta
+                };
                 let Some(hz) = Self::stepped_frequency(frequency_hz, delta) else {
                     return;
                 };
@@ -1496,6 +1503,7 @@ impl App {
             config.always_allow_hotas_controls = ui.get_always_allow_hotas_controls();
             config.always_allow_transponder_overlay = ui.get_always_allow_transponder_overlay();
             config.allow_dcs_ptt = ui.get_allow_dcs_ptt();
+            config.rotary_style_increment = ui.get_rotary_style_increment();
             config.retry = ui.get_retry();
             Handle::start(
                 config,
@@ -2118,6 +2126,7 @@ impl App {
             &[],
             0,
             self.always_transponder_overlay,
+            false,
         ) && let Some(handle) = &self.handle
         {
             handle.transponder.send_replace(Some(next));
@@ -2148,6 +2157,7 @@ impl App {
                 self.lua_unit_id,
                 &[],
                 0,
+                false,
                 false,
             )
             && let Some(handle) = &self.handle
@@ -2188,6 +2198,7 @@ impl App {
             &[],
             0,
             _ui.get_always_allow_transponder_overlay(),
+            false,
         ) && let Some(handle) = &self.handle
         {
             handle.transponder.send_replace(Some(next));
@@ -2323,6 +2334,7 @@ impl App {
                     ui.set_always_allow_hotas_controls(prefs.always_allow_hotas_controls);
                     ui.set_always_allow_transponder_overlay(prefs.always_allow_transponder_overlay);
                     ui.set_allow_dcs_ptt(prefs.allow_dcs_ptt);
+                    ui.set_rotary_style_increment(prefs.rotary_style_increment);
                     if !prefs.last_server.is_empty() {
                         ui.set_server(prefs.last_server.as_str().into());
                     }
@@ -2604,6 +2616,7 @@ impl App {
             ui.get_always_allow_hotas_controls(),
             self.always_transponder_overlay,
             ui.get_allow_dcs_ptt(),
+            ui.get_rotary_style_increment(),
         );
         if forces != self.control_forces_sent {
             self.control_forces_sent = forces;
@@ -2820,7 +2833,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         lua_unit_id: None,
         dcs_control: 0,
         always_transponder_overlay: false,
-        control_forces_sent: (false, false, true),
+        control_forces_sent: (false, false, true, false),
         server_presets: Vec::new(),
         preset_selection: 2,
         client_presets,

@@ -87,6 +87,8 @@ pub struct Config {
     pub always_allow_transponder_overlay: bool,
     /// Allow cockpit-PTT transmission.
     pub allow_dcs_ptt: bool,
+    /// Rotary-style frequency increments.
+    pub rotary_style_increment: bool,
 }
 impl Config {
     pub fn parse(
@@ -137,6 +139,7 @@ impl Config {
             always_allow_hotas_controls: false,
             always_allow_transponder_overlay: false,
             allow_dcs_ptt: true,
+            rotary_style_increment: false,
         })
     }
 }
@@ -330,6 +333,7 @@ impl Handle {
             config.always_allow_hotas_controls,
             config.always_allow_transponder_overlay,
             config.allow_dcs_ptt,
+            config.rotary_style_increment,
         ));
         let control_forces_handle_tx = control_forces_tx.clone();
         let (dcs_position_tx, dcs_position) = watch::channel(None);
@@ -1138,7 +1142,7 @@ mod tests {
         let (_dcs_control_tx, dcs_control_rx) = watch::channel(0);
         let (_client_presets_tx, client_presets_rx) = watch::channel((Vec::new(), 2));
         let (_ptt_delays_tx, ptt_delays_rx) = watch::channel((Duration::ZERO, Duration::ZERO));
-        let (_control_forces_tx, control_forces_rx) = watch::channel((false, false, true));
+        let (_control_forces_tx, control_forces_rx) = watch::channel((false, false, true, false));
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
         let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);
@@ -1235,7 +1239,7 @@ mod tests {
         let (_dcs_control_tx, dcs_control_rx) = watch::channel(0);
         let (_client_presets_tx, client_presets_rx) = watch::channel((Vec::new(), 2));
         let (_ptt_delays_tx, ptt_delays_rx) = watch::channel((Duration::ZERO, Duration::ZERO));
-        let (_control_forces_tx, control_forces_rx) = watch::channel((false, false, true));
+        let (_control_forces_tx, control_forces_rx) = watch::channel((false, false, true, false));
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
         let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);

@@ -78,6 +78,7 @@ export component MainWindow inherits Window {
     in-out property<bool> always-allow-hotas-controls: false;
     in-out property<bool> always-allow-transponder-overlay: false;
     in-out property<bool> allow-dcs-ptt: true;
+    in-out property<bool> rotary-style-increment: false;
     in property<bool> autoconnect-prompt-visible: false;
     in property<string> autoconnect-prompt-text;
     in-out property<bool> dcs-enabled: false;
@@ -302,6 +303,7 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.always-allow-hotas; checked <=> root.always-allow-hotas-controls; enabled: !root.busy; toggled => { root.control-forces-action(); } }
                 CheckBox { text: Strings.always-allow-transponder; checked <=> root.always-allow-transponder-overlay; enabled: !root.busy; toggled => { root.control-forces-action(); } }
                 CheckBox { text: Strings.allow-dcs-ptt; checked <=> root.allow-dcs-ptt; enabled: !root.busy; toggled => { root.control-forces-action(); } }
+                CheckBox { text: Strings.rotary-style-increment; checked <=> root.rotary-style-increment; enabled: !root.busy; toggled => { root.control-forces-action(); } }
                 CheckBox { text: Strings.dcs-link; checked <=> root.dcs-enabled; enabled: !root.busy; }
                 Label { text: Strings.dcs-link-help; wrap: word-wrap; }
                 Label { text: root.dcs-linked ? Strings.dcs-linked-text : Strings.dcs-unlinked-text; wrap: word-wrap; }
