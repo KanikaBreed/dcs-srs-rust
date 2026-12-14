@@ -72,6 +72,7 @@ pub struct ListenerSinks {
     pub ambient: watch::Sender<Option<srs_client::AmbientState>>,
     pub simultaneous: watch::Sender<bool>,
     pub transponder: watch::Sender<Option<srs_client::TransponderState>>,
+    pub control: watch::Sender<i32>,
 }
 
 pub async fn listener(
@@ -91,6 +92,7 @@ pub async fn listener(
         ambient,
         simultaneous,
         transponder,
+        control,
     } = sinks;
     let mut buffer = vec![0u8; MAX_DATAGRAM_BYTES];
     let mut last_sent: Option<[Radio; srs_client::RADIO_COUNT]> = None;
@@ -138,6 +140,9 @@ pub async fn listener(
                                 }
                                 if *transponder.borrow() != state.iff {
                                     transponder.send_replace(state.iff);
+                                }
+                                if *control.borrow() != state.control {
+                                    control.send_replace(state.control);
                                 }
                                 if *position.borrow() != state.position {
                                     position.send_replace(state.position);
@@ -351,6 +356,23 @@ fn sanitize_mode1(code: i64) -> i16 {
     }
 }
 
+/// Effective frequency of a server preset channel on a radio:
+/// MHz × 1e6 normally; MIDS entries carry the raw Link-16 channel
+/// number (1..=126 upstream) mapped through the Link-16 plan.
+pub(crate) fn channel_frequency_hz(
+    channel: &srs_client::ServerPresetChannel,
+    modulation: Modulation,
+) -> Option<f64> {
+    if modulation == Modulation::MIDS {
+        let mids_channel = channel.frequency_mhz as i32;
+        (1..127)
+            .contains(&mids_channel)
+            .then(|| srs_core::mids_channel_frequency_hz(mids_channel))
+    } else {
+        Some(channel.frequency_mhz * 1e6)
+    }
+}
+
 fn tunable(radio: &Radio) -> bool {
     !matches!(
         radio.modulation,
@@ -363,10 +385,12 @@ fn in_band(hz: f64) -> bool {
 
 /// Translate one parsed command against current radios/monitor.
 /// `linked`/`lua_unit_id` carry the cockpit-link freshness and the
-/// Lua-reported unit id (the upstream `SetIntercom` gate inputs).
-/// Unsupported commands (channel presets, unknown) return `None`
-/// and are ignored, as are out-of-range slots/frequencies — the
-/// session edit path revalidates everything downstream regardless.
+/// Lua-reported unit id (the upstream `SetIntercom` gate inputs);
+/// `server_presets`/`control` carry the channel up/down inputs
+/// (upstream `RadioChannelUp`/`Down` gate on HOTAS control).
+/// Unsupported commands (unknown) return `None` and are ignored,
+/// as are out-of-range slots/frequencies — the session edit path
+/// revalidates everything downstream regardless.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn translate_command(
     command: &srs_dcs::InterfaceCommand,
@@ -376,6 +400,8 @@ pub(crate) fn translate_command(
     transponder: Option<srs_client::TransponderState>,
     linked: bool,
     lua_unit_id: Option<u32>,
+    server_presets: &[(String, Vec<srs_client::ServerPresetChannel>)],
+    control: i32,
 ) -> Option<CommandAction> {
     use srs_client::commands::{RadioChange, RadioEdit};
     use srs_dcs::UdpCommand;
@@ -546,6 +572,40 @@ pub(crate) fn translate_command(
             },
             None,
         )),
+        // Channel up/down over the server preset list (upstream
+        // `RadioChannelUp`/`Down`): HOTAS control only, wrap at
+        // both ends, unknown current channel goes to the first
+        // (up) or last (down) preset. The current index is derived
+        // from the radio frequency (upstream tracks Lua's reported
+        // channel; standalone has no equivalent field).
+        UdpCommand::ChannelUp | UdpCommand::ChannelDown => {
+            if control != 0 || !tunable(radio) {
+                return None;
+            }
+            let channels = srs_client::preset_channels_for(server_presets, &radio.name);
+            if channels.is_empty() {
+                return None;
+            }
+            let current = channels.iter().position(|channel| {
+                channel_frequency_hz(channel, radio.modulation)
+                    .is_some_and(|hz| (hz - radio.frequency_hz).abs() < 1.0)
+            });
+            let target = match (command.command, current) {
+                (UdpCommand::ChannelUp, Some(index)) => (index + 1) % channels.len(),
+                (UdpCommand::ChannelUp, None) => 0,
+                (_, Some(0)) | (_, None) => channels.len() - 1,
+                (_, Some(index)) => index - 1,
+            };
+            let hz = channel_frequency_hz(&channels[target], radio.modulation)?;
+            Some(edit(
+                RadioChange::Tune {
+                    slot,
+                    hz,
+                    modulation: radio.modulation,
+                },
+                None,
+            ))
+        }
         _ => None,
     }
 }
@@ -568,6 +628,8 @@ pub async fn command_listener(
     linked: watch::Receiver<bool>,
     unit_id: watch::Receiver<Option<u32>>,
     intercom_channel: watch::Sender<Option<u32>>,
+    details: watch::Receiver<srs_toc::observation::SessionDetails>,
+    control: watch::Receiver<i32>,
 ) {
     let mut buffer = vec![0u8; srs_dcs::MAX_DATAGRAM_BYTES + 1024];
     let mut next_id = COMMAND_EDIT_BASE;
@@ -586,6 +648,7 @@ pub async fn command_listener(
                 let action = {
                     let radios_now = radios.borrow();
                     let monitor_now = monitor.borrow();
+                    let details_now = details.borrow();
                     translate_command(
                         &command,
                         &radios_now,
@@ -594,6 +657,8 @@ pub async fn command_listener(
                         *transponder.borrow(),
                         *linked.borrow(),
                         *unit_id.borrow(),
+                        &details_now.server_presets,
+                        *control.borrow(),
                     )
                 };
                 match action {
@@ -840,6 +905,7 @@ mod tests {
         let (ambient_tx, ambient_rx) = watch::channel(None);
         let (simultaneous_tx, simultaneous_rx) = watch::channel(false);
         let (transponder_tx, transponder_rx) = watch::channel(None);
+        let (control_tx, control_rx) = watch::channel(0);
         let (position_tx, position_rx) = watch::channel(None);
         let task = tokio::spawn(listener(
             socket,
@@ -855,6 +921,7 @@ mod tests {
                 ambient: ambient_tx,
                 simultaneous: simultaneous_tx,
                 transponder: transponder_tx,
+                control: control_tx,
             },
             Timing {
                 tick: Duration::from_millis(20),
@@ -881,6 +948,7 @@ mod tests {
             panic!("expected Replace edit");
         };
         assert_eq!(radios[1].frequency_hz, 251_000_000.0);
+        assert_eq!(*control_rx.borrow(), 0, "absent control defaults HOTAS");
         assert_eq!(radios[1].modulation, Modulation::AM);
         assert_eq!(radios[1].encryption_key, Some(7));
         assert!(
@@ -1097,6 +1165,22 @@ mod tests {
         let (linked_tx, linked_rx) = watch::channel(false);
         let (unit_tx, unit_rx) = watch::channel(None);
         let (intercom_tx, mut intercom_rx) = watch::channel(None);
+        let preset = |name: &str, frequency_mhz: f64| srs_client::ServerPresetChannel {
+            name: name.to_string(),
+            frequency_mhz,
+        };
+        let (details_tx, details_rx) = watch::channel(srs_toc::observation::SessionDetails {
+            server_presets: vec![(
+                String::new(),
+                vec![
+                    preset("Alpha", 251.0),
+                    preset("Bravo", 252.0),
+                    preset("Charlie", 253.0),
+                ],
+            )],
+            ..Default::default()
+        });
+        let (control_tx, control_rx) = watch::channel(1);
         let task = tokio::spawn(command_listener(
             socket,
             stop_rx,
@@ -1109,8 +1193,9 @@ mod tests {
             linked_rx,
             unit_rx,
             intercom_tx,
+            details_rx,
+            control_rx,
         ));
-        drop(radios_tx);
         drop(monitor_tx);
         macro_rules! send {
             ($payload:expr) => {
@@ -1313,6 +1398,67 @@ mod tests {
             Some(7),
             "aircraft unit id below offset: ignored"
         );
+        // Channel up/down over the server presets: IN_COCKPIT
+        // control blocks; HOTAS steps with wrap at both ends
+        // (radio 2 sits at 252 MHz after the earlier edits were
+        // not applied back to the watch).
+        send!(r#"{"RadioId":2,"Command":3}"#);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(edits_rx.try_recv().is_err(), "IN_COCKPIT blocks channel up");
+        control_tx.send_replace(0);
+        send!(r#"{"RadioId":2,"Command":3}"#);
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            edit.change
+                == RadioEdit::Change(RadioChange::Tune {
+                    slot: 2,
+                    hz: 253_000_000.0,
+                    modulation: Modulation::FM,
+                }),
+            "channel up from 252 steps to Charlie"
+        );
+        let mut moved = srs_client::disabled_radios();
+        moved[2] = Radio::tuned(253_000_000.0, Modulation::FM);
+        radios_tx.send_replace(moved);
+        send!(r#"{"RadioId":2,"Command":3}"#);
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            edit.change
+                == RadioEdit::Change(RadioChange::Tune {
+                    slot: 2,
+                    hz: 251_000_000.0,
+                    modulation: Modulation::FM,
+                }),
+            "channel up wraps to first preset"
+        );
+        let mut moved = srs_client::disabled_radios();
+        moved[2] = Radio::tuned(251_000_000.0, Modulation::FM);
+        radios_tx.send_replace(moved);
+        send!(r#"{"RadioId":2,"Command":4}"#);
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            edit.change
+                == RadioEdit::Change(RadioChange::Tune {
+                    slot: 2,
+                    hz: 253_000_000.0,
+                    modulation: Modulation::FM,
+                }),
+            "channel down wraps to last preset"
+        );
+        // No presets advertised: channel commands drop.
+        details_tx.send_replace(srs_toc::observation::SessionDetails::default());
+        send!(r#"{"RadioId":2,"Command":3}"#);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(edits_rx.try_recv().is_err(), "empty preset list drops");
         // Out-of-range slot and frequency are ignored.
         send!(r#"{"RadioId":99,"Command":12,"Frequency":100}"#);
         send!(r#"{"RadioId":2,"Command":12,"Frequency":0.0001}"#);

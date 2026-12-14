@@ -165,9 +165,8 @@ freshness — must be documented before enabling by default).
    feeds; intercom channel retargets the session unit id to
    `100000000 + chan`, gated on a current DCS link whose Lua unit
    id is already at/above that offset, upstream `SetIntercom`).
-   Ignored for now: channel up/down (the SERVER_PRESETS channel
-   list is parsed in the client (U82) but no selection model/UI or
-   command translation exists yet). Game GUI (5068) applies sanitized callsign
+   Channel up/down steps the server preset list (U84, HOTAS gate;
+   client file presets remain pending). Nothing else is ignored. Game GUI (5068) applies sanitized callsign
    updates (coalition stays server-assigned; seat ignored) that
    propagate on the next periodic refresh; auto-connect (5069)
    fills the server field with validated suggestions while

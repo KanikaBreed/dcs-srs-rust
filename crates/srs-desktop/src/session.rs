@@ -282,6 +282,7 @@ impl Handle {
         let (dcs_intercom_tx, dcs_intercom) = watch::channel(None);
         let dcs_intercom_cmd_tx = dcs_intercom_tx.clone();
         let dcs_intercom_handle_tx = dcs_intercom_tx.clone();
+        let (dcs_control_tx, dcs_control) = watch::channel(0);
         let (dcs_position_tx, dcs_position) = watch::channel(None);
         let (dcs_name_tx, dcs_name) = watch::channel(None);
         let (dcs_suggestion_tx, dcs_suggestion) = watch::channel(None);
@@ -330,6 +331,7 @@ impl Handle {
                                             ambient: dcs_ambient_tx,
                                             simultaneous: dcs_simultaneous_tx,
                                             transponder: dcs_transponder_tx,
+                                            control: dcs_control_tx,
                                         },
                                         crate::dcs::Timing::PRODUCTION,
                                     )
@@ -370,7 +372,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_ambient, dcs_simultaneous, dcs_transponder, dcs_transponder_tx: dcs_transponder_cmd_tx, dcs_simultaneous_tx: dcs_simultaneous_cmd_tx, dcs_intercom_channel: dcs_intercom, dcs_intercom_tx: dcs_intercom_cmd_tx, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_ambient, dcs_simultaneous, dcs_transponder, dcs_transponder_tx: dcs_transponder_cmd_tx, dcs_simultaneous_tx: dcs_simultaneous_cmd_tx, dcs_intercom_channel: dcs_intercom, dcs_intercom_tx: dcs_intercom_cmd_tx, dcs_control, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -474,6 +476,7 @@ struct Watches {
     dcs_simultaneous_tx: watch::Sender<bool>,
     dcs_intercom_channel: watch::Receiver<Option<u32>>,
     dcs_intercom_tx: watch::Sender<Option<u32>>,
+    dcs_control: watch::Receiver<i32>,
     dcs_position: watch::Receiver<Option<[f64; 3]>>,
     dcs_name: watch::Receiver<Option<String>>,
     dcs_suggestion: watch::Receiver<Option<String>>,
@@ -588,6 +591,7 @@ async fn connected(
         dcs_simultaneous_tx,
         mut dcs_intercom_channel,
         dcs_intercom_tx,
+        dcs_control,
         dcs_position,
         mut dcs_name,
         dcs_suggestion: mut dcs_suggestion_w,
@@ -755,6 +759,8 @@ async fn connected(
                     dcs_linked.clone(),
                     dcs_unit.clone(),
                     dcs_intercom_tx.clone(),
+                    details.clone(),
+                    dcs_control.clone(),
                 )))
             })
     } else {
@@ -1059,6 +1065,7 @@ mod tests {
         let (_dcs_simultaneous_tx, dcs_simultaneous_rx) = watch::channel(false);
         let (_dcs_transponder_tx, dcs_transponder_rx) = watch::channel(None);
         let (_dcs_intercom_tx, dcs_intercom_rx) = watch::channel(None);
+        let (_dcs_control_tx, dcs_control_rx) = watch::channel(0);
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
         let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);
@@ -1087,6 +1094,7 @@ mod tests {
                     dcs_simultaneous_tx: _dcs_simultaneous_tx,
                     dcs_intercom_channel: dcs_intercom_rx,
                     dcs_intercom_tx: _dcs_intercom_tx,
+                    dcs_control: dcs_control_rx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,
                     dcs_suggestion: dcs_suggestion_rx,
@@ -1148,6 +1156,7 @@ mod tests {
         let (_dcs_simultaneous_tx, dcs_simultaneous_rx) = watch::channel(false);
         let (_dcs_transponder_tx, dcs_transponder_rx) = watch::channel(None);
         let (_dcs_intercom_tx, dcs_intercom_rx) = watch::channel(None);
+        let (_dcs_control_tx, dcs_control_rx) = watch::channel(0);
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
         let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);
@@ -1175,6 +1184,7 @@ mod tests {
                     dcs_simultaneous_tx: _dcs_simultaneous_tx,
                     dcs_intercom_channel: dcs_intercom_rx,
                     dcs_intercom_tx: _dcs_intercom_tx,
+                    dcs_control: dcs_control_rx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,
                     dcs_suggestion: dcs_suggestion_rx,
