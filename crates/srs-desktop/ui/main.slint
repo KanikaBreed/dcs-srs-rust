@@ -79,6 +79,7 @@ export component MainWindow inherits Window {
     in-out property<bool> always-allow-transponder-overlay: false;
     in-out property<bool> allow-dcs-ptt: true;
     in-out property<bool> rotary-style-increment: false;
+    in-out property<bool> disable-expansion-radios: false;
     in-out property<bool> instructor-mode-enabled: false;
     in property<bool> autoconnect-prompt-visible: false;
     in property<string> autoconnect-prompt-text;
@@ -307,6 +308,7 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.always-allow-transponder; checked <=> root.always-allow-transponder-overlay; enabled: !root.busy; toggled => { root.control-forces-action(); } }
                 CheckBox { text: Strings.allow-dcs-ptt; checked <=> root.allow-dcs-ptt; enabled: !root.busy; toggled => { root.control-forces-action(); } }
                 CheckBox { text: Strings.rotary-style-increment; checked <=> root.rotary-style-increment; enabled: !root.busy; toggled => { root.control-forces-action(); } }
+                CheckBox { text: Strings.disable-expansion-radios; checked <=> root.disable-expansion-radios; enabled: !root.busy; toggled => { root.control-forces-action(); } }
                 CheckBox { text: Strings.instructor-mode; checked <=> root.instructor-mode-enabled; enabled: !root.busy; }
                 CheckBox { text: Strings.dcs-link; checked <=> root.dcs-enabled; enabled: !root.busy; }
                 Label { text: Strings.dcs-link-help; wrap: word-wrap; }

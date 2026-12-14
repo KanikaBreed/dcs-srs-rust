@@ -91,6 +91,8 @@ pub struct Config {
     pub rotary_style_increment: bool,
     /// Persisted intercom seat channel (0 = none).
     pub intercom_channel: u32,
+    /// Disable expansion radios even when the server allows them.
+    pub disable_expansion_radios: bool,
 }
 impl Config {
     pub fn parse(
@@ -143,6 +145,7 @@ impl Config {
             allow_dcs_ptt: true,
             rotary_style_increment: false,
             intercom_channel: 0,
+            disable_expansion_radios: false,
         })
     }
 }
@@ -338,7 +341,9 @@ impl Handle {
             config.always_allow_transponder_overlay,
             config.allow_dcs_ptt,
             config.rotary_style_increment,
+            config.disable_expansion_radios,
         ));
+        let (expansion_allowed_tx, expansion_allowed_rx) = watch::channel(false);
         let control_forces_handle_tx = control_forces_tx.clone();
         let (dcs_position_tx, dcs_position) = watch::channel(None);
         let (dcs_name_tx, dcs_name) = watch::channel(None);
@@ -371,6 +376,7 @@ impl Handle {
                         if config.dcs_enabled {
                             let port = config.dcs_port;
                             let control_forces_listener_rx = control_forces_rx.clone();
+                            let expansion_listener_rx = expansion_allowed_rx.clone();
                             tokio::spawn(async move {
                                 if let Ok(socket) =
                                     tokio::net::UdpSocket::bind(("127.0.0.1", port)).await
@@ -391,6 +397,7 @@ impl Handle {
                                             transponder: dcs_transponder_tx,
                                             control: dcs_control_tx,
                                             control_forces: control_forces_listener_rx,
+                                            expansion_allowed: expansion_listener_rx,
                                         },
                                         crate::dcs::Timing::PRODUCTION,
                                     )
@@ -431,7 +438,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_ambient, dcs_simultaneous, dcs_transponder, dcs_transponder_tx: dcs_transponder_cmd_tx, dcs_simultaneous_tx: dcs_simultaneous_cmd_tx, dcs_intercom_channel: dcs_intercom, dcs_intercom_tx: dcs_intercom_cmd_tx, dcs_control, client_presets: client_presets_rx, ptt_delays: ptt_delays_rx, control_forces: control_forces_rx, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_ambient, dcs_simultaneous, dcs_transponder, dcs_transponder_tx: dcs_transponder_cmd_tx, dcs_simultaneous_tx: dcs_simultaneous_cmd_tx, dcs_intercom_channel: dcs_intercom, dcs_intercom_tx: dcs_intercom_cmd_tx, dcs_control, client_presets: client_presets_rx, ptt_delays: ptt_delays_rx, control_forces: control_forces_rx, expansion_allowed_tx, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -542,6 +549,7 @@ struct Watches {
     client_presets: watch::Receiver<crate::dcs::ClientPresets>,
     ptt_delays: watch::Receiver<(Duration, Duration)>,
     control_forces: watch::Receiver<crate::dcs::ControlForces>,
+    expansion_allowed_tx: watch::Sender<bool>,
     dcs_position: watch::Receiver<Option<[f64; 3]>>,
     dcs_name: watch::Receiver<Option<String>>,
     dcs_suggestion: watch::Receiver<Option<String>>,
@@ -660,6 +668,7 @@ async fn connected(
         client_presets,
         ptt_delays: mut ptt_delays_w,
         control_forces,
+        expansion_allowed_tx,
         dcs_position,
         mut dcs_name,
         dcs_suggestion: mut dcs_suggestion_w,
@@ -960,6 +969,19 @@ async fn connected(
             if result.is_err() {
                 lease.revoke();
             }
+            // Expansion radios apply only when the server allows
+            // expansion and the user has not disabled it
+            // (upstream DCSRadioSyncHandler gate).
+            let server_expansion = srs_toc::observation::POLICY_KEYS
+                .iter()
+                .position(|key| *key == "RADIO_EXPANSION")
+                .and_then(|index| details.borrow().policy.get(index).copied())
+                .flatten()
+                == Some(true);
+            let expansion_effective = server_expansion && !control_forces.borrow().4;
+            if *expansion_allowed_tx.borrow() != expansion_effective {
+                expansion_allowed_tx.send_replace(expansion_effective);
+            }
             let allowed_now: Vec<ClientId> = details
                 .borrow()
                 .record_allowed
@@ -1146,7 +1168,9 @@ mod tests {
         let (_dcs_control_tx, dcs_control_rx) = watch::channel(0);
         let (_client_presets_tx, client_presets_rx) = watch::channel((Vec::new(), 2));
         let (_ptt_delays_tx, ptt_delays_rx) = watch::channel((Duration::ZERO, Duration::ZERO));
-        let (_control_forces_tx, control_forces_rx) = watch::channel((false, false, true, false));
+        let (_control_forces_tx, control_forces_rx) =
+            watch::channel((false, false, true, false, false));
+        let (expansion_allowed_tx, _expansion_allowed_rx) = watch::channel(false);
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
         let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);
@@ -1179,6 +1203,7 @@ mod tests {
                     client_presets: client_presets_rx,
                     ptt_delays: ptt_delays_rx,
                     control_forces: control_forces_rx,
+                    expansion_allowed_tx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,
                     dcs_suggestion: dcs_suggestion_rx,
@@ -1243,7 +1268,9 @@ mod tests {
         let (_dcs_control_tx, dcs_control_rx) = watch::channel(0);
         let (_client_presets_tx, client_presets_rx) = watch::channel((Vec::new(), 2));
         let (_ptt_delays_tx, ptt_delays_rx) = watch::channel((Duration::ZERO, Duration::ZERO));
-        let (_control_forces_tx, control_forces_rx) = watch::channel((false, false, true, false));
+        let (_control_forces_tx, control_forces_rx) =
+            watch::channel((false, false, true, false, false));
+        let (expansion_allowed_tx, _expansion_allowed_rx) = watch::channel(false);
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
         let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);
@@ -1275,6 +1302,7 @@ mod tests {
                     client_presets: client_presets_rx,
                     ptt_delays: ptt_delays_rx,
                     control_forces: control_forces_rx,
+                    expansion_allowed_tx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,
                     dcs_suggestion: dcs_suggestion_rx,
