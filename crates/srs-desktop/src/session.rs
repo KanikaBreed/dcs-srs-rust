@@ -166,6 +166,9 @@ pub struct Snapshot {
     /// Latest transponder state from the DCS watch (shared with
     /// the 9040 command path), for the overlay panel.
     pub transponder: Option<srs_client::TransponderState>,
+    /// Latest Lua-reported unit id from the DCS watch (the
+    /// intercom-seat gate input for the overlay control).
+    pub lua_unit_id: Option<u32>,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -184,6 +187,7 @@ impl Default for Snapshot {
             dcs_selected: None,
             dcs_suggestion: None,
             transponder: None,
+            lua_unit_id: None,
         }
     }
 }
@@ -235,6 +239,7 @@ pub struct Handle {
     pub ambient: watch::Sender<srs_toc::AmbientNoise>,
     pub recording: watch::Sender<srs_toc::RecordingSettings>,
     pub transponder: watch::Sender<Option<srs_client::TransponderState>>,
+    pub intercom_channel: watch::Sender<Option<u32>>,
     pub view: watch::Receiver<Snapshot>,
     thread: Option<JoinHandle<()>>,
 }
@@ -276,6 +281,7 @@ impl Handle {
         let dcs_simultaneous_cmd_tx = dcs_simultaneous_tx.clone();
         let (dcs_intercom_tx, dcs_intercom) = watch::channel(None);
         let dcs_intercom_cmd_tx = dcs_intercom_tx.clone();
+        let dcs_intercom_handle_tx = dcs_intercom_tx.clone();
         let (dcs_position_tx, dcs_position) = watch::channel(None);
         let (dcs_name_tx, dcs_name) = watch::channel(None);
         let (dcs_suggestion_tx, dcs_suggestion) = watch::channel(None);
@@ -390,6 +396,7 @@ impl Handle {
             ambient,
             recording,
             transponder: dcs_transponder_handle_tx,
+            intercom_channel: dcs_intercom_handle_tx,
             view: receiver,
             thread: Some(thread),
         })
@@ -571,7 +578,7 @@ async fn connected(
         mut tones,
         mut dcs_linked,
         dcs_selected: mut dcs_selected_w,
-        dcs_unit,
+        mut dcs_unit,
         dcs_ptt: mut dcs_ptt_w,
         dcs_hot_mic: mut dcs_hot_mic_w,
         dcs_ambient: mut dcs_ambient_w,
@@ -920,6 +927,7 @@ async fn connected(
                 snapshot.dcs_selected = current_dcs_selected;
                 snapshot.dcs_suggestion = current_dcs_suggestion.clone();
                 snapshot.transponder = *dcs_transponder_w.borrow();
+                snapshot.lua_unit_id = *dcs_unit.borrow();
             });
             tokio::select! {
                 biased;
@@ -932,6 +940,7 @@ async fn connected(
                 _ = dcs_simultaneous_w.changed() => { controller.set_simultaneous(*dcs_simultaneous_w.borrow_and_update()); },
                 _ = dcs_transponder_w.changed() => { controller.set_transponder(*dcs_transponder_w.borrow_and_update()); },
                 _ = dcs_intercom_channel.changed() => { controller.set_intercom_channel(*dcs_intercom_channel.borrow_and_update()); },
+                _ = dcs_unit.changed() => {},
                 _ = tones.changed() => { controller.set_tones(*tones.borrow_and_update()); },
                 _ = background.changed() => { controller.set_background_noise(*background.borrow_and_update()); },
                 _ = effects.changed() => { controller.set_radio_effects(*effects.borrow_and_update()); },

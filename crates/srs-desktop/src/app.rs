@@ -52,6 +52,10 @@ struct App {
     /// snapshot for the overlay panel (mutations go back through
     /// the shared watch).
     transponder: Option<srs_client::TransponderState>,
+    /// Latest DCS link/unit snapshot mirrors (the intercom-seat
+    /// gate inputs for the overlay control).
+    dcs_linked: bool,
+    lua_unit_id: Option<u32>,
     /// Active instructor link: (slot, radio snapshot to restore on
     /// stop). Upstream replaces the AWACS radio with an intercom
     /// clone of the student's unit; ours does the same on the
@@ -1704,6 +1708,35 @@ impl App {
             handle.transponder.send_replace(Some(next));
         }
     }
+    /// Overlay intercom-seat spinner (upstream AWACS intercom
+    /// control, 1..=30): routed through the same gated translation
+    /// as the 9040 intercom-channel command, so a current DCS link
+    /// to a SUIT/SATCOM seat is required; the result writes the
+    /// shared intercom watch.
+    fn set_intercom_seat(&mut self, channel: i32) {
+        let interface = srs_dcs::InterfaceCommand {
+            radio_id: i64::from(channel),
+            frequency: 0.0,
+            command: srs_dcs::UdpCommand::IntercomChannel,
+            volume: 0.0,
+            enabled: false,
+            code: 0,
+        };
+        if let Some(crate::dcs::CommandAction::IntercomChannel(next)) =
+            crate::dcs::translate_command(
+                &interface,
+                &self.radios,
+                &self.monitor,
+                false,
+                None,
+                self.dcs_linked,
+                self.lua_unit_id,
+            )
+            && let Some(handle) = &self.handle
+        {
+            handle.intercom_channel.send_replace(Some(next));
+        }
+    }
     /// Overlay transponder panel toggle (0 = power, 1 = ident,
     /// 2 = mode 4): routed through the same translation as the
     /// 9040 commands, so OVERLAY-control gating and sanitation
@@ -2099,6 +2132,8 @@ impl App {
         };
         ui.set_phase(phase_value);
         self.transponder = snapshot.transponder;
+        self.dcs_linked = snapshot.dcs_linked;
+        self.lua_unit_id = snapshot.lua_unit_id;
         if let Some(overlay) = &self.overlay {
             overlay.set_phase(phase_value);
             let (txp_text, txp_enabled) = match self.transponder {
@@ -2121,6 +2156,17 @@ impl App {
             };
             overlay.set_txp_text(txp_text.into());
             overlay.set_txp_enabled(txp_enabled);
+            overlay.set_intercom_enabled(
+                self.dcs_linked
+                    && self
+                        .lua_unit_id
+                        .is_some_and(|unit| unit >= srs_client::INTERCOM_UNIT_ID_OFFSET),
+            );
+            if let Some(handle) = &self.handle
+                && let Some(channel) = *handle.intercom_channel.borrow()
+            {
+                overlay.set_intercom_seat(i32::try_from(channel).unwrap_or(i32::MAX));
+            }
             if overlay.get_selected() != ui.get_selected()
                 && let Some(radio) = self.radios.get(ui.get_selected() as usize)
             {
@@ -2241,6 +2287,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         overlay_preset_synced: -2,
         instructor_active: None,
         transponder: None,
+        dcs_linked: false,
+        lua_unit_id: None,
         instructor_allowed: false,
         overlay_ptt_held: false,
         overlay_generation: 0,
@@ -2415,6 +2463,12 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_txp_step(move |kind, delta| {
                 if let Ok(mut state) = state.try_borrow_mut() {
                     state.step_transponder_mode(kind, delta);
+                }
+            });
+            let state = app.clone();
+            overlay.on_intercom_seat_changed(move |channel| {
+                if let Ok(mut state) = state.try_borrow_mut() {
+                    state.set_intercom_seat(channel);
                 }
             });
         }
