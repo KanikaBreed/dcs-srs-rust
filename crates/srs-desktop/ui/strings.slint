@@ -217,6 +217,10 @@ export global Strings {
     out property<string> retry-help: @tr("connection.retry-help" => "Opt in before connecting. Keeps the password in memory until disconnect; never saves it. Retries after 1, 2 and 4 seconds. Restart is receive-only. Disconnect cancels recovery.");
     out property<string> allow-server-preset: @tr("connection.server-preset" => "Allow server EAM radio preset");
     out property<string> allow-server-preset-help: @tr("connection.server-preset-help" => "When on, connecting applies the server's EAM radio preset instead of your prepared radios (your saved presets are unchanged). Saved with Save controls.");
+    out property<string> preset-source: @tr("connection.preset-source" => "Preset channel source");
+    out property<string> preset-source-both: @tr("connection.preset-source-both" => "Client files + server presets");
+    out property<string> preset-source-client: @tr("connection.preset-source-client" => "Client files only");
+    out property<string> preset-source-server: @tr("connection.preset-source-server" => "Server presets if set");
     out property<string> dcs-link: @tr("dcs.link" => "DCS cockpit link (Lua Export, loopback UDP 9084)");
     out property<string> dcs-link-help: @tr("dcs.link-help" => "When on, loopback UDP 9084 is listened to while connected: DCS World Lua Export cockpit radio state (frequencies, modes, keys, selection) is applied through the normal validated radio path, releasing PTT like other edits. Requires the SRS Export script running in DCS. Local-machine only; takes effect on connect and persists with Save controls.");
     out property<string> dcs-linked-text: @tr("dcs.linked" => "DCS link: receiving cockpit state");
