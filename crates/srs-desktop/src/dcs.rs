@@ -74,6 +74,7 @@ pub struct ListenerSinks {
     pub transponder: watch::Sender<Option<srs_client::TransponderState>>,
     pub control: watch::Sender<i32>,
     pub control_forces: watch::Receiver<ControlForces>,
+    pub expansion_allowed: watch::Receiver<bool>,
 }
 
 pub async fn listener(
@@ -95,6 +96,7 @@ pub async fn listener(
         transponder,
         control,
         control_forces,
+        expansion_allowed,
     } = sinks;
     let mut buffer = vec![0u8; MAX_DATAGRAM_BYTES];
     let mut last_sent: Option<[Radio; srs_client::RADIO_COUNT]> = None;
@@ -111,9 +113,19 @@ pub async fn listener(
                 match result {
                     Ok(Ok((count, peer))) => {
                         if peer.ip().is_loopback()
-                            && let Some(state) =
+                            && let Some(mut state) =
                                 srs_dcs::parse_player_radio_info(&buffer[..count])
                         {
+                                // Expansion radios are dropped
+                                // entirely while expansion is not
+                                // allowed (upstream sync gate).
+                                if !*expansion_allowed.borrow() {
+                                    for slot in 0..srs_client::RADIO_COUNT {
+                                        if state.expansion[slot] {
+                                            state.radios[slot] = Radio::default();
+                                        }
+                                    }
+                                }
                                 last_valid = Some(Instant::now());
                                 if !*linked.borrow() {
                                     linked.send_replace(true);
@@ -395,8 +407,9 @@ pub(crate) type ClientPresets = (Vec<(String, Vec<srs_client::ServerPresetChanne
 
 /// Live control-force settings (upstream profile keys): force
 /// HOTAS radio-switch control, force transponder overlay control
-/// (unless DISABLED), allow cockpit PTT, rotary-style increments.
-pub(crate) type ControlForces = (bool, bool, bool, bool);
+/// (unless DISABLED), allow cockpit PTT, rotary-style increments,
+/// disable expansion radios.
+pub(crate) type ControlForces = (bool, bool, bool, bool, bool);
 
 /// Rotary-style frequency delta (upstream `RotaryStyleIncrement`
 /// in `RadioHelper.UpdateRadioFrequency`): steps up to 1 MHz roll
@@ -1128,7 +1141,8 @@ mod tests {
         let (simultaneous_tx, simultaneous_rx) = watch::channel(false);
         let (transponder_tx, transponder_rx) = watch::channel(None);
         let (control_tx, mut control_rx) = watch::channel(0);
-        let (forces_tx, forces_rx) = watch::channel((false, false, true, false));
+        let (forces_tx, forces_rx) = watch::channel((false, false, true, false, false));
+        let (expansion_allowed_tx, expansion_allowed_rx) = watch::channel(false);
         let (position_tx, position_rx) = watch::channel(None);
         let task = tokio::spawn(listener(
             socket,
@@ -1146,6 +1160,7 @@ mod tests {
                 transponder: transponder_tx,
                 control: control_tx,
                 control_forces: forces_rx,
+                expansion_allowed: expansion_allowed_rx,
             },
             Timing {
                 tick: Duration::from_millis(20),
@@ -1191,7 +1206,7 @@ mod tests {
         })
         .await;
         assert!(cockpit.is_ok(), "IN_COCKPIT control publishes");
-        forces_tx.send_replace((true, false, true, false));
+        forces_tx.send_replace((true, false, true, false, false));
         sender
             .send_to(cockpit_payload.as_bytes(), address)
             .await
@@ -1206,7 +1221,7 @@ mod tests {
         })
         .await;
         assert!(forced.is_ok(), "forced HOTAS republishes control 0");
-        forces_tx.send_replace((false, false, true, false));
+        forces_tx.send_replace((false, false, true, false, false));
         assert_eq!(radios[1].modulation, Modulation::AM);
         assert_eq!(radios[1].encryption_key, Some(7));
         assert!(
@@ -1247,7 +1262,7 @@ mod tests {
         assert_eq!(radios[1].frequency_hz, 252_000_000.0);
         assert!(!*ptt_rx.borrow(), "no cockpit PTT reported yet");
         // AllowDCSPTT off suppresses cockpit PTT publication.
-        forces_tx.send_replace((false, false, false, false));
+        forces_tx.send_replace((false, false, false, false, false));
         sender
             .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
             .await
@@ -1257,7 +1272,7 @@ mod tests {
             !*ptt_rx.borrow(),
             "disallowed cockpit PTT stays unpublished"
         );
-        forces_tx.send_replace((false, false, true, false));
+        forces_tx.send_replace((false, false, true, false, false));
         // Cockpit mic switch publishes PTT state (radios unchanged).
         sender
             .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
@@ -1275,7 +1290,7 @@ mod tests {
         assert!(pressed.is_ok(), "cockpit PTT should publish");
         // AllowDCSPTT off suppresses cockpit PTT publication on
         // the next datagram; re-enabling publishes it again.
-        forces_tx.send_replace((false, false, false, false));
+        forces_tx.send_replace((false, false, false, false, false));
         sender
             .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
             .await
@@ -1290,7 +1305,7 @@ mod tests {
         })
         .await;
         assert!(suppressed.is_ok(), "disallowed cockpit PTT unpublished");
-        forces_tx.send_replace((false, false, true, false));
+        forces_tx.send_replace((false, false, true, false, false));
         sender
             .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
             .await
@@ -1366,6 +1381,41 @@ mod tests {
             *transponder_rx.borrow(),
             None,
             "stale cockpit reports no transponder"
+        );
+        // Expansion radios drop while expansion is disallowed,
+        // then apply once allowed.
+        let expansion_payload = br#"{"radios":[{"freq":1,"modulation":2},{"freq":253000000,"modulation":0,"expansion":true}],"selected":1}"#;
+        sender
+            .send_to(expansion_payload.as_slice(), address)
+            .await
+            .unwrap();
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let RadioEdit::Replace(radios) = edit.change else {
+            panic!("expected Replace edit");
+        };
+        assert_eq!(
+            radios[1].modulation,
+            Modulation::DISABLED,
+            "expansion radio dropped while disallowed"
+        );
+        expansion_allowed_tx.send_replace(true);
+        sender
+            .send_to(expansion_payload.as_slice(), address)
+            .await
+            .unwrap();
+        let edit = timeout(Duration::from_secs(2), edits_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let RadioEdit::Replace(radios) = edit.change else {
+            panic!("expected Replace edit");
+        };
+        assert_eq!(
+            radios[1].frequency_hz, 253_000_000.0,
+            "expansion radio applies once allowed"
         );
         stop_tx.send_replace(true);
         let _ = timeout(Duration::from_secs(2), task).await;
@@ -1483,7 +1533,7 @@ mod tests {
             ..Default::default()
         });
         let (control_tx, control_rx) = watch::channel(1);
-        let (forces_tx, forces_rx) = watch::channel((false, false, true, false));
+        let (forces_tx, forces_rx) = watch::channel((false, false, true, false, false));
         let (client_tx, client_rx) =
             watch::channel((vec![(String::new(), vec![preset("Xray", 250.0)])], 2u8));
         let task = tokio::spawn(command_listener(
@@ -1673,7 +1723,7 @@ mod tests {
         );
         // Always-allow-transponder-overlay forces the gate open
         // (control 0 COCKPIT), but DISABLED (2) stays blocked.
-        forces_tx.send_replace((false, true, true, false));
+        forces_tx.send_replace((false, true, true, false, false));
         send!(r#"{"Command":8,"Code":1200}"#);
         let forced = timeout(Duration::from_secs(2), async {
             loop {

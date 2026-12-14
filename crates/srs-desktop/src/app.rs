@@ -58,7 +58,7 @@ struct App {
     lua_unit_id: Option<u32>,
     dcs_control: i32,
     always_transponder_overlay: bool,
-    control_forces_sent: (bool, bool, bool, bool),
+    control_forces_sent: (bool, bool, bool, bool, bool),
     /// Latest server preset channels mirrored from session
     /// details, plus the overlay channel-combo sync guards
     /// (signature of the last pushed model, frequency bits of
@@ -451,6 +451,7 @@ impl App {
             self.always_transponder_overlay,
             ui.get_allow_dcs_ptt(),
             ui.get_rotary_style_increment(),
+            ui.get_disable_expansion_radios(),
         );
         self.control_forces_sent = forces;
         if let Some(handle) = &self.handle {
@@ -705,6 +706,7 @@ impl App {
             always_allow_transponder_overlay: ui.get_always_allow_transponder_overlay(),
             allow_dcs_ptt: ui.get_allow_dcs_ptt(),
             rotary_style_increment: ui.get_rotary_style_increment(),
+            disable_expansion_radios: ui.get_disable_expansion_radios(),
             intercom_channel: self.profiles.preferences.intercom_channel,
             nato_tone_volume: Self::gain_percent(ui.get_tone_nato_volume()),
             havequick_tone_volume: Self::gain_percent(ui.get_tone_havequick_volume()),
@@ -1510,6 +1512,7 @@ impl App {
             config.always_allow_transponder_overlay = ui.get_always_allow_transponder_overlay();
             config.allow_dcs_ptt = ui.get_allow_dcs_ptt();
             config.rotary_style_increment = ui.get_rotary_style_increment();
+            config.disable_expansion_radios = ui.get_disable_expansion_radios();
             config.intercom_channel = self.profiles.preferences.intercom_channel;
             config.retry = ui.get_retry();
             Handle::start(
@@ -2342,6 +2345,7 @@ impl App {
                     ui.set_always_allow_transponder_overlay(prefs.always_allow_transponder_overlay);
                     ui.set_allow_dcs_ptt(prefs.allow_dcs_ptt);
                     ui.set_rotary_style_increment(prefs.rotary_style_increment);
+                    ui.set_disable_expansion_radios(prefs.disable_expansion_radios);
                     if !prefs.last_server.is_empty() {
                         ui.set_server(prefs.last_server.as_str().into());
                     }
@@ -2643,6 +2647,7 @@ impl App {
             self.always_transponder_overlay,
             ui.get_allow_dcs_ptt(),
             ui.get_rotary_style_increment(),
+            ui.get_disable_expansion_radios(),
         );
         if forces != self.control_forces_sent {
             self.control_forces_sent = forces;
@@ -2859,7 +2864,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         lua_unit_id: None,
         dcs_control: 0,
         always_transponder_overlay: false,
-        control_forces_sent: (false, false, true, false),
+        control_forces_sent: (false, false, true, false, false),
         server_presets: Vec::new(),
         preset_selection: 2,
         client_presets,

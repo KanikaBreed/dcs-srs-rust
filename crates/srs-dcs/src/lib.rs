@@ -74,6 +74,11 @@ pub struct CockpitState {
     /// unknown values normalize to -1 (never HOTAS). Channel
     /// up/down commands gate on HOTAS like upstream.
     pub control: i32,
+    /// Per-slot expansion flags as reported by Lua (`expansion`):
+    /// expansion radios are dropped at apply time unless the
+    /// server allows expansion and the user has not disabled it
+    /// (upstream `DCSRadioSyncHandler` gate).
+    pub expansion: [bool; RADIO_COUNT],
     /// Effective global simultaneous-transmission toggle:
     /// upstream sets it (under EXTERNAL_DCS_CONTROL) when any
     /// Lua-reported radio carries `simul`. Under internal SRS
@@ -167,6 +172,8 @@ struct CockpitRadio {
     enc_key: Option<u32>,
     #[serde(default)]
     retransmit: bool,
+    #[serde(default)]
+    expansion: bool,
     #[serde(default)]
     simul: bool,
     #[serde(default, rename = "rxOnly")]
@@ -302,6 +309,9 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
         position,
         ambient,
         iff,
+        expansion: std::array::from_fn(|slot| {
+            info.radios.get(slot).is_some_and(|raw| raw.expansion)
+        }),
         simultaneous_transmission,
         // Upstream default is HOTAS (0); unrepresentable values
         // normalize to -1 so they never pass the HOTAS gate.
@@ -806,6 +816,12 @@ mod tests {
         assert_eq!(state.unit_id, Some(100_000_001));
         assert!(state.ptt, "cockpit mic switch reported pressed");
         assert_eq!(state.control, 0, "absent control defaults HOTAS");
+        let expanded = parse_player_radio_info(
+            br#"{"radios":[{"freq":1,"modulation":2},{"freq":252000000,"modulation":0,"expansion":true}]}"#
+                .as_slice(),
+        )
+        .unwrap();
+        assert!(expanded.expansion[1] && !expanded.expansion[0]);
         let cockpit = parse_player_radio_info(br#"{"radios":[],"control":1}"#.as_slice()).unwrap();
         assert_eq!(cockpit.control, 1, "IN_COCKPIT reported by Lua");
         assert!(
