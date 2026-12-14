@@ -62,6 +62,9 @@ struct App {
     /// (signature of the last pushed model, frequency bits of
     /// the last pushed selection index).
     server_presets: Vec<(String, Vec<srs_client::ServerPresetChannel>)>,
+    /// Preset source selection (upstream ordinals 0/1/2), mirrored
+    /// from the Settings combo each tick.
+    preset_selection: u8,
     /// Client preset-file channels loaded at startup (normalized
     /// file-name keys), merged client-first like upstream's
     /// default selection mode.
@@ -647,6 +650,7 @@ impl App {
             denoise_enabled: ui.get_denoise_enabled(),
             denoise_attenuation_db: ui.get_denoise_attenuation().round().clamp(-60.0, 0.0) as i8,
             allow_server_eam_preset: ui.get_allow_server_preset(),
+            server_preset_selection: [2, 1, 0][ui.get_preset_source().clamp(0, 2) as usize],
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
             dcs_enabled: ui.get_dcs_enabled(),
@@ -1706,14 +1710,23 @@ impl App {
     /// USE_CLIENT_AND_SERVER_IF_SET merge; the selection-mode
     /// setting itself is not modeled yet).
     fn effective_channels(&self, radio_name: &str) -> Vec<srs_client::ServerPresetChannel> {
-        let mut channels =
-            srs_client::preset_channels_for(&self.client_presets, radio_name).to_vec();
-        channels.extend(
-            srs_client::preset_channels_for(&self.server_presets, radio_name)
-                .iter()
-                .cloned(),
-        );
-        channels
+        // Upstream ServerPresetConfiguration merge: 1 = client
+        // only, 0 = server only if set (else client), 2/default =
+        // both with client priority.
+        let client = || srs_client::preset_channels_for(&self.client_presets, radio_name).to_vec();
+        let server = || srs_client::preset_channels_for(&self.server_presets, radio_name).to_vec();
+        match self.preset_selection {
+            1 => client(),
+            0 => {
+                let server = server();
+                if server.is_empty() { client() } else { server }
+            }
+            _ => {
+                let mut channels = client();
+                channels.extend(server());
+                channels
+            }
+        }
     }
     /// Apply an overlay channel-dropdown selection to the selected
     /// radio through the validated tune path (upstream
@@ -2009,6 +2022,11 @@ impl App {
                     ui.set_denoise_enabled(prefs.denoise_enabled);
                     ui.set_denoise_attenuation(f32::from(prefs.denoise_attenuation_db));
                     ui.set_allow_server_preset(prefs.allow_server_eam_preset);
+                    ui.set_preset_source(match prefs.server_preset_selection {
+                        1 => 1,
+                        0 => 2,
+                        _ => 0,
+                    });
                     let tones = srs_toc::ToneSettings::from_bits(prefs.tone_effects);
                     ui.set_tone_rx_start(tones.rx_start);
                     ui.set_tone_rx_end(tones.rx_end);
@@ -2264,6 +2282,9 @@ impl App {
         self.dcs_linked = snapshot.dcs_linked;
         self.lua_unit_id = snapshot.lua_unit_id;
         self.dcs_control = snapshot.dcs_control;
+        // Settings combo order is [both, client-only, server-if-set]
+        // mapping to upstream ordinals [2, 1, 0].
+        self.preset_selection = [2, 1, 0][ui.get_preset_source().clamp(0, 2) as usize];
         if self.server_presets != snapshot.details.server_presets {
             self.server_presets = snapshot.details.server_presets.clone();
         }
@@ -2466,6 +2487,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         lua_unit_id: None,
         dcs_control: 0,
         server_presets: Vec::new(),
+        preset_selection: 2,
         client_presets,
         channel_sync: String::new(),
         channel_freq_sync: u64::MAX,
