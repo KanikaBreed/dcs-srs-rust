@@ -373,24 +373,22 @@ pub(crate) fn channel_frequency_hz(
     }
 }
 
-/// One channel step over a radio's server preset list (upstream
+/// One channel step over a radio's resolved preset list (upstream
 /// `RadioChannelUp`/`Down` core): wrap at both ends; an unknown
 /// current channel (no frequency match) goes to the first preset
-/// stepping up or the last stepping down. Callers apply their own
-/// gates (9040: HOTAS control; keyboard: linked HOTAS).
+/// stepping up or the last stepping down. Callers resolve the list
+/// (server presets for 9040; merged client+server for UI surfaces)
+/// and apply their own gates (9040: HOTAS control; keyboard:
+/// linked HOTAS).
 pub(crate) fn channel_step(
     radios: &[Radio; srs_client::RADIO_COUNT],
-    server_presets: &[(String, Vec<srs_client::ServerPresetChannel>)],
     slot: usize,
     up: bool,
+    channels: &[srs_client::ServerPresetChannel],
 ) -> Option<srs_client::commands::RadioEdit> {
     use srs_client::commands::RadioChange;
     let radio = radios.get(slot)?;
-    if !tunable(radio) {
-        return None;
-    }
-    let channels = srs_client::preset_channels_for(server_presets, &radio.name);
-    if channels.is_empty() {
+    if !tunable(radio) || channels.is_empty() {
         return None;
     }
     let current = channels.iter().position(|channel| {
@@ -412,6 +410,85 @@ pub(crate) fn channel_step(
         }
         .into(),
     )
+}
+
+/// Parse one upstream client preset file (`FilePresetChannelsStore`
+/// text format): one channel per line, `Name|frequency` or a bare
+/// frequency; unparseable/non-finite lines are skipped. For MIDS
+/// radios the value is the Link-16 channel number (interpreted at
+/// the use site, exactly like server entries). Bounded to 256
+/// channels; names control-stripped and capped at 128 bytes.
+pub(crate) fn parse_preset_file(text: &str) -> Vec<srs_client::ServerPresetChannel> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() {
+                return None;
+            }
+            let (name, value) = match line.split_once('|') {
+                Some((name, value)) => (name.trim(), value.trim()),
+                None => ("", line),
+            };
+            let frequency_mhz: f64 = value.parse().ok()?;
+            if !frequency_mhz.is_finite() {
+                return None;
+            }
+            let mut bounded = String::new();
+            for ch in name.chars().filter(|ch| !ch.is_control()) {
+                if bounded.len() + ch.len_utf8() > 128 {
+                    break;
+                }
+                bounded.push(ch);
+            }
+            Some(srs_client::ServerPresetChannel {
+                name: bounded.trim().to_owned(),
+                frequency_mhz,
+            })
+        })
+        .take(256)
+        .collect()
+}
+
+/// Load client preset files (`*.txt`, one per radio name) from
+/// `dir` (upstream `FilePresetChannelsStore` folder role; ours is
+/// the profile-adjacent `channel-presets/` directory, loaded once
+/// at startup). Keys are normalized file base names; files are
+/// read in sorted-path order, bounded (64 files, 1 MiB each);
+/// a missing/unreadable directory yields an empty list.
+pub(crate) fn load_client_presets(
+    dir: &std::path::Path,
+) -> Vec<(String, Vec<srs_client::ServerPresetChannel>)> {
+    use std::io::Read;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<std::path::PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+        })
+        .collect();
+    paths.sort();
+    paths.truncate(64);
+    let mut presets = Vec::new();
+    for path in paths {
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let Ok(file) = std::fs::File::open(&path) else {
+            continue;
+        };
+        let mut text = String::new();
+        if file.take(1_000_000).read_to_string(&mut text).is_err() {
+            continue;
+        }
+        presets.push((
+            srs_client::preset_name_normalized(stem),
+            parse_preset_file(&text),
+        ));
+    }
+    presets
 }
 
 fn tunable(radio: &Radio) -> bool {
@@ -624,9 +701,9 @@ pub(crate) fn translate_command(
             }
             channel_step(
                 radios,
-                server_presets,
                 slot,
                 command.command == UdpCommand::ChannelUp,
+                srs_client::preset_channels_for(server_presets, &radio.name),
             )
             .map(|change| CommandAction::Edit {
                 change,
@@ -1493,6 +1570,34 @@ mod tests {
         assert!(edits_rx.try_recv().is_err());
         stop_tx.send_replace(true);
         let _ = timeout(Duration::from_secs(2), task).await;
+    }
+
+    #[test]
+    fn preset_file_parses_upstream_line_format() {
+        let parsed = parse_preset_file(
+            "Ground Tower|251.5\n243.0\nnot a frequency\nBad|1e999\n\n  Approach  |  241.25  \n",
+        );
+        assert_eq!(parsed.len(), 3, "junk/non-finite/blank lines skipped");
+        assert_eq!(parsed[0].name, "Ground Tower");
+        assert_eq!(parsed[0].frequency_mhz, 251.5);
+        assert_eq!(parsed[1].name, "", "bare frequency has no name");
+        assert_eq!(parsed[1].frequency_mhz, 243.0);
+        assert_eq!(parsed[2].name, "Approach", "fields trimmed");
+        assert_eq!(parsed[2].frequency_mhz, 241.25);
+    }
+
+    #[test]
+    fn client_preset_files_load_sorted_and_normalized() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("ARC-210.txt"), "Ground|251.5\n").unwrap();
+        std::fs::write(dir.path().join("arc164.txt"), "Tower|241.0\n").unwrap();
+        std::fs::write(dir.path().join("notes.md"), "ignored").unwrap();
+        let loaded = load_client_presets(dir.path());
+        assert_eq!(loaded.len(), 2, "only .txt files load");
+        let arc210 = srs_client::preset_channels_for(&loaded, "ARC-210 (VHF)");
+        assert_eq!(arc210.len(), 1);
+        assert_eq!(arc210[0].name, "Ground");
+        assert!(load_client_presets(&dir.path().join("missing")).is_empty());
     }
 
     #[test]

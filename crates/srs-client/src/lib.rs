@@ -20,6 +20,7 @@ pub mod voice;
 pub use model::{
     AmbientState, Coalition, EAM_UNIT_ID, INTERCOM_UNIT_ID_OFFSET, Identity, RADIO_COUNT, Radio,
     ServerPresetChannel, TransponderState, disabled_radios, preset_channels_for,
+    preset_name_normalized,
 };
 use serde_json::{Map, Value};
 use srs_protocol::{

@@ -62,6 +62,10 @@ struct App {
     /// (signature of the last pushed model, frequency bits of
     /// the last pushed selection index).
     server_presets: Vec<(String, Vec<srs_client::ServerPresetChannel>)>,
+    /// Client preset-file channels loaded at startup (normalized
+    /// file-name keys), merged client-first like upstream's
+    /// default selection mode.
+    client_presets: Vec<(String, Vec<srs_client::ServerPresetChannel>)>,
     channel_sync: String,
     channel_freq_sync: u64,
     /// Active instructor link: (slot, radio snapshot to restore on
@@ -1226,11 +1230,13 @@ impl App {
         if matches!(action, Action::ChannelUp | Action::ChannelDown)
             && self.dcs_linked
             && self.dcs_control == 0
+            && let Some(radio) = self.radios.get(slot as usize).cloned()
+            && let channels = self.effective_channels(&radio.name)
             && let Some(change) = crate::dcs::channel_step(
                 &self.radios,
-                &self.server_presets,
                 slot as usize,
                 matches!(action, Action::ChannelUp),
+                &channels,
             )
         {
             let result = self.apply_edit(ui, change, None, None);
@@ -1679,6 +1685,20 @@ impl App {
         }
         self.apply_edit(ui, RadioChange::Guard { slot, hz }.into(), None, None)
     }
+    /// Effective preset channels for a radio name: client file
+    /// presets first, then server presets (upstream's default
+    /// USE_CLIENT_AND_SERVER_IF_SET merge; the selection-mode
+    /// setting itself is not modeled yet).
+    fn effective_channels(&self, radio_name: &str) -> Vec<srs_client::ServerPresetChannel> {
+        let mut channels =
+            srs_client::preset_channels_for(&self.client_presets, radio_name).to_vec();
+        channels.extend(
+            srs_client::preset_channels_for(&self.server_presets, radio_name)
+                .iter()
+                .cloned(),
+        );
+        channels
+    }
     /// Apply an overlay channel-dropdown selection to the selected
     /// radio through the validated tune path (upstream
     /// `SelectRadioChannel` gates: tunable modulation only).
@@ -1693,7 +1713,7 @@ impl App {
         ) {
             return Err(Problem::Radio);
         }
-        let channels = srs_client::preset_channels_for(&self.server_presets, &radio.name);
+        let channels = self.effective_channels(&radio.name);
         let Some(channel) = usize::try_from(index)
             .ok()
             .and_then(|index| channels.get(index))
@@ -2265,11 +2285,11 @@ impl App {
                 overlay.set_intercom_seat(i32::try_from(channel).unwrap_or(i32::MAX));
             }
             // Overlay channel dropdown: model follows the selected
-            // radio's server preset list (push only on signature
-            // change so an open dropdown is not churned by ticks);
-            // the index follows the radio frequency.
+            // radio's effective (client+server) preset list (push
+            // only on signature change so an open dropdown is not
+            // churned by ticks); the index follows the frequency.
             if let Some(radio) = self.radios.get(ui.get_selected() as usize) {
-                let channels = srs_client::preset_channels_for(&self.server_presets, &radio.name);
+                let channels = self.effective_channels(&radio.name);
                 let signature = channels
                     .iter()
                     .map(|c| format!("{}|{};", c.name, c.frequency_mhz.to_bits()))
@@ -2399,6 +2419,15 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         .and_then(|path| path.parent())
         .map(|dir| dir.join("recordings").to_string_lossy().into_owned())
         .unwrap_or_default();
+    let client_presets = profile_path
+        .as_ref()
+        .and_then(|path| path.parent())
+        .map(|dir| dir.join("channel-presets"))
+        .or_else(|| {
+            Worker::default_path()
+                .and_then(|path| path.parent().map(|dir| dir.join("channel-presets")))
+        })
+        .map_or_else(Vec::new, |dir| crate::dcs::load_client_presets(&dir));
     ui.set_recording_dir_display(recording_base_dir.clone().into());
     let storage = Worker::start(profile_path).ok();
     ui.set_storage_busy(storage.is_some());
@@ -2421,6 +2450,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         lua_unit_id: None,
         dcs_control: 0,
         server_presets: Vec::new(),
+        client_presets,
         channel_sync: String::new(),
         channel_freq_sync: u64::MAX,
         instructor_allowed: false,
