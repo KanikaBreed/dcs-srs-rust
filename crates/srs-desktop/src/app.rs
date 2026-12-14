@@ -707,6 +707,7 @@ impl App {
             rotary_style_increment: ui.get_rotary_style_increment(),
             nato_tone_volume: Self::gain_percent(ui.get_tone_nato_volume()),
             havequick_tone_volume: Self::gain_percent(ui.get_tone_havequick_volume()),
+            instructor_mode_enabled: ui.get_instructor_mode_enabled(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
             dcs_enabled: ui.get_dcs_enabled(),
@@ -2353,6 +2354,7 @@ impl App {
                     ui.set_tone_havequick(tones.havequick);
                     ui.set_tone_nato_volume(f32::from(prefs.nato_tone_volume));
                     ui.set_tone_havequick_volume(f32::from(prefs.havequick_tone_volume));
+                    ui.set_instructor_mode_enabled(prefs.instructor_mode_enabled);
                     ui.set_dcs_enabled(prefs.dcs_enabled);
                     ui.set_background_noise_enabled(prefs.background_noise_enabled);
                     ui.set_noise_gain(f32::from(prefs.noise_gain_db));
@@ -2478,12 +2480,15 @@ impl App {
         };
         let snapshot = handle.view.borrow().clone();
         let finished = handle.finished();
-        self.instructor_allowed = srs_toc::observation::POLICY_KEYS
-            .iter()
-            .position(|key| *key == "ALLOW_INSTRUCTOR_MODE")
-            .and_then(|index| snapshot.details.policy.get(index).copied())
-            .flatten()
-            == Some(true);
+        // Instructor linking needs both the server policy and the
+        // local InstructorMode opt-in (upstream gate).
+        self.instructor_allowed = ui.get_instructor_mode_enabled()
+            && srs_toc::observation::POLICY_KEYS
+                .iter()
+                .position(|key| *key == "ALLOW_INSTRUCTOR_MODE")
+                .and_then(|index| snapshot.details.policy.get(index).copied())
+                .flatten()
+                == Some(true);
         self.publish_details(ui, snapshot.details.clone());
         ui.set_retry_attempt(snapshot.retry_attempt as i32);
         ui.set_rejected(snapshot.status.rejected_packets.to_string().into());
