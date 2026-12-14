@@ -111,9 +111,10 @@ freshness — must be documented before enabling by default).
    for GUI edits), selected slot adopted edge-wise by the UI.
    Opt-in via Settings (default off, schema v14). Validation: schema
    unit tests plus a real-UDP listener integration test (malformed
-   drop, apply, dedupe, change, freshness unlink). A python fake-Lua
-   end-to-end harness against the desktop binary remains future work.
-   No DCS needed.
+   drop, apply, dedupe, change, freshness unlink), and a fake-Lua
+   phase in the desktop smoke (`test_stock_server.py --desktop-only`)
+   driving the real binary: 9084 sync applies, a 9040 command
+   retunes, and combined state arrives on 7080. No DCS needed.
 2. **Outbound state to DCS (7080 + panels 7082) — DONE.**
    `CombinedRadioState` (radio info, sending/receiving state,
    tuned-client counts gated by `SHOW_TUNED_COUNT`, client count)
@@ -121,9 +122,9 @@ freshness — must be documented before enabling by default).
    and opted in. Sending/receiving state comes from new TOC `Status`
    fields (transmitting slot; per-radio receive marks with
    secondary flags). Serializer/shape unit tests plus payload
-   mapping tests cover the format; a fake-Lua receive-side harness
-   remains future work (phase 1's listener test covers the inbound
-   direction over real UDP).
+   mapping tests cover the format; the desktop-smoke fake-Lua phase
+   also receives real combined-state datagrams on 7080 from the
+   running binary.
 3. **Cockpit PTT source — DONE (selected-radio only).** Lua-reported
    `ptt` becomes a synthetic lease intent on the cockpit-selected
    slot (falling back to the UI selection) with existing

@@ -3244,6 +3244,13 @@ mod tests {
         let mut peer: Option<Peer> = None;
         let mut saw_rx = false;
         let mut saw_radio_rx = false;
+        // Fake-Lua peers for the DCS phase (steps 39+): outbound
+        // datagrams to the 9084/9040 listeners, combined state
+        // received on 7080.
+        let lua = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let combined =
+            std::net::UdpSocket::bind(("127.0.0.1", srs_dcs::DCS_OUTGOING_PORT)).unwrap();
+        combined.set_nonblocking(true).unwrap();
         let driver = Timer::default();
         driver.start(TimerMode::Repeated, Duration::from_millis(50), move || {
             let ui = weak.upgrade().unwrap();
@@ -3673,6 +3680,63 @@ mod tests {
                 }
                 38 if !ui.get_diagnostic_active() => {
                     assert_eq!(ui.get_diagnostic_state(), 3);
+                    // DCS phase: reconnect with the DCS link on.
+                    ui.set_password("fixture-blue".into());
+                    ui.set_dcs_enabled(true);
+                    ui.invoke_connect_requested();
+                    *step = 39;
+                }
+                39 if ui.get_ready() => {
+                    // Fake Lua cockpit report: radio 1 at 253 MHz.
+                    lua.send_to(
+                        br#"{"radios":[{"freq":1,"modulation":2},{"freq":253000000,"modulation":0,"name":"Lua Net"}],"selected":1,"unitId":100000001}"#,
+                        ("127.0.0.1", srs_dcs::DCS_INCOMING_PORT),
+                    )
+                    .unwrap();
+                    *step = 40;
+                }
+                40 if ui.get_dcs_linked()
+                    && state.borrow().radios[1].frequency_hz == 253_000_000.0 =>
+                {
+                    assert_eq!(state.borrow().radios[1].name, "Lua Net");
+                    // External 9040 frequency-set command.
+                    lua.send_to(
+                        br#"{"RadioId":1,"Command":12,"Frequency":254.0}"#,
+                        ("127.0.0.1", srs_dcs::DCS_COMMAND_PORT),
+                    )
+                    .unwrap();
+                    *step = 41;
+                }
+                41 => {
+                    if state.borrow().radios[1].frequency_hz == 254_000_000.0 {
+                        // Drain combined-state datagrams on 7080
+                        // until the retuned frequency shows up.
+                        let mut buf = [0u8; 65536];
+                        let mut saw = false;
+                        loop {
+                            match combined.recv_from(&mut buf) {
+                                Ok((count, _)) => {
+                                    let text = String::from_utf8_lossy(&buf[..count]);
+                                    if text.contains("254000000") {
+                                        saw = true;
+                                        break;
+                                    }
+                                }
+                                Err(error)
+                                    if error.kind() == std::io::ErrorKind::WouldBlock =>
+                                {
+                                    break;
+                                }
+                                Err(error) => panic!("combined receive failed: {error}"),
+                            }
+                        }
+                        if saw {
+                            ui.invoke_disconnect_requested();
+                            *step = 42;
+                        }
+                    }
+                }
+                42 if !ui.get_busy() => {
                     *done.borrow_mut() = true;
                     slint::quit_event_loop().unwrap();
                 }
