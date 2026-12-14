@@ -176,6 +176,8 @@ export component MainWindow inherits Window {
     callback select-radio(int);
     callback edit-radio(int);
     callback channel-select(int);
+    callback preset-reload;
+    callback preset-create;
     callback edit-monitor(int, bool);
     callback edit-pan(int);
     callback pointer-input(int);
@@ -424,6 +426,8 @@ export component MainWindow inherits Window {
                         ComboBox { model: root.channel-names; current-index <=> root.channel-index; enabled: root.can-edit && root.channel-names.length > 0; accessible-label: Strings.channel;
                             selected(value) => { root.channel-select(self.current-index); }
                         }
+                        Button { text: Strings.preset-reload; enabled: root.can-edit; clicked => { root.preset-reload(); } }
+                        Button { text: Strings.preset-create; enabled: root.can-edit && root.channel-names.length == 0; clicked => { root.preset-create(); } }
                     }
                     HorizontalLayout { spacing: 12px;
                         VerticalLayout { spacing: 4px;
@@ -810,6 +814,8 @@ export component OverlayWindow inherits Window {
     in property<[string]> channel-names;
     in-out property<int> channel-index: -1;
     callback channel-select(int);
+    callback preset-reload;
+    callback preset-create;
     callback ptt-changed(bool);
     VerticalLayout {
         padding: 8px; spacing: 4px;
@@ -949,6 +955,8 @@ export component OverlayWindow inherits Window {
             ComboBox { model: root.channel-names; current-index <=> root.channel-index; enabled: root.channel-names.length > 0; accessible-label: Strings.overlay-channel;
                 selected(value) => { root.channel-select(self.current-index); }
             }
+            Button { text: Strings.preset-reload; clicked => { root.preset-reload(); } }
+            Button { text: Strings.preset-create; enabled: root.channel-names.length == 0; clicked => { root.preset-create(); } }
         }
         Label { text: Strings.overlay-help; wrap: word-wrap; }
     }

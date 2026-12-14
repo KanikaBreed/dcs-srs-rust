@@ -69,6 +69,7 @@ struct App {
     /// file-name keys), merged client-first like upstream's
     /// default selection mode.
     client_presets: Vec<(String, Vec<srs_client::ServerPresetChannel>)>,
+    channel_presets_dir: Option<std::path::PathBuf>,
     channel_sync: String,
     channel_freq_sync: u64,
     /// Active instructor link: (slot, radio snapshot to restore on
@@ -1728,6 +1729,34 @@ impl App {
             }
         }
     }
+    /// Re-read client preset files and force combo resync
+    /// (upstream Reload button).
+    fn reload_client_presets(&mut self, ui: &MainWindow) {
+        if let Some(dir) = &self.channel_presets_dir {
+            self.client_presets = crate::dcs::load_client_presets(dir);
+        }
+        self.channel_sync.clear();
+        self.channel_freq_sync = u64::MAX;
+        self.editor(ui);
+    }
+    /// Create the selected radio's preset file if missing, then
+    /// reload (upstream Create button; the file is edited
+    /// externally and picked up on Reload).
+    fn create_preset_file(&mut self, ui: &MainWindow) -> Result<(), Problem> {
+        let slot = ui.get_selected() as usize;
+        let radio = self.radios.get(slot).ok_or(Problem::Radio)?;
+        if matches!(
+            radio.modulation,
+            Modulation::DISABLED | Modulation::INTERCOM
+        ) {
+            return Err(Problem::Radio);
+        }
+        let name = radio.name.clone();
+        let dir = self.channel_presets_dir.clone().ok_or(Problem::Profile)?;
+        crate::dcs::create_preset_file(&dir, &name).ok_or(Problem::Profile)?;
+        self.reload_client_presets(ui);
+        Ok(())
+    }
     /// Apply an overlay channel-dropdown selection to the selected
     /// radio through the validated tune path (upstream
     /// `SelectRadioChannel` gates: tunable modulation only).
@@ -2456,15 +2485,17 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         .and_then(|path| path.parent())
         .map(|dir| dir.join("recordings").to_string_lossy().into_owned())
         .unwrap_or_default();
-    let client_presets = profile_path
+    let channel_presets_dir = profile_path
         .as_ref()
         .and_then(|path| path.parent())
         .map(|dir| dir.join("channel-presets"))
         .or_else(|| {
             Worker::default_path()
                 .and_then(|path| path.parent().map(|dir| dir.join("channel-presets")))
-        })
-        .map_or_else(Vec::new, |dir| crate::dcs::load_client_presets(&dir));
+        });
+    let client_presets = channel_presets_dir
+        .as_deref()
+        .map_or_else(Vec::new, crate::dcs::load_client_presets);
     ui.set_recording_dir_display(recording_base_dir.clone().into());
     let storage = Worker::start(profile_path).ok();
     ui.set_storage_busy(storage.is_some());
@@ -2489,6 +2520,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         server_presets: Vec::new(),
         preset_selection: 2,
         client_presets,
+        channel_presets_dir,
         channel_sync: String::new(),
         channel_freq_sync: u64::MAX,
         instructor_allowed: false,
@@ -2636,6 +2668,21 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_channel_select(move |index| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     let result = state.select_channel(&main, index);
+                    main.set_problem(result.err().unwrap_or(Problem::None) as i32);
+                }
+            });
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_preset_reload(move || {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.reload_client_presets(&main);
+                }
+            });
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_preset_create(move || {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    let result = state.create_preset_file(&main);
                     main.set_problem(result.err().unwrap_or(Problem::None) as i32);
                 }
             });
@@ -2848,6 +2895,13 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_channel_select, |state, window, index| {
         let result = state.select_channel(&window, index);
+        window.set_problem(result.err().unwrap_or(Problem::None) as i32);
+    });
+    callback!(on_preset_reload, |state, window| {
+        state.reload_client_presets(&window);
+    });
+    callback!(on_preset_create, |state, window| {
+        let result = state.create_preset_file(&window);
         window.set_problem(result.err().unwrap_or(Problem::None) as i32);
     });
     callback!(on_profile_action, |state, window, action| {

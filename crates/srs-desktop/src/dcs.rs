@@ -491,6 +491,31 @@ pub(crate) fn load_client_presets(
     presets
 }
 
+/// Create the preset file for a radio name if missing (upstream
+/// `FilePresetChannelsStore.CreatePresetFile`): the directory is
+/// created as needed and an existing file is kept. Returns the
+/// path, or `None` for an empty normalized name / IO failure.
+pub(crate) fn create_preset_file(
+    dir: &std::path::Path,
+    radio_name: &str,
+) -> Option<std::path::PathBuf> {
+    let normalized = srs_client::preset_name_normalized(radio_name);
+    if normalized.is_empty() {
+        return None;
+    }
+    std::fs::create_dir_all(dir).ok()?;
+    let path = dir.join(format!("{normalized}.txt"));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(_) => Some(path),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Some(path),
+        Err(_) => None,
+    }
+}
+
 fn tunable(radio: &Radio) -> bool {
     !matches!(
         radio.modulation,
@@ -1598,6 +1623,28 @@ mod tests {
         assert_eq!(arc210.len(), 1);
         assert_eq!(arc210[0].name, "Ground");
         assert!(load_client_presets(&dir.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn client_preset_file_creation_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let presets = dir.path().join("channel-presets");
+        let path = create_preset_file(&presets, "ARC-210 (VHF)").unwrap();
+        assert_eq!(path.file_name().unwrap(), "arc210vhf.txt");
+        assert!(path.exists());
+        assert_eq!(
+            create_preset_file(&presets, "ARC-210 (VHF)").unwrap(),
+            path,
+            "existing file is kept and returned"
+        );
+        assert!(
+            create_preset_file(&presets, "!!!").is_none(),
+            "empty normalized name rejected"
+        );
+        let loaded = load_client_presets(&presets);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].0, "arc210vhf");
+        assert!(loaded[0].1.is_empty(), "new file starts empty");
     }
 
     #[test]
