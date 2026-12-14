@@ -10,6 +10,7 @@ description = "Windows and Linux standalone SRS TOC desktop client"
 [dependencies]
 slint = { version = "=1.19.0", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
 srs-client = { path = "../srs-client" }
+srs-core = { path = "../srs-core" }
 srs-dcs = { path = "../srs-dcs" }
 srs-device = { path = "../srs-device" }
 srs-protocol = { path = "../srs-protocol" }

@@ -203,6 +203,14 @@ pub fn signal_strength(own: [f64; 3], peer: [f64; 3], frequency_hz: f64) -> f64 
     distance_m(own, peer) / max
 }
 
+/// Link-16 (MIDS) channel frequency in Hz, upstream
+/// `RadioCalculator.Link16.ChannelToFrequency` at `d01f540c`:
+/// 1030.0 MHz base + 0.1 MHz per channel step, channel clamped
+/// to 0..=127 (so channel 1 is the familiar 1030.1 MHz center).
+pub fn mids_channel_frequency_hz(channel: i32) -> f64 {
+    1030.0e6 + 0.1e6 * f64::from(channel.clamp(0, 127))
+}
+
 /// Desktop IRL_RADIO_TX blocks these modulations while PTT is held.
 pub fn blocks_while_transmitting(modulation: Modulation) -> bool {
     matches!(

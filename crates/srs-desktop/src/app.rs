@@ -56,6 +56,13 @@ struct App {
     /// gate inputs for the overlay control).
     dcs_linked: bool,
     lua_unit_id: Option<u32>,
+    /// Latest server preset channels mirrored from session
+    /// details, plus the overlay channel-combo sync guards
+    /// (signature of the last pushed model, frequency bits of
+    /// the last pushed selection index).
+    server_presets: Vec<(String, Vec<srs_client::ServerPresetChannel>)>,
+    channel_sync: String,
+    channel_freq_sync: u64,
     /// Active instructor link: (slot, radio snapshot to restore on
     /// stop). Upstream replaces the AWACS radio with an intercom
     /// clone of the student's unit; ours does the same on the
@@ -282,6 +289,42 @@ fn instructor_clone(radio: &Radio, unit_id: u32) -> Radio {
     clone.name = "INTERCOM".into();
     clone.model = "INTERCOM".into();
     clone
+}
+
+/// Effective frequency of a server preset channel on a radio:
+/// MHz × 1e6 normally; MIDS entries carry the raw Link-16 channel
+/// number (1..=126 upstream) mapped through the Link-16 plan.
+fn channel_frequency_hz(
+    channel: &srs_client::ServerPresetChannel,
+    modulation: Modulation,
+) -> Option<f64> {
+    if modulation == Modulation::MIDS {
+        let mids_channel = channel.frequency_mhz as i32;
+        (1..127)
+            .contains(&mids_channel)
+            .then(|| srs_core::mids_channel_frequency_hz(mids_channel))
+    } else {
+        Some(channel.frequency_mhz * 1e6)
+    }
+}
+/// Dropdown label like upstream `NameChannel`: "N: name", with a
+/// frequency fallback for unnamed channels and the MIDS channel
+/// suffix on MIDS radios.
+fn channel_label(
+    index: usize,
+    channel: &srs_client::ServerPresetChannel,
+    modulation: Modulation,
+) -> String {
+    let name = if channel.name.is_empty() {
+        format!("{:.6} MHz", channel.frequency_mhz)
+    } else {
+        channel.name.clone()
+    };
+    if modulation == Modulation::MIDS {
+        format!("{} | {}", name, channel.frequency_mhz as i32)
+    } else {
+        format!("{}: {}", index + 1, name)
+    }
 }
 
 fn names(values: impl Iterator<Item = String>) -> ModelRc<SharedString> {
@@ -1629,6 +1672,43 @@ impl App {
         }
         self.apply_edit(ui, RadioChange::Guard { slot, hz }.into(), None, None)
     }
+    /// Apply an overlay channel-dropdown selection to the selected
+    /// radio through the validated tune path (upstream
+    /// `SelectRadioChannel` gates: tunable modulation only).
+    fn select_overlay_channel(&mut self, ui: &MainWindow, index: i32) -> Result<(), Problem> {
+        let slot = ui.get_selected() as usize;
+        let Some(radio) = self.radios.get(slot) else {
+            return Err(Problem::Radio);
+        };
+        if matches!(
+            radio.modulation,
+            Modulation::DISABLED | Modulation::INTERCOM
+        ) {
+            return Err(Problem::Radio);
+        }
+        let channels = srs_client::preset_channels_for(&self.server_presets, &radio.name);
+        let Some(channel) = usize::try_from(index)
+            .ok()
+            .and_then(|index| channels.get(index))
+        else {
+            return Err(Problem::Radio);
+        };
+        let Some(hz) = channel_frequency_hz(channel, radio.modulation) else {
+            return Err(Problem::Radio);
+        };
+        let modulation = radio.modulation;
+        self.apply_edit(
+            ui,
+            RadioChange::Tune {
+                slot,
+                hz,
+                modulation,
+            }
+            .into(),
+            None,
+            None,
+        )
+    }
     /// Remove one saved preset (shared by the main window and
     /// the overlay picker).
     fn remove_preset_by_index(&mut self, ui: &MainWindow, index: usize) -> Result<(), Problem> {
@@ -2134,6 +2214,9 @@ impl App {
         self.transponder = snapshot.transponder;
         self.dcs_linked = snapshot.dcs_linked;
         self.lua_unit_id = snapshot.lua_unit_id;
+        if self.server_presets != snapshot.details.server_presets {
+            self.server_presets = snapshot.details.server_presets.clone();
+        }
         if let Some(overlay) = &self.overlay {
             overlay.set_phase(phase_value);
             let (txp_text, txp_enabled) = match self.transponder {
@@ -2166,6 +2249,39 @@ impl App {
                 && let Some(channel) = *handle.intercom_channel.borrow()
             {
                 overlay.set_intercom_seat(i32::try_from(channel).unwrap_or(i32::MAX));
+            }
+            // Overlay channel dropdown: model follows the selected
+            // radio's server preset list (push only on signature
+            // change so an open dropdown is not churned by ticks);
+            // the index follows the radio frequency.
+            if let Some(radio) = self.radios.get(ui.get_selected() as usize) {
+                let channels = srs_client::preset_channels_for(&self.server_presets, &radio.name);
+                let signature = channels
+                    .iter()
+                    .map(|c| format!("{}|{};", c.name, c.frequency_mhz.to_bits()))
+                    .collect::<String>();
+                if signature != self.channel_sync {
+                    self.channel_sync = signature;
+                    self.channel_freq_sync = u64::MAX;
+                    overlay.set_channel_names(names(
+                        channels.iter().enumerate().map(|(index, channel)| {
+                            channel_label(index, channel, radio.modulation)
+                        }),
+                    ));
+                }
+                let bits = radio.frequency_hz.to_bits();
+                if bits != self.channel_freq_sync {
+                    self.channel_freq_sync = bits;
+                    let index = channels.iter().position(|channel| {
+                        channel_frequency_hz(channel, radio.modulation)
+                            .is_some_and(|hz| (hz - radio.frequency_hz).abs() < 1.0)
+                    });
+                    overlay.set_channel_index(
+                        index
+                            .and_then(|index| i32::try_from(index).ok())
+                            .unwrap_or(-1),
+                    );
+                }
             }
             if overlay.get_selected() != ui.get_selected()
                 && let Some(radio) = self.radios.get(ui.get_selected() as usize)
@@ -2289,6 +2405,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         transponder: None,
         dcs_linked: false,
         lua_unit_id: None,
+        server_presets: Vec::new(),
+        channel_sync: String::new(),
+        channel_freq_sync: u64::MAX,
         instructor_allowed: false,
         overlay_ptt_held: false,
         overlay_generation: 0,
@@ -2426,6 +2545,14 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_apply_freq(move |text| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     let result = state.apply_freq_text(&main, &text);
+                    main.set_problem(result.err().unwrap_or(Problem::None) as i32);
+                }
+            });
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_channel_select(move |index| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    let result = state.select_overlay_channel(&main, index);
                     main.set_problem(result.err().unwrap_or(Problem::None) as i32);
                 }
             });

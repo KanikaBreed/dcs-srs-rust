@@ -1,5 +1,7 @@
 use serde_json::Value;
-use srs_core::{ReceiveRadio, Reception, frequency_matches, match_radio};
+use srs_core::{
+    ReceiveRadio, Reception, frequency_matches, match_radio, mids_channel_frequency_hz,
+};
 use srs_protocol::voice::{Frequency, Modulation};
 
 #[test]
@@ -96,5 +98,20 @@ fn gis_helpers_match_upstream_radio_calculator() {
     assert_eq!(
         signal_strength([0.0, 0.0, 0.0], [1.0, 0.001, 0.0], 251e6),
         equator / max
+    );
+}
+
+#[test]
+fn mids_channel_frequency_matches_link16_plan() {
+    // Upstream RadioCalculator.Link16 at d01f540c: 1030.0 MHz base,
+    // 0.1 MHz steps, channel clamped 0..=127.
+    assert_eq!(mids_channel_frequency_hz(0), 1030.0e6);
+    assert_eq!(mids_channel_frequency_hz(1), 1030.1e6);
+    assert_eq!(mids_channel_frequency_hz(51), 1035.1e6);
+    assert_eq!(mids_channel_frequency_hz(-3), 1030.0e6, "clamped low");
+    assert_eq!(
+        mids_channel_frequency_hz(999),
+        1030.0e6 + 127.0 * 0.1e6,
+        "clamped high"
     );
 }
