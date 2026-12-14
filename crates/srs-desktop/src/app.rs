@@ -1359,6 +1359,22 @@ impl App {
                     .into(),
             );
             ui.set_radio_name(srs_toc::observation::display_name(&radio.name).into());
+            let channels = self.effective_channels(&radio.name);
+            ui.set_channel_names(names(
+                channels
+                    .iter()
+                    .enumerate()
+                    .map(|(index, channel)| channel_label(index, channel, radio.modulation)),
+            ));
+            let channel_index = channels.iter().position(|channel| {
+                crate::dcs::channel_frequency_hz(channel, radio.modulation)
+                    .is_some_and(|hz| (hz - radio.frequency_hz).abs() < 1.0)
+            });
+            ui.set_channel_index(
+                channel_index
+                    .and_then(|index| i32::try_from(index).ok())
+                    .unwrap_or(-1),
+            );
             let Some(level) = self.monitor.get(ui.get_selected() as usize).copied() else {
                 return;
             };
@@ -1702,7 +1718,7 @@ impl App {
     /// Apply an overlay channel-dropdown selection to the selected
     /// radio through the validated tune path (upstream
     /// `SelectRadioChannel` gates: tunable modulation only).
-    fn select_overlay_channel(&mut self, ui: &MainWindow, index: i32) -> Result<(), Problem> {
+    fn select_channel(&mut self, ui: &MainWindow, index: i32) -> Result<(), Problem> {
         let slot = ui.get_selected() as usize;
         let Some(radio) = self.radios.get(slot) else {
             return Err(Problem::Radio);
@@ -2597,7 +2613,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             let main = ui.as_weak();
             overlay.on_channel_select(move |index| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
-                    let result = state.select_overlay_channel(&main, index);
+                    let result = state.select_channel(&main, index);
                     main.set_problem(result.err().unwrap_or(Problem::None) as i32);
                 }
             });
@@ -2807,6 +2823,10 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_edit_radio, |state, window, kind| {
         state.edit(&window, kind);
+    });
+    callback!(on_channel_select, |state, window, index| {
+        let result = state.select_channel(&window, index);
+        window.set_problem(result.err().unwrap_or(Problem::None) as i32);
     });
     callback!(on_profile_action, |state, window, action| {
         state.profile_action(&window, action);
