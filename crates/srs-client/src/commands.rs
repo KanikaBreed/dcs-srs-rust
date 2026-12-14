@@ -37,6 +37,12 @@ pub enum RadioChange {
         slot: usize,
         rx_only: bool,
     },
+    /// Set the retransmission-node flag (relay received audio on
+    /// this radio; server-policy gated at apply time).
+    Retransmit {
+        slot: usize,
+        retransmit: bool,
+    },
 }
 pub struct RadioSnapshot {
     pub radios: [Radio; RADIO_COUNT],
@@ -114,7 +120,8 @@ impl RadioEdit {
                     | RadioChange::Key { slot, .. }
                     | RadioChange::Disable { slot }
                     | RadioChange::Simul { slot, .. }
-                    | RadioChange::RxOnly { slot, .. } => slot,
+                    | RadioChange::RxOnly { slot, .. }
+                    | RadioChange::Retransmit { slot, .. } => slot,
                 };
                 let radio = radios.get_mut(slot).ok_or(Error::InvalidRadio)?;
                 match change {
@@ -127,6 +134,7 @@ impl RadioEdit {
                     RadioChange::Disable { .. } => *radio = Radio::default(),
                     RadioChange::Simul { simul, .. } => radio.simul = simul,
                     RadioChange::RxOnly { rx_only, .. } => radio.rx_only = rx_only,
+                    RadioChange::Retransmit { retransmit, .. } => radio.retransmit = retransmit,
                 }
                 radios
             }

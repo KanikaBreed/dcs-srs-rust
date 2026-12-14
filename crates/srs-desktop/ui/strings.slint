@@ -178,6 +178,7 @@ export global Strings {
     out property<string> monitor-help: @tr("monitor.help" => "Receive only • Volume and mute do not disable transmit");
     out property<string> simul: @tr("radio.simul" => "Also transmit simultaneously");
     out property<string> rx-only: @tr("radio.rx-only" => "Receive only (never transmit)");
+    out property<string> retransmit: @tr("radio.retransmit" => "Retransmit (relay received audio)");
     public pure function receive-volume(percent: int) -> string { @tr("monitor.percent" => "Receive volume: {0}%", percent) }
     public pure function monitor-state(percent: int, muted: bool, rx: bool) -> string {
         (rx ? @tr("monitor.rx" => "RX • ") : "") + (muted ? @tr("monitor.muted" => "MUTED") : root.receive-volume(percent))

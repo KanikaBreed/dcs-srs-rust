@@ -173,6 +173,7 @@ fn rows(
                 enabled: matches!(radio.modulation, Modulation::AM | Modulation::FM),
                 simul: radio.simul,
                 rx_only: radio.rx_only,
+                retransmit: radio.retransmit,
             })
             .collect::<Vec<_>>(),
     ))
@@ -1112,6 +1113,18 @@ impl App {
         let result = self.apply_edit(ui, change.into(), None, None);
         ui.set_problem(result.err().unwrap_or(Problem::None) as i32);
     }
+    /// Flip one slot's retransmit flag (overlay row button).
+    fn toggle_retransmit_slot(&mut self, ui: &MainWindow, slot: usize) {
+        let Some(radio) = self.radios.get(slot) else {
+            return;
+        };
+        let change = RadioChange::Retransmit {
+            slot,
+            retransmit: !radio.retransmit,
+        };
+        let result = self.apply_edit(ui, change.into(), None, None);
+        ui.set_problem(result.err().unwrap_or(Problem::None) as i32);
+    }
     /// Toggle one slot's mute bit (overlay row button).
     fn toggle_mute_slot(&mut self, ui: &MainWindow, slot: usize) {
         let Some(level) = self.monitor.get(slot).copied() else {
@@ -1417,6 +1430,7 @@ impl App {
             ui.set_muted(level.muted());
             ui.set_simul(radio.simul);
             ui.set_rx_only(radio.rx_only);
+            ui.set_retransmit(radio.retransmit);
             ui.set_pan(f32::from(level.pan()));
             ui.set_modulation(i32::from(radio.modulation == Modulation::FM));
         }
@@ -1594,6 +1608,10 @@ impl App {
             6 => Ok(RadioChange::RxOnly {
                 slot,
                 rx_only: ui.get_rx_only(),
+            }),
+            7 => Ok(RadioChange::Retransmit {
+                slot,
+                retransmit: ui.get_retransmit(),
             }),
             _ => Err(Problem::Radio),
         };
@@ -2927,6 +2945,13 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_toggle_rx_only(move |slot| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.toggle_rx_only_slot(&main, slot as usize);
+                }
+            });
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_toggle_retransmit(move |slot| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.toggle_retransmit_slot(&main, slot as usize);
                 }
             });
         }
