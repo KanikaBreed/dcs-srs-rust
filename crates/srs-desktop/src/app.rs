@@ -1855,6 +1855,23 @@ impl App {
         ui.set_bindings(binding_model(&self.bindings, self.capturing));
         ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
     }
+    fn copy_binding_profile(&mut self, ui: &MainWindow) -> Result<(), Problem> {
+        let index = usize::try_from(ui.get_input_profile_index()).map_err(|_| Problem::Profile)?;
+        let name = ui.get_input_profile_name().to_string();
+        let mut data = self.profiles.clone();
+        let at = data.copy_binding_profile(index, &name)?;
+        self.store_command(ui, Command::Save(data));
+        ui.set_input_profile_index(at as i32);
+        Ok(())
+    }
+    fn rename_binding_profile(&mut self, ui: &MainWindow) -> Result<(), Problem> {
+        let index = usize::try_from(ui.get_input_profile_index()).map_err(|_| Problem::Profile)?;
+        let name = ui.get_input_profile_name().to_string();
+        let mut data = self.profiles.clone();
+        data.rename_binding_profile(index, &name)?;
+        self.store_command(ui, Command::Save(data));
+        Ok(())
+    }
     fn delete_binding_profile(&mut self, ui: &MainWindow) -> Result<(), Problem> {
         let index = usize::try_from(ui.get_input_profile_index()).map_err(|_| Problem::Profile)?;
         let mut data = self.profiles.clone();
@@ -3164,6 +3181,16 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_input_profile_apply, |state, window| {
         state.apply_binding_profile(&window);
+    });
+    callback!(on_input_profile_copy, |state, window| {
+        let result = state.copy_binding_profile(&window);
+        window.set_problem(result.err().unwrap_or(Problem::None) as i32);
+        state.refresh_binding_profile_names(&window);
+    });
+    callback!(on_input_profile_rename, |state, window| {
+        let result = state.rename_binding_profile(&window);
+        window.set_problem(result.err().unwrap_or(Problem::None) as i32);
+        state.refresh_binding_profile_names(&window);
     });
     callback!(on_input_profile_delete, |state, window| {
         let result = state.delete_binding_profile(&window);
