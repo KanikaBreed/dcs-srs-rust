@@ -5,7 +5,7 @@ use crate::{
     keyboard,
     profiles::{self, Command, Data, Preset, Server, Worker},
     session::{Config, Edit, Handle, Problem, frequency},
-    ui::{BindingRow, MainWindow, OverlayWindow, PeerRow, PolicyRow, RadioRow, Strings},
+    ui::{BindingRow, MainWindow, OverlayWindow, PeerRow, PolicyRow, RadioRow, Strings, Theme},
 };
 use slint::winit_030::{
     EventResult, WinitWindowAccessor,
@@ -680,6 +680,7 @@ impl App {
             show_transmitter_name: ui.get_show_transmitter_name(),
             auto_connect: ui.get_auto_connect(),
             auto_connect_mismatch_prompt: ui.get_auto_connect_mismatch_prompt(),
+            light_theme: ui.get_light_theme(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
             dcs_enabled: ui.get_dcs_enabled(),
@@ -2151,6 +2152,7 @@ impl App {
                     ui.set_show_transmitter_name(prefs.show_transmitter_name);
                     ui.set_auto_connect(prefs.auto_connect);
                     ui.set_auto_connect_mismatch_prompt(prefs.auto_connect_mismatch_prompt);
+                    ui.set_light_theme(prefs.light_theme);
                     let tones = srs_toc::ToneSettings::from_bits(prefs.tone_effects);
                     ui.set_tone_rx_start(tones.rx_start);
                     ui.set_tone_rx_end(tones.rx_end);
@@ -2253,6 +2255,7 @@ impl App {
         }
     }
     fn tick(&mut self, ui: &MainWindow) {
+        ui.global::<Theme>().set_light(ui.get_light_theme());
         self.poll_diagnostic(ui);
         self.poll_devices(ui);
         self.poll_storage(ui);
