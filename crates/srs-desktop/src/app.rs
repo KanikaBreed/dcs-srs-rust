@@ -483,6 +483,7 @@ impl App {
             havequick: ui.get_tone_havequick(),
             nato_volume: f32::from(Self::gain_percent(ui.get_tone_nato_volume())) / 100.0,
             havequick_volume: f32::from(Self::gain_percent(ui.get_tone_havequick_volume())) / 100.0,
+            connection_sounds: ui.get_play_connection_sounds(),
         }
     }
     fn tone_action(&mut self, ui: &MainWindow) {
@@ -711,6 +712,7 @@ impl App {
             intercom_channel: self.profiles.preferences.intercom_channel,
             nato_tone_volume: Self::gain_percent(ui.get_tone_nato_volume()),
             havequick_tone_volume: Self::gain_percent(ui.get_tone_havequick_volume()),
+            play_connection_sounds: ui.get_play_connection_sounds(),
             instructor_mode_enabled: ui.get_instructor_mode_enabled(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
@@ -1546,6 +1548,9 @@ impl App {
         }
     }
     fn disconnect(&mut self, ui: &MainWindow) {
+        if let Some(handle) = &self.handle {
+            handle.connection_tone.send_replace(Some(false));
+        }
         self.pending_autoconnect = None;
         ui.set_autoconnect_prompt_visible(false);
         self.invalidate(ui);
@@ -2362,6 +2367,7 @@ impl App {
                     ui.set_tone_havequick(tones.havequick);
                     ui.set_tone_nato_volume(f32::from(prefs.nato_tone_volume));
                     ui.set_tone_havequick_volume(f32::from(prefs.havequick_tone_volume));
+                    ui.set_play_connection_sounds(prefs.play_connection_sounds);
                     ui.set_instructor_mode_enabled(prefs.instructor_mode_enabled);
                     ui.set_dcs_enabled(prefs.dcs_enabled);
                     ui.set_background_noise_enabled(prefs.background_noise_enabled);
