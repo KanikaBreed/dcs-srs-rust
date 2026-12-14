@@ -5,14 +5,15 @@ export struct PeerRow { name: string, coalition: int }
 export struct PolicyRow { index: int, state: int }
 export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool }
 export struct BindingRow { slot: int, value: string, capturing: bool }
-global Theme {
-    out property<color> background: #171b20;
-    out property<color> panel: #222830;
-    out property<color> text: #edf3f7;
-    out property<color> muted: #b5c6d4;
-    out property<color> accent: #80c5ee;
-    out property<color> tx: #ffbd75;
-    out property<color> error: #ffb6b0;
+export global Theme {
+    in-out property<bool> light: false;
+    out property<color> background: light ? #eef1f4 : #171b20;
+    out property<color> panel: light ? #ffffff : #222830;
+    out property<color> text: light ? #17202a : #edf3f7;
+    out property<color> muted: light ? #4a5a68 : #b5c6d4;
+    out property<color> accent: light ? #0b6fa4 : #80c5ee;
+    out property<color> tx: light ? #b25e09 : #ffbd75;
+    out property<color> error: light ? #b3261e : #ffb6b0;
 }
 component Label inherits Text { color: Theme.muted; font-size: 13px; }
 export component MainWindow inherits Window {
@@ -69,6 +70,7 @@ export component MainWindow inherits Window {
     in-out property<bool> show-transmitter-name: true;
     in-out property<bool> auto-connect: true;
     in-out property<bool> auto-connect-mismatch-prompt: true;
+    in-out property<bool> light-theme: false;
     in property<bool> autoconnect-prompt-visible: false;
     in property<string> autoconnect-prompt-text;
     in-out property<bool> dcs-enabled: false;
@@ -283,6 +285,7 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.show-transmitter-name; checked <=> root.show-transmitter-name; enabled: !root.busy; }
                 CheckBox { text: Strings.auto-connect; checked <=> root.auto-connect; enabled: !root.busy; }
                 CheckBox { text: Strings.auto-connect-mismatch-prompt; checked <=> root.auto-connect-mismatch-prompt; enabled: !root.busy && root.auto-connect; }
+                CheckBox { text: Strings.light-theme; checked <=> root.light-theme; enabled: !root.busy; }
                 CheckBox { text: Strings.dcs-link; checked <=> root.dcs-enabled; enabled: !root.busy; }
                 Label { text: Strings.dcs-link-help; wrap: word-wrap; }
                 Label { text: root.dcs-linked ? Strings.dcs-linked-text : Strings.dcs-unlinked-text; wrap: word-wrap; }
