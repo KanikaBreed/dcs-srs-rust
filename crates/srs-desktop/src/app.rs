@@ -424,6 +424,23 @@ impl App {
         )
         .unwrap_or_default()
     }
+    fn ptt_delays(&self, ui: &MainWindow) -> (Duration, Duration) {
+        const CHOICES: [Duration; 3] = [
+            Duration::ZERO,
+            Duration::from_millis(500),
+            Duration::from_millis(1000),
+        ];
+        (
+            CHOICES[ui.get_ptt_start_delay().clamp(0, 2) as usize],
+            CHOICES[ui.get_ptt_release_delay().clamp(0, 2) as usize],
+        )
+    }
+    fn ptt_delay_action(&mut self, ui: &MainWindow) {
+        if let Some(handle) = &self.handle {
+            handle.ptt_delays.send_replace(self.ptt_delays(ui));
+        }
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
     fn vox_action(&mut self, ui: &MainWindow) {
         if let Some(handle) = &self.handle {
             handle.vox.send_replace(self.vox(ui));
@@ -652,6 +669,8 @@ impl App {
             denoise_attenuation_db: ui.get_denoise_attenuation().round().clamp(-60.0, 0.0) as i8,
             allow_server_eam_preset: ui.get_allow_server_preset(),
             server_preset_selection: [2, 1, 0][ui.get_preset_source().clamp(0, 2) as usize],
+            ptt_start_delay_ms: self.ptt_delays(ui).0.as_millis() as u16,
+            ptt_release_delay_ms: self.ptt_delays(ui).1.as_millis() as u16,
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
             dcs_enabled: ui.get_dcs_enabled(),
@@ -1422,6 +1441,9 @@ impl App {
             config.allow_server_preset = ui.get_allow_server_preset();
             config.client_presets = self.client_presets.clone();
             config.preset_selection = self.preset_selection;
+            let (delay_start, delay_release) = self.ptt_delays(ui);
+            config.ptt_start_delay_ms = delay_start.as_millis() as u16;
+            config.ptt_release_delay_ms = delay_release.as_millis() as u16;
             config.retry = ui.get_retry();
             Handle::start(
                 config,
@@ -2057,6 +2079,16 @@ impl App {
                         0 => 2,
                         _ => 0,
                     });
+                    ui.set_ptt_start_delay(match prefs.ptt_start_delay_ms {
+                        500 => 1,
+                        1000 => 2,
+                        _ => 0,
+                    });
+                    ui.set_ptt_release_delay(match prefs.ptt_release_delay_ms {
+                        500 => 1,
+                        1000 => 2,
+                        _ => 0,
+                    });
                     let tones = srs_toc::ToneSettings::from_bits(prefs.tone_effects);
                     ui.set_tone_rx_start(tones.rx_start);
                     ui.set_tone_rx_end(tones.rx_end);
@@ -2121,6 +2153,7 @@ impl App {
                     if let Some(handle) = &self.handle {
                         handle.master.send_replace(self.master_levels(ui));
                         handle.vox.send_replace(self.vox(ui));
+                        handle.ptt_delays.send_replace(self.ptt_delays(ui));
                         handle.tones.send_replace(self.tones(ui));
                         handle.background.send_replace(self.background(ui));
                         handle.recording.send_replace(self.recording(ui));
@@ -2613,6 +2646,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_vox_action, |state, window| {
         state.vox_action(&window);
+    });
+    callback!(on_ptt_delay_action, |state, window| {
+        state.ptt_delay_action(&window);
     });
     callback!(on_tone_action, |state, window| {
         state.tone_action(&window);
