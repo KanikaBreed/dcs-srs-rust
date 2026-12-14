@@ -67,6 +67,10 @@ export component MainWindow inherits Window {
     in-out property<bool> allow-server-preset: true;
     in-out property<int> preset-source: 0;
     in-out property<bool> show-transmitter-name: true;
+    in-out property<bool> auto-connect: true;
+    in-out property<bool> auto-connect-mismatch-prompt: true;
+    in property<bool> autoconnect-prompt-visible: false;
+    in property<string> autoconnect-prompt-text;
     in-out property<bool> dcs-enabled: false;
     in property<bool> dcs-linked: false;
     in property<int> retry-attempt;
@@ -136,6 +140,8 @@ export component MainWindow inherits Window {
     callback master-action();
     callback vox-action();
     callback ptt-delay-action();
+    callback autoconnect-accept;
+    callback autoconnect-decline;
     callback tone-action();
     callback noise-action();
     callback effects-action();
@@ -275,6 +281,8 @@ export component MainWindow inherits Window {
                     ComboBox { model: [Strings.preset-source-both, Strings.preset-source-client, Strings.preset-source-server]; current-index <=> root.preset-source; enabled: !root.busy; accessible-label: Strings.preset-source; }
                 }
                 CheckBox { text: Strings.show-transmitter-name; checked <=> root.show-transmitter-name; enabled: !root.busy; }
+                CheckBox { text: Strings.auto-connect; checked <=> root.auto-connect; enabled: !root.busy; }
+                CheckBox { text: Strings.auto-connect-mismatch-prompt; checked <=> root.auto-connect-mismatch-prompt; enabled: !root.busy && root.auto-connect; }
                 CheckBox { text: Strings.dcs-link; checked <=> root.dcs-enabled; enabled: !root.busy; }
                 Label { text: Strings.dcs-link-help; wrap: word-wrap; }
                 Label { text: root.dcs-linked ? Strings.dcs-linked-text : Strings.dcs-unlinked-text; wrap: word-wrap; }
@@ -765,6 +773,17 @@ export component MainWindow inherits Window {
         HorizontalLayout {
             Label { text: Strings.counters(root.sent, root.received); }
             Label { text: Strings.license; horizontal-alignment: right; }
+        }
+    }
+    if root.autoconnect-prompt-visible: Rectangle {
+        height: 92px;
+        background: Theme.panel; border-radius: 10px; border-width: 1px; border-color: Theme.muted;
+        VerticalLayout { padding: 14px; spacing: 10px;
+            Label { text: root.autoconnect-prompt-text; wrap: word-wrap; }
+            HorizontalLayout { spacing: 12px;
+                Button { text: Strings.autoconnect-yes; clicked => { root.autoconnect-accept(); } }
+                Button { text: Strings.autoconnect-no; clicked => { root.autoconnect-decline(); } }
+            }
         }
     }
 }

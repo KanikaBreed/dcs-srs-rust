@@ -106,6 +106,12 @@ struct App {
     capturing: Option<usize>,
     dcs_selected_seen: Option<usize>,
     dcs_suggestion_seen: Option<String>,
+    /// Server address of the live/last connection (the mismatch
+    /// comparison for DCS auto-connect suggestions).
+    connected_server: String,
+    /// Server-switch target waiting for the current session to
+    /// finish disconnecting (or for the mismatch prompt answer).
+    pending_autoconnect: Option<String>,
     recording_base_dir: String,
     /// Default recordings directory (profile-adjacent); an empty
     /// persisted override resolves back to this.
@@ -672,6 +678,8 @@ impl App {
             ptt_start_delay_ms: self.ptt_delays(ui).0.as_millis() as u16,
             ptt_release_delay_ms: self.ptt_delays(ui).1.as_millis() as u16,
             show_transmitter_name: ui.get_show_transmitter_name(),
+            auto_connect: ui.get_auto_connect(),
+            auto_connect_mismatch_prompt: ui.get_auto_connect_mismatch_prompt(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
             dcs_enabled: ui.get_dcs_enabled(),
@@ -1418,6 +1426,7 @@ impl App {
         self.invalidate(ui);
         let password = ui.get_password().to_string();
         ui.set_password("".into());
+        let server = ui.get_server().to_string();
         let result = self.config(ui, password).and_then(|mut config| {
             config.radios = self.radios.clone();
             config.monitor = self.monitor;
@@ -1453,6 +1462,7 @@ impl App {
         });
         match result {
             Ok(handle) => {
+                self.connected_server = server;
                 self.handle = Some(handle);
                 self.stopping = false;
                 self.pending = None;
@@ -1475,6 +1485,8 @@ impl App {
         }
     }
     fn disconnect(&mut self, ui: &MainWindow) {
+        self.pending_autoconnect = None;
+        ui.set_autoconnect_prompt_visible(false);
         self.invalidate(ui);
         if let Some(handle) = &self.handle {
             handle.stop();
@@ -1482,6 +1494,52 @@ impl App {
         self.stopping = true;
         ui.set_ready(false);
         ui.set_phase(5);
+    }
+    /// DCS auto-connect suggestion edge (upstream
+    /// `DCSAutoConnectHandler` → `MainWindowViewModel` semantics):
+    /// disconnected fills the server field and connects when
+    /// enabled; connected to a different server prompts (or
+    /// switches directly when the prompt is off).
+    fn handle_suggestion(&mut self, ui: &MainWindow, suggestion: &str) {
+        if self.handle.is_some() {
+            if suggestion == self.connected_server || !ui.get_auto_connect() {
+                return;
+            }
+            if ui.get_auto_connect_mismatch_prompt() {
+                self.pending_autoconnect = Some(suggestion.to_string());
+                ui.set_autoconnect_prompt_text(
+                    ui.global::<Strings>()
+                        .get_autoconnect_mismatch()
+                        .to_string()
+                        .replace("$WANTS", suggestion)
+                        .replace("$CURRENT", &self.connected_server)
+                        .into(),
+                );
+                ui.set_autoconnect_prompt_visible(true);
+            } else {
+                self.switch_server(ui, suggestion);
+            }
+        } else if !ui.get_busy() {
+            ui.set_server(suggestion.into());
+            if ui.get_auto_connect() && self.diagnostic.is_none() && !self.discovering {
+                self.connect(ui);
+            }
+        }
+    }
+    fn switch_server(&mut self, ui: &MainWindow, suggestion: &str) {
+        ui.set_autoconnect_prompt_visible(false);
+        self.disconnect(ui);
+        self.pending_autoconnect = Some(suggestion.to_string());
+    }
+    fn autoconnect_accept(&mut self, ui: &MainWindow) {
+        ui.set_autoconnect_prompt_visible(false);
+        if let Some(target) = self.pending_autoconnect.take() {
+            self.switch_server(ui, &target);
+        }
+    }
+    fn autoconnect_decline(&mut self, ui: &MainWindow) {
+        ui.set_autoconnect_prompt_visible(false);
+        self.pending_autoconnect = None;
     }
     fn edit(&mut self, ui: &MainWindow, kind: i32) {
         self.invalidate(ui);
@@ -2091,6 +2149,8 @@ impl App {
                         _ => 0,
                     });
                     ui.set_show_transmitter_name(prefs.show_transmitter_name);
+                    ui.set_auto_connect(prefs.auto_connect);
+                    ui.set_auto_connect_mismatch_prompt(prefs.auto_connect_mismatch_prompt);
                     let tones = srs_toc::ToneSettings::from_bits(prefs.tone_effects);
                     ui.set_tone_rx_start(tones.rx_start);
                     ui.set_tone_rx_end(tones.rx_end);
@@ -2208,6 +2268,17 @@ impl App {
         let Some(handle) = &self.handle else {
             self.ptt.invalidate(now);
             self.instructor_active = None;
+            // Deferred auto-connect switch: fires once the
+            // disconnect has fully wound down (handle taken).
+            if !ui.get_autoconnect_prompt_visible()
+                && !ui.get_busy()
+                && self.diagnostic.is_none()
+                && !self.discovering
+                && let Some(target) = self.pending_autoconnect.take()
+            {
+                ui.set_server(target.as_str().into());
+                self.connect(ui);
+            }
             return;
         };
         let snapshot = handle.view.borrow().clone();
@@ -2246,10 +2317,8 @@ impl App {
         if snapshot.dcs_suggestion.is_some() && snapshot.dcs_suggestion != self.dcs_suggestion_seen
         {
             self.dcs_suggestion_seen = snapshot.dcs_suggestion.clone();
-            if !ui.get_busy()
-                && let Some(suggestion) = &snapshot.dcs_suggestion
-            {
-                ui.set_server(suggestion.as_str().into());
+            if let Some(suggestion) = snapshot.dcs_suggestion.clone() {
+                self.handle_suggestion(ui, &suggestion);
             }
         }
         if snapshot.dcs_selected.is_some() && snapshot.dcs_selected != self.dcs_selected_seen {
@@ -2588,6 +2657,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         capturing: None,
         dcs_selected_seen: None,
         dcs_suggestion_seen: None,
+        connected_server: String::new(),
+        pending_autoconnect: None,
         default_recording_dir: recording_base_dir.clone(),
         recording_base_dir,
         modifiers: false,
@@ -2655,6 +2726,12 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_ptt_delay_action, |state, window| {
         state.ptt_delay_action(&window);
+    });
+    callback!(on_autoconnect_accept, |state, window| {
+        state.autoconnect_accept(&window);
+    });
+    callback!(on_autoconnect_decline, |state, window| {
+        state.autoconnect_decline(&window);
     });
     callback!(on_tone_action, |state, window| {
         state.tone_action(&window);
@@ -3731,12 +3808,37 @@ mod tests {
                             }
                         }
                         if saw {
-                            ui.invoke_disconnect_requested();
                             *step = 42;
                         }
                     }
                 }
-                42 if !ui.get_busy() => {
+                42 => {
+                    // Auto-connect mismatch: suggest the same relay
+                    // by IP (connected via localhost) -> prompt.
+                    lua.send_to(
+                        format!("127.0.0.1:{relay_port}").as_bytes(),
+                        ("127.0.0.1", srs_dcs::DCS_AUTO_CONNECT_PORT),
+                    )
+                    .unwrap();
+                    *step = 43;
+                }
+                43 if ui.get_autoconnect_prompt_visible() => {
+                    assert!(
+                        ui.get_autoconnect_prompt_text().contains("127.0.0.1"),
+                        "mismatch prompt names the suggested server"
+                    );
+                    ui.set_password("fixture-blue".into());
+                    ui.invoke_autoconnect_accept();
+                    *step = 44;
+                }
+                44 if ui.get_ready()
+                    && ui.get_server() == format!("127.0.0.1:{relay_port}").as_str() =>
+                {
+                    // Switched and reconnected to the suggested address.
+                    ui.invoke_disconnect_requested();
+                    *step = 45;
+                }
+                45 if !ui.get_busy() => {
                     *done.borrow_mut() = true;
                     slint::quit_event_loop().unwrap();
                 }
