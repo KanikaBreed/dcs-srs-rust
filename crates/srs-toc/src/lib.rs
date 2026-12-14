@@ -302,6 +302,7 @@ struct DriveWatches {
     simultaneous: watch::Receiver<bool>,
     sender_models:
         watch::Receiver<Vec<(srs_protocol::voice::ClientId, Vec<observation::SenderRadio>)>>,
+    connection_tone: watch::Receiver<Option<bool>>,
 }
 
 struct Worker<'a> {
@@ -430,6 +431,7 @@ impl Worker<'_> {
             mut hot_mic,
             mut simultaneous,
             mut sender_models,
+            mut connection_tone,
         } = watches;
         let capture_signal = self.capture.stop_signal();
         let playback_signal = self.playback.stop_signal();
@@ -545,6 +547,11 @@ impl Worker<'_> {
             if latest_tones != tone_settings {
                 tone_settings = latest_tones;
                 self.tone_engine.set_settings(tone_settings);
+            }
+            if connection_tone.has_changed().unwrap_or(false)
+                && let Some(connected) = *connection_tone.borrow_and_update()
+            {
+                self.tone_engine.connection_tone(connected);
             }
             if los.has_changed().unwrap_or(false) {
                 los_current = los.borrow_and_update().clone();
@@ -1288,11 +1295,12 @@ pub async fn run_with_views(
         sender_models,
         transponder,
         intercom_channel,
+        connection_tone,
     ) = inputs;
     tokio::select! {
         biased;
         result = pump(session, sender, updates, radios, details, dcs_name, own_ambient, transponder, intercom_channel) => { result?; Err(VoiceError::ControlDisconnected.into()) },
-        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed, ambient, ambient_speakers, hot_mic, simultaneous, sender_models }) => result,
+        result = worker.drive(intent_rx, receiver, DriveWatches { monitor, master, vox, tones, los, background, effects, recording, record_allowed, ambient, ambient_speakers, hot_mic, simultaneous, sender_models, connection_tone }) => result,
     }
 }
 

@@ -282,6 +282,8 @@ pub struct Handle {
     pub client_presets: watch::Sender<crate::dcs::ClientPresets>,
     /// Live control-force settings for the DCS listeners.
     pub control_forces: watch::Sender<crate::dcs::ControlForces>,
+    /// Connection-edge cue events for the tone engine.
+    pub connection_tone: watch::Sender<Option<bool>>,
     /// Live PTT start/release delays applied to the session lease.
     pub ptt_delays: watch::Sender<(Duration, Duration)>,
     pub view: watch::Receiver<Snapshot>,
@@ -345,6 +347,8 @@ impl Handle {
         ));
         let (expansion_allowed_tx, expansion_allowed_rx) = watch::channel(false);
         let control_forces_handle_tx = control_forces_tx.clone();
+        let (connection_tone_tx, connection_tone_rx) = watch::channel(None);
+        let connection_tone_handle_tx = connection_tone_tx.clone();
         let (dcs_position_tx, dcs_position) = watch::channel(None);
         let (dcs_name_tx, dcs_name) = watch::channel(None);
         let (dcs_suggestion_tx, dcs_suggestion) = watch::channel(None);
@@ -438,7 +442,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_ambient, dcs_simultaneous, dcs_transponder, dcs_transponder_tx: dcs_transponder_cmd_tx, dcs_simultaneous_tx: dcs_simultaneous_cmd_tx, dcs_intercom_channel: dcs_intercom, dcs_intercom_tx: dcs_intercom_cmd_tx, dcs_control, client_presets: client_presets_rx, ptt_delays: ptt_delays_rx, control_forces: control_forces_rx, expansion_allowed_tx, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_ambient, dcs_simultaneous, dcs_transponder, dcs_transponder_tx: dcs_transponder_cmd_tx, dcs_simultaneous_tx: dcs_simultaneous_cmd_tx, dcs_intercom_channel: dcs_intercom, dcs_intercom_tx: dcs_intercom_cmd_tx, dcs_control, client_presets: client_presets_rx, ptt_delays: ptt_delays_rx, control_forces: control_forces_rx, connection_tone: connection_tone_rx, expansion_allowed_tx, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -468,6 +472,7 @@ impl Handle {
             client_presets: client_presets_handle_tx,
             ptt_delays: ptt_delays_handle_tx,
             control_forces: control_forces_handle_tx,
+            connection_tone: connection_tone_handle_tx,
             view: receiver,
             thread: Some(thread),
         })
@@ -549,6 +554,7 @@ struct Watches {
     client_presets: watch::Receiver<crate::dcs::ClientPresets>,
     ptt_delays: watch::Receiver<(Duration, Duration)>,
     control_forces: watch::Receiver<crate::dcs::ControlForces>,
+    connection_tone: watch::Receiver<Option<bool>>,
     expansion_allowed_tx: watch::Sender<bool>,
     dcs_position: watch::Receiver<Option<[f64; 3]>>,
     dcs_name: watch::Receiver<Option<String>>,
@@ -668,6 +674,7 @@ async fn connected(
         client_presets,
         ptt_delays: mut ptt_delays_w,
         control_forces,
+        connection_tone: mut connection_tone_w,
         expansion_allowed_tx,
         dcs_position,
         mut dcs_name,
@@ -867,6 +874,7 @@ async fn connected(
         lease.set_delays(delay_start, delay_release);
         lease.update(*inputs.borrow_and_update(), false, Instant::now());
         let mut released = true;
+        let mut was_ready = false;
         let mut ticker = tokio::time::interval(Duration::from_millis(25));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -935,6 +943,13 @@ async fn connected(
             dcs_ptt_prev = current_dcs_ptt;
             let current = status.borrow().clone();
             let ready = matches!(current.phase, Phase::Receiving | Phase::Transmitting);
+            if ready && !was_ready {
+                controller.set_connection_tone(Some(true));
+            }
+            was_ready = ready;
+            if connection_tone_w.has_changed().unwrap_or(false) {
+                controller.set_connection_tone(*connection_tone_w.borrow_and_update());
+            }
             let intent = *inputs.borrow_and_update();
             if intent.selected != last_selected {
                 last_selected = intent.selected;
@@ -1057,6 +1072,7 @@ async fn connected(
                 _ = dcs_name.changed() => { controller.set_dcs_name(dcs_name.borrow_and_update().clone()); },
                 _ = dcs_suggestion_w.changed() => { current_dcs_suggestion = dcs_suggestion_w.borrow_and_update().clone(); },
                 _ = dcs_ptt_w.changed() => { current_dcs_ptt = *dcs_ptt_w.borrow_and_update(); },
+                _ = connection_tone_w.changed() => { controller.set_connection_tone(*connection_tone_w.borrow_and_update()); },
                 edit = edits.recv() => {
                     let Some(edit) = edit else { return Ok(()); };
                     let _ = controller.release();
@@ -1170,6 +1186,7 @@ mod tests {
         let (_ptt_delays_tx, ptt_delays_rx) = watch::channel((Duration::ZERO, Duration::ZERO));
         let (_control_forces_tx, control_forces_rx) =
             watch::channel((false, false, true, false, false));
+        let (_connection_tone_tx, connection_tone_rx) = watch::channel(None);
         let (expansion_allowed_tx, _expansion_allowed_rx) = watch::channel(false);
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
@@ -1203,6 +1220,7 @@ mod tests {
                     client_presets: client_presets_rx,
                     ptt_delays: ptt_delays_rx,
                     control_forces: control_forces_rx,
+                    connection_tone: connection_tone_rx,
                     expansion_allowed_tx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,
@@ -1270,6 +1288,7 @@ mod tests {
         let (_ptt_delays_tx, ptt_delays_rx) = watch::channel((Duration::ZERO, Duration::ZERO));
         let (_control_forces_tx, control_forces_rx) =
             watch::channel((false, false, true, false, false));
+        let (_connection_tone_tx, connection_tone_rx) = watch::channel(None);
         let (expansion_allowed_tx, _expansion_allowed_rx) = watch::channel(false);
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
@@ -1302,6 +1321,7 @@ mod tests {
                     client_presets: client_presets_rx,
                     ptt_delays: ptt_delays_rx,
                     control_forces: control_forces_rx,
+                    connection_tone: connection_tone_rx,
                     expansion_allowed_tx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,

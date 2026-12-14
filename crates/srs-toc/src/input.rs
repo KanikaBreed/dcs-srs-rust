@@ -152,6 +152,10 @@ pub struct ToneSettings {
     pub nato_volume: f32,
     /// HAVEQUICK click gain multiplier (1.0 = measured level).
     pub havequick_volume: f32,
+    /// Connection/disconnection cue sounds (upstream
+    /// `PlayConnectionSounds` role). Not part of the persisted
+    /// tone-bits byte; carried by the profile bool separately.
+    pub connection_sounds: bool,
 }
 impl Default for ToneSettings {
     fn default() -> Self {
@@ -166,6 +170,7 @@ impl Default for ToneSettings {
             havequick: false,
             nato_volume: 1.0,
             havequick_volume: 1.0,
+            connection_sounds: false,
         }
     }
 }
@@ -186,6 +191,7 @@ impl ToneSettings {
             havequick: bits & 128 != 0,
             nato_volume: 1.0,
             havequick_volume: 1.0,
+            connection_sounds: false,
         }
     }
     pub fn bits(self) -> u8 {
@@ -369,6 +375,7 @@ pub struct Controller {
     >,
     transponder: watch::Sender<Option<srs_client::TransponderState>>,
     intercom_channel: watch::Sender<Option<u32>>,
+    connection_tone: watch::Sender<Option<bool>>,
 }
 pub struct InputEvents(
     pub(crate) watch::Receiver<Intent>,
@@ -396,6 +403,7 @@ pub struct InputEvents(
     >,
     pub(crate) watch::Receiver<Option<srs_client::TransponderState>>,
     pub(crate) watch::Receiver<Option<u32>>,
+    pub(crate) watch::Receiver<Option<bool>>,
 );
 pub fn controls() -> (Controller, InputEvents) {
     let (sender, receiver) = watch::channel(Intent {
@@ -422,6 +430,7 @@ pub fn controls() -> (Controller, InputEvents) {
     let (sender_models, sender_models_rx) = watch::channel(Vec::new());
     let (transponder, transponder_rx) = watch::channel(None);
     let (intercom_channel, intercom_channel_rx) = watch::channel(None);
+    let (connection_tone, connection_tone_rx) = watch::channel(None);
     let (radios, updates) = srs_client::commands::radio_controls();
     (
         Controller {
@@ -446,6 +455,7 @@ pub fn controls() -> (Controller, InputEvents) {
             sender_models,
             transponder,
             intercom_channel,
+            connection_tone,
         },
         InputEvents(
             receiver,
@@ -468,6 +478,7 @@ pub fn controls() -> (Controller, InputEvents) {
             sender_models_rx,
             transponder_rx,
             intercom_channel_rx,
+            connection_tone_rx,
         ),
     )
 }
@@ -584,6 +595,12 @@ impl Controller {
     /// session identity by the pump.
     pub fn set_intercom_channel(&mut self, channel: Option<u32>) {
         self.intercom_channel.send_replace(channel);
+    }
+    /// Queue a connection (`Some(true)`) or disconnection
+    /// (`Some(false)`) cue tone; `None` clears. Played by the
+    /// tone engine only when connection sounds are enabled there.
+    pub fn set_connection_tone(&mut self, connected: Option<bool>) {
+        self.connection_tone.send_replace(connected);
     }
     /// Latest synthesized ambient-noise settings.
     pub fn set_ambient_noise(&mut self, settings: AmbientNoise) {

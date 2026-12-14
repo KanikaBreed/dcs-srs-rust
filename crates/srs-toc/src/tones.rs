@@ -37,6 +37,8 @@ enum ToneKind {
     MidsEnd,
     IntercomStart,
     IntercomEnd,
+    Connected,
+    Disconnected,
 }
 
 /// `(frequency Hz, duration ms)` segments; frequency 0 is a silent gap.
@@ -58,6 +60,9 @@ fn segments(kind: ToneKind) -> &'static [(f32, u32)] {
         ToneKind::MidsEnd => &[(659.3, 90)],
         ToneKind::IntercomStart => &[(440.0, 50)],
         ToneKind::IntercomEnd => &[(392.0, 70)],
+        // Original two-beep cues (upstream ships recorded beeps).
+        ToneKind::Connected => &[(880.0, 80), (0.0, 40), (1318.5, 140)],
+        ToneKind::Disconnected => &[(1318.5, 80), (0.0, 40), (880.0, 140)],
     }
 }
 
@@ -134,6 +139,17 @@ impl ToneEngine {
     }
     pub fn set_settings(&mut self, settings: ToneSettings) {
         self.settings = settings;
+    }
+    /// Queue a connection/disconnection cue (gated on
+    /// `connection_sounds`); local playback only.
+    pub fn connection_tone(&mut self, connected: bool) {
+        if self.settings.connection_sounds {
+            self.push(if connected {
+                ToneKind::Connected
+            } else {
+                ToneKind::Disconnected
+            });
+        }
     }
     /// Forget all activity and queued tone audio (authorization epoch
     /// change, so tones never leak across sessions).
@@ -641,11 +657,29 @@ mod tests {
         assert!((700..=1400).contains(&peak), "double volume peak {peak}");
     }
     #[test]
+    fn connection_tones_gate_on_setting() {
+        let mut off = ToneEngine::new(ToneSettings::default());
+        off.connection_tone(true);
+        assert_eq!(off.pending_len(), 0, "disabled: no cue queued");
+        let mut on = ToneEngine::new(ToneSettings {
+            connection_sounds: true,
+            ..ToneSettings::default()
+        });
+        on.connection_tone(true);
+        assert!(on.pending_len() > 0, "connected cue queued");
+        let mut drained = vec![0i16; on.pending_len()];
+        on.take(&mut drained);
+        assert!(drained.iter().any(|s| *s != 0), "cue has audible energy");
+        on.connection_tone(false);
+        assert!(on.pending_len() > 0, "disconnected cue queued");
+    }
+    #[test]
     fn havequick_clicks_at_activation_and_each_second() {
         let settings = ToneSettings {
             havequick: true,
             nato_volume: 1.0,
             havequick_volume: 1.0,
+            connection_sounds: false,
             ..ToneSettings::default()
         };
         let mut engine = ToneEngine::new(settings);
