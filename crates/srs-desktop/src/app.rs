@@ -1763,6 +1763,108 @@ impl App {
         ui.set_preset_index(index as i32);
         Ok(())
     }
+    fn refresh_binding_profile_names(&self, ui: &MainWindow) {
+        ui.set_input_profile_names(names(
+            self.profiles
+                .binding_profiles
+                .iter()
+                .map(|profile| profile.name.clone()),
+        ));
+        let index = ui.get_input_profile_index();
+        let count = i32::try_from(self.profiles.binding_profiles.len()).unwrap_or(0);
+        ui.set_input_profile_index(if index < 0 || index >= count {
+            if count > 0 { 0 } else { -1 }
+        } else {
+            index
+        });
+    }
+    /// Save the current input fields as a named binding profile
+    /// (replacing any profile with the same name).
+    fn save_binding_profile(&mut self, ui: &MainWindow) -> Result<(), Problem> {
+        let name = ui.get_input_profile_name().to_string();
+        let profile = profiles::BindingProfile::new(&name, &self.controls(ui))?;
+        let mut data = self.profiles.clone();
+        match data
+            .binding_profiles
+            .iter_mut()
+            .find(|existing| existing.name == profile.name)
+        {
+            Some(existing) => *existing = profile,
+            None => {
+                if data.binding_profiles.len() >= profiles::MAX_BINDING_PROFILES {
+                    return Err(Problem::Profile);
+                }
+                data.binding_profiles.push(profile);
+            }
+        }
+        self.store_command(ui, Command::Save(data));
+        Ok(())
+    }
+    /// Apply the selected binding profile to the working input
+    /// fields (Save controls persists; background input stops
+    /// until re-enabled, like other binding changes).
+    fn apply_binding_profile(&mut self, ui: &MainWindow) {
+        let index = ui.get_input_profile_index();
+        let Some(profile) = usize::try_from(index)
+            .ok()
+            .and_then(|index| self.profiles.binding_profiles.get(index).cloned())
+        else {
+            return;
+        };
+        self.background_action(ui, 0);
+        let mut prefs = self.controls(ui);
+        profile.apply_to(&mut prefs);
+        self.bindings = prefs.bindings;
+        self.wanted_joystick = prefs.joystick_guid.clone();
+        ui.set_ptt_key(i32::from(prefs.ptt_key));
+        ui.set_background_mode(i32::from(prefs.background_mode));
+        ui.set_background_key(i32::from(prefs.background_key) - 1);
+        ui.set_background_shift(prefs.background_modifiers & 1 != 0);
+        ui.set_background_ctrl(prefs.background_modifiers & 2 != 0);
+        ui.set_background_alt(prefs.background_modifiers & 4 != 0);
+        ui.set_background_super(prefs.background_modifiers & 8 != 0);
+        ui.set_background_intercom_key(i32::from(prefs.background_intercom_key));
+        ui.set_background_intercom_shift(prefs.background_intercom_modifiers & 1 != 0);
+        ui.set_background_intercom_ctrl(prefs.background_intercom_modifiers & 2 != 0);
+        ui.set_background_intercom_alt(prefs.background_intercom_modifiers & 4 != 0);
+        ui.set_background_intercom_super(prefs.background_intercom_modifiers & 8 != 0);
+        ui.set_joystick_button(i32::from(prefs.joystick_button) + 1);
+        ui.set_joystick_modifier_button(if prefs.joystick_modifier_button == 255 {
+            0
+        } else {
+            i32::from(prefs.joystick_modifier_button) + 1
+        });
+        ui.set_joystick_axis(if prefs.joystick_axis == 255 {
+            0
+        } else {
+            i32::from(prefs.joystick_axis) + 1
+        });
+        if prefs.joystick_pov == 255 {
+            ui.set_joystick_pov_hat(0);
+            ui.set_joystick_pov_dir(1);
+        } else {
+            ui.set_joystick_pov_hat(i32::from(prefs.joystick_pov / 8) + 1);
+            ui.set_joystick_pov_dir(i32::from(prefs.joystick_pov % 8) + 1);
+        }
+        let joystick_index = self
+            .joysticks
+            .iter()
+            .position(|device| device.guid == prefs.joystick_guid)
+            .map_or(-1, |index| index as i32);
+        ui.set_joystick_index(joystick_index);
+        ui.set_bindings(binding_model(&self.bindings, self.capturing));
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
+    fn delete_binding_profile(&mut self, ui: &MainWindow) -> Result<(), Problem> {
+        let index = usize::try_from(ui.get_input_profile_index()).map_err(|_| Problem::Profile)?;
+        let mut data = self.profiles.clone();
+        if index >= data.binding_profiles.len() {
+            return Err(Problem::Profile);
+        }
+        data.binding_profiles.remove(index);
+        self.store_command(ui, Command::Save(data));
+        Ok(())
+    }
     /// Save the current radios/monitor as a named preset
     /// (shared by the main window and the overlay save row).
     fn save_current_preset(&mut self, ui: &MainWindow, name: &str) -> Result<(), Problem> {
@@ -2255,6 +2357,7 @@ impl App {
                 self.profiles = data;
                 ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
                 ui.set_saved_servers(names(self.profiles.servers.iter().map(|s| s.name.clone())));
+                self.refresh_binding_profile_names(ui);
                 ui.set_saved_presets(names(self.profiles.presets.iter().map(|p| p.name.clone())));
                 ui.set_server_index(
                     self.profiles
@@ -3053,6 +3156,19 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_edit_radio, |state, window, kind| {
         state.edit(&window, kind);
+    });
+    callback!(on_input_profile_save, |state, window| {
+        let result = state.save_binding_profile(&window);
+        window.set_problem(result.err().unwrap_or(Problem::None) as i32);
+        state.refresh_binding_profile_names(&window);
+    });
+    callback!(on_input_profile_apply, |state, window| {
+        state.apply_binding_profile(&window);
+    });
+    callback!(on_input_profile_delete, |state, window| {
+        let result = state.delete_binding_profile(&window);
+        window.set_problem(result.err().unwrap_or(Problem::None) as i32);
+        state.refresh_binding_profile_names(&window);
     });
     callback!(on_channel_select, |state, window, index| {
         let result = state.select_channel(&window, index);
