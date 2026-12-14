@@ -104,15 +104,20 @@ pub struct ServerPresetChannel {
 /// `FilePresetChannelsStore.NormaliseString`) and the first preset
 /// key it starts with wins. Keys arrive server-normalized and are
 /// compared as-is, like upstream.
+/// Upstream `NormaliseString`: strip every non-alphanumeric
+/// character and lowercase (used for preset matching keys).
+pub fn preset_name_normalized(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_lowercase()
+}
+
 pub fn preset_channels_for<'a>(
     presets: &'a [(String, Vec<ServerPresetChannel>)],
     radio_name: &str,
 ) -> &'a [ServerPresetChannel] {
-    let normalized: String = radio_name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_lowercase();
+    let normalized = preset_name_normalized(radio_name);
     presets
         .iter()
         .find(|(key, _)| normalized.starts_with(key.as_str()))
