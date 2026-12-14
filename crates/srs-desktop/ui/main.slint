@@ -3,7 +3,7 @@ import { Strings } from "strings.slint";
 export { Strings }
 export struct PeerRow { name: string, coalition: int }
 export struct PolicyRow { index: int, state: int }
-export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool }
+export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool, retransmit: bool }
 export struct BindingRow { slot: int, value: string, capturing: bool }
 export global Theme {
     in-out property<bool> light: false;
@@ -50,6 +50,7 @@ export component MainWindow inherits Window {
     in-out property<float> pan;
     in-out property<bool> simul;
     in-out property<bool> rx-only;
+    in-out property<bool> retransmit;
     in-out property<string> frequency: "251.000";
     in-out property<string> guard;
     in-out property<string> key;
@@ -411,6 +412,9 @@ export component MainWindow inherits Window {
                             }
                             CheckBox { text: Strings.rx-only; checked <=> root.rx-only; enabled: root.can-edit;
                                 toggled => { root.edit-radio(6); }
+                            }
+                            CheckBox { text: Strings.retransmit; checked <=> root.retransmit; enabled: root.can-edit;
+                                toggled => { root.edit-radio(7); }
                             }
                         }
                     }
@@ -821,6 +825,7 @@ export component OverlayWindow inherits Window {
     /// Slot simul membership / receive-only toggles.
     callback toggle-simul(int);
     callback toggle-rx-only(int);
+    callback toggle-retransmit(int);
     in-out property<string> freq-text;
     callback apply-freq(string);
     in-out property<string> guard-text;
@@ -885,6 +890,7 @@ export component OverlayWindow inherits Window {
                     Button { text: "M"; min-width: 22px; clicked => { root.toggle-mute(idx + 1); } }
                     Button { text: radio.simul ? "SIM" : "S"; min-width: 26px; clicked => { root.toggle-simul(idx + 1); } }
                     Button { text: radio.rx-only ? "RXO" : "R"; min-width: 26px; clicked => { root.toggle-rx-only(idx + 1); } }
+                    Button { text: radio.retransmit ? "RTX" : "RT"; min-width: 26px; clicked => { root.toggle-retransmit(idx + 1); } }
                 }
                 if radio.rx: Label { text: Strings.overlay-rx; color: Theme.accent; font-weight: 700; vertical-alignment: center; }
                 if radio.muted: Label { text: Strings.overlay-muted; color: Theme.muted; vertical-alignment: center; }
