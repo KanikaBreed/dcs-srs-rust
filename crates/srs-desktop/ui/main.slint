@@ -53,6 +53,8 @@ export component MainWindow inherits Window {
     in-out property<string> guard;
     in-out property<string> key;
     in-out property<int> modulation;
+    in property<[string]> channel-names;
+    in-out property<int> channel-index: -1;
     in property<[string]> saved-servers;
     in property<[string]> saved-presets;
     in-out property<int> server-index: -1;
@@ -172,6 +174,7 @@ export component MainWindow inherits Window {
     callback disconnect-requested();
     callback select-radio(int);
     callback edit-radio(int);
+    callback channel-select(int);
     callback edit-monitor(int, bool);
     callback edit-pan(int);
     callback pointer-input(int);
@@ -410,6 +413,12 @@ export component MainWindow inherits Window {
                             LineEdit { text <=> root.guard; enabled: root.can-edit; accessible-label: Strings.guard; }
                         }
                         Button { text: Strings.apply; accessible-label: Strings.guard; enabled: root.can-edit; clicked => { root.edit-radio(1); } }
+                    }
+                    HorizontalLayout { spacing: 12px;
+                        Label { text: Strings.channel; vertical-alignment: center; }
+                        ComboBox { model: root.channel-names; current-index <=> root.channel-index; enabled: root.can-edit && root.channel-names.length > 0; accessible-label: Strings.channel;
+                            selected(value) => { root.channel-select(self.current-index); }
+                        }
                     }
                     HorizontalLayout { spacing: 12px;
                         VerticalLayout { spacing: 4px;
