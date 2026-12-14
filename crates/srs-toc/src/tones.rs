@@ -97,6 +97,16 @@ const HQ_BURST_PERIOD_TICKS: u8 = 25;
 /// Samples generated per 40 ms mix tick at the output rate.
 const TICK_SAMPLES: usize = srs_audio::OUTPUT_SAMPLES;
 
+/// Sanitize a tone-volume multiplier: non-finite falls back to
+/// unity, finite values clamp to silence..double.
+fn tone_gain(volume: f32) -> f32 {
+    if volume.is_finite() {
+        volume.clamp(0.0, 2.0)
+    } else {
+        1.0
+    }
+}
+
 pub struct ToneEngine {
     settings: ToneSettings,
     rx_active: [bool; RADIO_COUNT],
@@ -152,9 +162,10 @@ impl ToneEngine {
     fn push_nato_tick(&mut self) {
         let rate = srs_audio::OUTPUT_RATE as f32;
         let step = 2.0 * std::f32::consts::PI * NATO_HZ / rate;
+        let gain = tone_gain(self.settings.nato_volume);
         let mut samples = Vec::with_capacity(TICK_SAMPLES);
         for _ in 0..TICK_SAMPLES {
-            let value = NATO_AMPLITUDE * self.nato_phase.sin() * 32_767.0;
+            let value = NATO_AMPLITUDE * gain * self.nato_phase.sin() * 32_767.0;
             samples.push(value.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16);
             self.nato_phase += step;
             if self.nato_phase >= 2.0 * std::f32::consts::PI {
@@ -170,7 +181,11 @@ impl ToneEngine {
         for index in 0..HQ_BURST_SAMPLES {
             let decay = 1.0 - index as f32 / HQ_BURST_SAMPLES as f32;
             let phase = 2.0 * std::f32::consts::PI * HQ_BURST_HZ * index as f32 / rate;
-            let value = HQ_BURST_AMPLITUDE * decay * phase.sin() * 32_767.0;
+            let value = HQ_BURST_AMPLITUDE
+                * tone_gain(self.settings.havequick_volume)
+                * decay
+                * phase.sin()
+                * 32_767.0;
             samples.push(value.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16);
         }
         self.extend_pending(samples);
@@ -594,9 +609,43 @@ mod tests {
         assert_eq!(engine.pending_len(), TICK_SAMPLES);
     }
     #[test]
+    fn tone_volumes_scale_and_sanitize_gains() {
+        assert_eq!(tone_gain(1.0), 1.0);
+        assert_eq!(tone_gain(0.0), 0.0);
+        assert_eq!(tone_gain(9.0), 2.0, "clamped to double");
+        assert_eq!(tone_gain(-1.0), 0.0, "clamped to silence");
+        assert_eq!(tone_gain(f32::NAN), 1.0, "non-finite falls back to unity");
+        let info_fm = |_slot: usize| Some((Modulation::FM, false, true));
+        let mut silent = ToneEngine::new(ToneSettings {
+            nato: true,
+            nato_volume: 0.0,
+            ..ToneSettings::default()
+        });
+        silent.on_mix_tick(1 << 1, 0, None, &info_fm);
+        let samples = drain_all(&mut silent);
+        assert!(
+            samples.iter().all(|s| *s == 0),
+            "zero NATO volume is silent"
+        );
+        let mut loud = ToneEngine::new(ToneSettings {
+            nato: true,
+            nato_volume: 2.0,
+            ..ToneSettings::default()
+        });
+        loud.on_mix_tick(1 << 1, 0, None, &info_fm);
+        let peak = drain_all(&mut loud)
+            .iter()
+            .map(|s| s.unsigned_abs())
+            .max()
+            .unwrap();
+        assert!((700..=1400).contains(&peak), "double volume peak {peak}");
+    }
+    #[test]
     fn havequick_clicks_at_activation_and_each_second() {
         let settings = ToneSettings {
             havequick: true,
+            nato_volume: 1.0,
+            havequick_volume: 1.0,
             ..ToneSettings::default()
         };
         let mut engine = ToneEngine::new(settings);

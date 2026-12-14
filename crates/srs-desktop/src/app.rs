@@ -480,6 +480,8 @@ impl App {
             mids: ui.get_tone_mids(),
             nato: ui.get_tone_nato(),
             havequick: ui.get_tone_havequick(),
+            nato_volume: f32::from(Self::gain_percent(ui.get_tone_nato_volume())) / 100.0,
+            havequick_volume: f32::from(Self::gain_percent(ui.get_tone_havequick_volume())) / 100.0,
         }
     }
     fn tone_action(&mut self, ui: &MainWindow) {
@@ -703,6 +705,8 @@ impl App {
             always_allow_transponder_overlay: ui.get_always_allow_transponder_overlay(),
             allow_dcs_ptt: ui.get_allow_dcs_ptt(),
             rotary_style_increment: ui.get_rotary_style_increment(),
+            nato_tone_volume: Self::gain_percent(ui.get_tone_nato_volume()),
+            havequick_tone_volume: Self::gain_percent(ui.get_tone_havequick_volume()),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
             dcs_enabled: ui.get_dcs_enabled(),
@@ -2347,6 +2351,8 @@ impl App {
                     ui.set_tone_mids(tones.mids);
                     ui.set_tone_nato(tones.nato);
                     ui.set_tone_havequick(tones.havequick);
+                    ui.set_tone_nato_volume(f32::from(prefs.nato_tone_volume));
+                    ui.set_tone_havequick_volume(f32::from(prefs.havequick_tone_volume));
                     ui.set_dcs_enabled(prefs.dcs_enabled);
                     ui.set_background_noise_enabled(prefs.background_noise_enabled);
                     ui.set_noise_gain(f32::from(prefs.noise_gain_db));

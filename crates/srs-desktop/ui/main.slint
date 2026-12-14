@@ -123,6 +123,8 @@ export component MainWindow inherits Window {
     in-out property<bool> tone-encryption: false;
     in-out property<bool> tone-mids: false;
     in-out property<bool> tone-nato: false;
+    in-out property<float> tone-nato-volume: 100;
+    in-out property<float> tone-havequick-volume: 100;
     in-out property<bool> tone-havequick: false;
     in-out property<bool> background-noise-enabled: false;
     in-out property<float> noise-gain: 0;
@@ -651,6 +653,20 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.tone-mids; checked <=> root.tone-mids; toggled => { root.tone-action(); } }
                 CheckBox { text: Strings.tone-nato; checked <=> root.tone-nato; toggled => { root.tone-action(); } }
                 CheckBox { text: Strings.tone-havequick; checked <=> root.tone-havequick; toggled => { root.tone-action(); } }
+                if root.tone-nato: HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.tone-nato-volume; vertical-alignment: center; }
+                    Slider { minimum: 0; maximum: 200; step: 1; value <=> root.tone-nato-volume; accessible-label: Strings.tone-nato-volume;
+                        changed(value) => { root.tone-action(); }
+                    }
+                    Label { text: Strings.percent(round(root.tone-nato-volume)); vertical-alignment: center; }
+                }
+                if root.tone-havequick: HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.tone-havequick-volume; vertical-alignment: center; }
+                    Slider { minimum: 0; maximum: 200; step: 1; value <=> root.tone-havequick-volume; accessible-label: Strings.tone-havequick-volume;
+                        changed(value) => { root.tone-action(); }
+                    }
+                    Label { text: Strings.percent(round(root.tone-havequick-volume)); vertical-alignment: center; }
+                }
                 Label { text: Strings.tones-help; wrap: word-wrap; }
                 CheckBox { text: Strings.background-noise; checked <=> root.background-noise-enabled; toggled => { root.noise-action(); } }
                 if root.background-noise-enabled: VerticalLayout { spacing: 8px;

@@ -134,7 +134,7 @@ impl VoxSettings {
 /// profile toggles. Tones are synthesized locally; nothing is sent on
 /// the wire. All off by default here (upstream defaults them on), so
 /// upgrading never surprises existing users with new sounds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToneSettings {
     pub rx_start: bool,
     pub rx_end: bool,
@@ -148,6 +148,26 @@ pub struct ToneSettings {
     /// Periodic short clicks mixed under HAVEQUICK reception
     /// (upstream HAVEQUICK tone role).
     pub havequick: bool,
+    /// NATO hum gain multiplier (1.0 = measured upstream level).
+    pub nato_volume: f32,
+    /// HAVEQUICK click gain multiplier (1.0 = measured level).
+    pub havequick_volume: f32,
+}
+impl Default for ToneSettings {
+    fn default() -> Self {
+        Self {
+            rx_start: false,
+            rx_end: false,
+            tx_start: false,
+            tx_end: false,
+            encryption: false,
+            mids: false,
+            nato: false,
+            havequick: false,
+            nato_volume: 1.0,
+            havequick_volume: 1.0,
+        }
+    }
 }
 impl ToneSettings {
     /// Bit layout for profile persistence:
@@ -164,6 +184,8 @@ impl ToneSettings {
             mids: bits & 32 != 0,
             nato: bits & 64 != 0,
             havequick: bits & 128 != 0,
+            nato_volume: 1.0,
+            havequick_volume: 1.0,
         }
     }
     pub fn bits(self) -> u8 {
