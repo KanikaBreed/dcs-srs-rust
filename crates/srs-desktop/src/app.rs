@@ -56,6 +56,7 @@ struct App {
     /// gate inputs for the overlay control).
     dcs_linked: bool,
     lua_unit_id: Option<u32>,
+    dcs_control: i32,
     /// Latest server preset channels mirrored from session
     /// details, plus the overlay channel-combo sync guards
     /// (signature of the last pushed model, frequency bits of
@@ -1218,6 +1219,26 @@ impl App {
             self.edit_monitor_slot(ui, slot as usize, i32::from(percent), muted);
             return;
         }
+        // Channel steps follow upstream `RadioChannelUp`/`Down`
+        // gating: only with a current DCS link under HOTAS
+        // control (the overlay dropdown stays available
+        // standalone, like the 9040 command's server-side list).
+        if matches!(action, Action::ChannelUp | Action::ChannelDown)
+            && self.dcs_linked
+            && self.dcs_control == 0
+            && let Some(change) = crate::dcs::channel_step(
+                &self.radios,
+                &self.server_presets,
+                slot as usize,
+                matches!(action, Action::ChannelUp),
+            )
+        {
+            let result = self.apply_edit(ui, change, None, None);
+            ui.set_problem(result.err().unwrap_or(Problem::None) as i32);
+        }
+        if matches!(action, Action::ChannelUp | Action::ChannelDown) {
+            return;
+        }
         let slot = slot as usize;
         let Some(radio) = self.radios.get(slot) else {
             return;
@@ -1234,6 +1255,8 @@ impl App {
         let change = match action {
             // Handled above via edit_monitor; never reaches here.
             Action::VolumeUp | Action::VolumeDown => return,
+            // Handled above via channel_step; never reaches here.
+            Action::ChannelUp | Action::ChannelDown => return,
             Action::FreqUp(delta) | Action::FreqDown(delta) => {
                 let delta = if matches!(action, Action::FreqDown(_)) {
                     -delta
@@ -2204,6 +2227,7 @@ impl App {
         self.transponder = snapshot.transponder;
         self.dcs_linked = snapshot.dcs_linked;
         self.lua_unit_id = snapshot.lua_unit_id;
+        self.dcs_control = snapshot.dcs_control;
         if self.server_presets != snapshot.details.server_presets {
             self.server_presets = snapshot.details.server_presets.clone();
         }
@@ -2395,6 +2419,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         transponder: None,
         dcs_linked: false,
         lua_unit_id: None,
+        dcs_control: 0,
         server_presets: Vec::new(),
         channel_sync: String::new(),
         channel_freq_sync: u64::MAX,
