@@ -80,6 +80,7 @@ export component MainWindow inherits Window {
     in-out property<bool> allow-dcs-ptt: true;
     in-out property<bool> rotary-style-increment: false;
     in-out property<bool> disable-expansion-radios: false;
+    in-out property<float> radio-opacity: 100;
     in-out property<bool> instructor-mode-enabled: false;
     in property<bool> autoconnect-prompt-visible: false;
     in property<string> autoconnect-prompt-text;
@@ -309,6 +310,11 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.allow-dcs-ptt; checked <=> root.allow-dcs-ptt; enabled: !root.busy; toggled => { root.control-forces-action(); } }
                 CheckBox { text: Strings.rotary-style-increment; checked <=> root.rotary-style-increment; enabled: !root.busy; toggled => { root.control-forces-action(); } }
                 CheckBox { text: Strings.disable-expansion-radios; checked <=> root.disable-expansion-radios; enabled: !root.busy; toggled => { root.control-forces-action(); } }
+                HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.radio-opacity; vertical-alignment: center; }
+                    Slider { minimum: 10; maximum: 100; step: 1; value <=> root.radio-opacity; accessible-label: Strings.radio-opacity; }
+                    Label { text: Strings.percent(round(root.radio-opacity)); vertical-alignment: center; }
+                }
                 CheckBox { text: Strings.instructor-mode; checked <=> root.instructor-mode-enabled; enabled: !root.busy; }
                 CheckBox { text: Strings.dcs-link; checked <=> root.dcs-enabled; enabled: !root.busy; }
                 Label { text: Strings.dcs-link-help; wrap: word-wrap; }
@@ -857,6 +863,7 @@ export component OverlayWindow inherits Window {
     background: Theme.background;
     default-font-size: 13px;
     in property<[RadioRow]> radios;
+    in property<float> overlay-opacity: 1.0;
     in property<int> selected: 1;
     in property<int> phase;
     callback select-radio(int);
@@ -909,6 +916,7 @@ export component OverlayWindow inherits Window {
     callback preset-create;
     callback ptt-changed(bool);
     VerticalLayout {
+        opacity: root.overlay-opacity;
         padding: 8px; spacing: 4px;
         HorizontalLayout {
             Label { text: Strings.overlay-title; color: Theme.text; font-weight: 700; }
