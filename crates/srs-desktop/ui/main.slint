@@ -68,6 +68,9 @@ export component MainWindow inherits Window {
     in-out property<bool> retry;
     in-out property<bool> allow-server-preset: true;
     in-out property<int> preset-source: 0;
+    in property<[string]> input-profile-names;
+    in-out property<int> input-profile-index: -1;
+    in-out property<string> input-profile-name;
     in-out property<bool> show-transmitter-name: true;
     in-out property<bool> auto-connect: true;
     in-out property<bool> auto-connect-mismatch-prompt: true;
@@ -189,6 +192,9 @@ export component MainWindow inherits Window {
     callback select-radio(int);
     callback edit-radio(int);
     callback channel-select(int);
+    callback input-profile-save;
+    callback input-profile-apply;
+    callback input-profile-delete;
     callback preset-reload;
     callback preset-create;
     callback edit-monitor(int, bool);
@@ -489,6 +495,16 @@ export component MainWindow inherits Window {
                 Label { text: Strings.controls-help; wrap: word-wrap; }
                 Label { text: Strings.radio-shortcuts-help; wrap: word-wrap; }
                 Label { text: Strings.radio-actions-help; wrap: word-wrap; }
+                HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.input-profile; vertical-alignment: center; }
+                    ComboBox { model: root.input-profile-names; current-index <=> root.input-profile-index; enabled: root.input-profile-names.length > 0; accessible-label: Strings.input-profile; }
+                    Button { text: Strings.input-profile-apply; enabled: root.input-profile-names.length > 0; clicked => { root.input-profile-apply(); } }
+                    Button { text: Strings.input-profile-delete; enabled: root.input-profile-names.length > 0; clicked => { root.input-profile-delete(); } }
+                }
+                HorizontalLayout { spacing: 12px;
+                    LineEdit { text <=> root.input-profile-name; placeholder-text: Strings.input-profile; accessible-label: Strings.input-profile; }
+                    Button { text: Strings.input-profile-save; clicked => { root.input-profile-save(); } }
+                }
                 Text { text: Strings.key-bindings; color: Theme.accent; font-weight: 700; }
                 Label { text: Strings.bindings-help; wrap: word-wrap; }
                 for row in root.bindings: HorizontalLayout { spacing: 12px;
