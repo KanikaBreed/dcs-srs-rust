@@ -671,6 +671,7 @@ impl App {
             server_preset_selection: [2, 1, 0][ui.get_preset_source().clamp(0, 2) as usize],
             ptt_start_delay_ms: self.ptt_delays(ui).0.as_millis() as u16,
             ptt_release_delay_ms: self.ptt_delays(ui).1.as_millis() as u16,
+            show_transmitter_name: ui.get_show_transmitter_name(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
             dcs_enabled: ui.get_dcs_enabled(),
@@ -2089,6 +2090,7 @@ impl App {
                         1000 => 2,
                         _ => 0,
                     });
+                    ui.set_show_transmitter_name(prefs.show_transmitter_name);
                     let tones = srs_toc::ToneSettings::from_bits(prefs.tone_effects);
                     ui.set_tone_rx_start(tones.rx_start);
                     ui.set_tone_rx_end(tones.rx_end);
@@ -2222,7 +2224,11 @@ impl App {
         ui.set_overflows(snapshot.status.playback_overflows.to_string().into());
         ui.set_clipped(snapshot.status.clipped_samples.to_string().into());
         ui.set_speakers(snapshot.status.peak_speakers.to_string().into());
-        ui.set_transmitter(snapshot.transmitter.clone().into());
+        ui.set_transmitter(if ui.get_show_transmitter_name() {
+            snapshot.transmitter.clone().into()
+        } else {
+            String::new().into()
+        });
         ui.set_dcs_linked(snapshot.dcs_linked);
         ui.set_recording_status(
             match &snapshot.status.recording_dir {
