@@ -395,8 +395,27 @@ pub(crate) type ClientPresets = (Vec<(String, Vec<srs_client::ServerPresetChanne
 
 /// Live control-force settings (upstream profile keys): force
 /// HOTAS radio-switch control, force transponder overlay control
-/// (unless DISABLED), allow cockpit PTT.
-pub(crate) type ControlForces = (bool, bool, bool);
+/// (unless DISABLED), allow cockpit PTT, rotary-style increments.
+pub(crate) type ControlForces = (bool, bool, bool, bool);
+
+/// Rotary-style frequency delta (upstream `RotaryStyleIncrement`
+/// in `RadioHelper.UpdateRadioFrequency`): steps up to 1 MHz roll
+/// the stepped digit over (…9 → …0 up, …0 → …9 down) instead of
+/// carrying. Larger steps pass through unchanged (upstream's
+/// min/max clamps have no standalone equivalent here).
+pub(crate) fn rotary_delta_hz(freq_hz: f64, delta_hz: f64) -> f64 {
+    if delta_hz == 0.0 || delta_hz.abs() > 1_000_000.0 {
+        return delta_hz;
+    }
+    let adjusted = (freq_hz / delta_hz).round_ties_even().abs();
+    let digit = adjusted % 10.0;
+    let rollover = if delta_hz < 0.0 { 0.0 } else { 9.0 };
+    if digit == rollover {
+        delta_hz * -9.0
+    } else {
+        delta_hz
+    }
+}
 
 pub(crate) fn effective_preset_channels(
     client: &[(String, Vec<srs_client::ServerPresetChannel>)],
@@ -591,6 +610,7 @@ pub(crate) fn translate_command(
     channels: &[srs_client::ServerPresetChannel],
     control: i32,
     transponder_force: bool,
+    rotary: bool,
 ) -> Option<CommandAction> {
     use srs_client::commands::{RadioChange, RadioEdit};
     use srs_dcs::UdpCommand;
@@ -687,7 +707,13 @@ pub(crate) fn translate_command(
             })
         }
         UdpCommand::FrequencyDelta => {
-            let hz = radio.frequency_hz + command.frequency * 1e6;
+            let delta_hz = command.frequency * 1e6;
+            let delta_hz = if rotary {
+                rotary_delta_hz(radio.frequency_hz, delta_hz)
+            } else {
+                delta_hz
+            };
+            let hz = radio.frequency_hz + delta_hz;
             (tunable(radio) && in_band(hz)).then(|| {
                 edit(
                     RadioChange::Tune {
@@ -854,6 +880,7 @@ pub async fn command_listener(
                         &resolved,
                         *control.borrow(),
                         control_forces.borrow().1,
+                        control_forces.borrow().3,
                     )
                 };
                 match action {
@@ -1101,7 +1128,7 @@ mod tests {
         let (simultaneous_tx, simultaneous_rx) = watch::channel(false);
         let (transponder_tx, transponder_rx) = watch::channel(None);
         let (control_tx, mut control_rx) = watch::channel(0);
-        let (forces_tx, forces_rx) = watch::channel((false, false, true));
+        let (forces_tx, forces_rx) = watch::channel((false, false, true, false));
         let (position_tx, position_rx) = watch::channel(None);
         let task = tokio::spawn(listener(
             socket,
@@ -1164,7 +1191,7 @@ mod tests {
         })
         .await;
         assert!(cockpit.is_ok(), "IN_COCKPIT control publishes");
-        forces_tx.send_replace((true, false, true));
+        forces_tx.send_replace((true, false, true, false));
         sender
             .send_to(cockpit_payload.as_bytes(), address)
             .await
@@ -1179,7 +1206,7 @@ mod tests {
         })
         .await;
         assert!(forced.is_ok(), "forced HOTAS republishes control 0");
-        forces_tx.send_replace((false, false, true));
+        forces_tx.send_replace((false, false, true, false));
         assert_eq!(radios[1].modulation, Modulation::AM);
         assert_eq!(radios[1].encryption_key, Some(7));
         assert!(
@@ -1220,7 +1247,7 @@ mod tests {
         assert_eq!(radios[1].frequency_hz, 252_000_000.0);
         assert!(!*ptt_rx.borrow(), "no cockpit PTT reported yet");
         // AllowDCSPTT off suppresses cockpit PTT publication.
-        forces_tx.send_replace((false, false, false));
+        forces_tx.send_replace((false, false, false, false));
         sender
             .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
             .await
@@ -1230,7 +1257,7 @@ mod tests {
             !*ptt_rx.borrow(),
             "disallowed cockpit PTT stays unpublished"
         );
-        forces_tx.send_replace((false, false, true));
+        forces_tx.send_replace((false, false, true, false));
         // Cockpit mic switch publishes PTT state (radios unchanged).
         sender
             .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
@@ -1248,7 +1275,7 @@ mod tests {
         assert!(pressed.is_ok(), "cockpit PTT should publish");
         // AllowDCSPTT off suppresses cockpit PTT publication on
         // the next datagram; re-enabling publishes it again.
-        forces_tx.send_replace((false, false, false));
+        forces_tx.send_replace((false, false, false, false));
         sender
             .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
             .await
@@ -1263,7 +1290,7 @@ mod tests {
         })
         .await;
         assert!(suppressed.is_ok(), "disallowed cockpit PTT unpublished");
-        forces_tx.send_replace((false, false, true));
+        forces_tx.send_replace((false, false, true, false));
         sender
             .send_to(payload_ptt(252_000_000.0).as_bytes(), address)
             .await
@@ -1456,7 +1483,7 @@ mod tests {
             ..Default::default()
         });
         let (control_tx, control_rx) = watch::channel(1);
-        let (forces_tx, forces_rx) = watch::channel((false, false, true));
+        let (forces_tx, forces_rx) = watch::channel((false, false, true, false));
         let (client_tx, client_rx) =
             watch::channel((vec![(String::new(), vec![preset("Xray", 250.0)])], 2u8));
         let task = tokio::spawn(command_listener(
@@ -1646,7 +1673,7 @@ mod tests {
         );
         // Always-allow-transponder-overlay forces the gate open
         // (control 0 COCKPIT), but DISABLED (2) stays blocked.
-        forces_tx.send_replace((false, true, true));
+        forces_tx.send_replace((false, true, true, false));
         send!(r#"{"Command":8,"Code":1200}"#);
         let forced = timeout(Duration::from_secs(2), async {
             loop {
@@ -1846,6 +1873,20 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].0, "arc210vhf");
         assert!(loaded[0].1.is_empty(), "new file starts empty");
+    }
+
+    #[test]
+    fn rotary_delta_rolls_the_stepped_digit() {
+        // 251.9 MHz + 100 kHz rolls the 100 kHz digit: -> 251.0
+        assert_eq!(rotary_delta_hz(251_900_000.0, 100_000.0), -900_000.0);
+        // 251.0 MHz - 100 kHz rolls down: -> 251.9
+        assert_eq!(rotary_delta_hz(251_000_000.0, -100_000.0), 900_000.0);
+        // Non-boundary digits step normally.
+        assert_eq!(rotary_delta_hz(251_500_000.0, 100_000.0), 100_000.0);
+        assert_eq!(rotary_delta_hz(251_900_000.0, 1_000_000.0), 1_000_000.0);
+        // Steps above 1 MHz are untouched by the rotary rule.
+        assert_eq!(rotary_delta_hz(259_900_000.0, 10_000_000.0), 10_000_000.0);
+        assert_eq!(rotary_delta_hz(251_900_000.0, 0.0), 0.0);
     }
 
     #[test]
