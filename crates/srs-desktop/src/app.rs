@@ -707,6 +707,7 @@ impl App {
             allow_dcs_ptt: ui.get_allow_dcs_ptt(),
             rotary_style_increment: ui.get_rotary_style_increment(),
             disable_expansion_radios: ui.get_disable_expansion_radios(),
+            radio_opacity: ui.get_radio_opacity().round().clamp(10.0, 100.0) as u16,
             intercom_channel: self.profiles.preferences.intercom_channel,
             nato_tone_volume: Self::gain_percent(ui.get_tone_nato_volume()),
             havequick_tone_volume: Self::gain_percent(ui.get_tone_havequick_volume()),
@@ -2346,6 +2347,7 @@ impl App {
                     ui.set_allow_dcs_ptt(prefs.allow_dcs_ptt);
                     ui.set_rotary_style_increment(prefs.rotary_style_increment);
                     ui.set_disable_expansion_radios(prefs.disable_expansion_radios);
+                    ui.set_radio_opacity(f32::from(prefs.radio_opacity));
                     if !prefs.last_server.is_empty() {
                         ui.set_server(prefs.last_server.as_str().into());
                     }
@@ -2753,6 +2755,7 @@ impl App {
                 overlay.set_preset_index(self.overlay_preset_synced);
             }
             overlay.set_instructor_allowed(self.instructor_allowed);
+            overlay.set_overlay_opacity(ui.get_radio_opacity() / 100.0);
             overlay.set_instructor_active(self.instructor_active.is_some());
         }
         ui.set_sent(snapshot.status.sent_frames.to_string().into());

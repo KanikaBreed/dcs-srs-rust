@@ -242,6 +242,9 @@ pub struct Preferences {
     /// Disable expansion radios even when the server allows them
     /// (upstream `DisableExpansionRadios`, default off).
     pub disable_expansion_radios: bool,
+    /// Overlay window opacity percent (10..=100, upstream
+    /// `RadioOpacity` window setting; 100 = opaque).
+    pub radio_opacity: u16,
     /// Show the compact always-on-top radio overlay window.
     pub overlay_enabled: bool,
     /// Overlay window position in physical pixels (None = default placement).
@@ -527,6 +530,7 @@ impl Default for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -581,7 +585,7 @@ pub struct Data {
 impl Default for Data {
     fn default() -> Self {
         Self {
-            version: 47,
+            version: 48,
             servers: vec![],
             presets: vec![],
             preferences: Preferences::default(),
@@ -727,7 +731,7 @@ impl Data {
             let mut seen = std::collections::HashSet::new();
             names.into_iter().all(|name| seen.insert(name))
         }
-        self.version == 47
+        self.version == 48
             && self.preferences.ambient_volume <= 100
             && self.preferences.effects_amount <= 100
             && self.preferences.ptt_key <= 12
@@ -765,6 +769,7 @@ impl Data {
             && self.preferences.ptt_release_delay_ms <= 1000
             && self.preferences.nato_tone_volume <= 200
             && self.preferences.havequick_tone_volume <= 200
+            && (10..=100).contains(&self.preferences.radio_opacity)
             && (self.preferences.last_server.is_empty()
                 || Config::parse(
                     &self.preferences.last_server,
@@ -1037,6 +1042,7 @@ impl From<LegacyV5Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -1103,6 +1109,7 @@ impl From<LegacyV6Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -1175,6 +1182,7 @@ impl From<LegacyV7Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -1254,6 +1262,7 @@ impl From<LegacyV8Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -1337,6 +1346,7 @@ impl From<LegacyV9Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -1421,6 +1431,7 @@ impl From<LegacyV10Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -1507,6 +1518,7 @@ impl From<LegacyV11Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -1595,6 +1607,7 @@ impl From<LegacyV12Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -1699,6 +1712,7 @@ impl From<LegacyV13Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -1804,6 +1818,7 @@ impl From<LegacyV14Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -1912,6 +1927,7 @@ impl From<LegacyV15Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -2022,6 +2038,7 @@ impl From<LegacyV16Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -2135,6 +2152,7 @@ impl From<LegacyV17Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -2251,6 +2269,7 @@ impl From<LegacyV18Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -2368,6 +2387,7 @@ impl From<LegacyV19Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -2486,6 +2506,7 @@ impl From<LegacyV20Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -2604,6 +2625,7 @@ impl From<LegacyV21Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -2722,6 +2744,7 @@ impl From<LegacyV22Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -2841,6 +2864,7 @@ impl From<LegacyV23Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -2961,6 +2985,7 @@ impl From<LegacyV24Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -3082,6 +3107,7 @@ impl From<LegacyV25Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -3204,6 +3230,7 @@ impl From<LegacyV26Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: false,
             overlay_x: None,
             overlay_y: None,
@@ -3327,6 +3354,7 @@ impl From<LegacyV27Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: None,
             overlay_y: None,
@@ -3451,6 +3479,7 @@ impl From<LegacyV28Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: None,
             overlay_y: None,
@@ -3577,6 +3606,7 @@ impl From<LegacyV29Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: None,
             overlay_y: None,
@@ -3705,6 +3735,7 @@ impl From<LegacyV30Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -3835,6 +3866,7 @@ impl From<LegacyV31Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -3969,6 +4001,7 @@ impl From<LegacyV32Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -4104,6 +4137,7 @@ impl From<LegacyV33Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -4239,6 +4273,7 @@ impl From<LegacyV34Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -4375,6 +4410,7 @@ impl From<LegacyV35Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -4513,6 +4549,7 @@ impl From<LegacyV36Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -4652,6 +4689,7 @@ impl From<LegacyV37Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -4793,6 +4831,7 @@ impl From<LegacyV38Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -4935,6 +4974,7 @@ impl From<LegacyV39Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -5078,6 +5118,7 @@ impl From<LegacyV40Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -5221,6 +5262,7 @@ impl From<LegacyV41Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -5367,6 +5409,7 @@ impl From<LegacyV42Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -5514,6 +5557,7 @@ impl From<LegacyV43Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -5663,6 +5707,7 @@ impl From<LegacyV44Preferences> for Preferences {
             instructor_mode_enabled: false,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -5813,6 +5858,7 @@ impl From<LegacyV45Preferences> for Preferences {
             instructor_mode_enabled: old.instructor_mode_enabled,
             intercom_channel: 0,
             disable_expansion_radios: false,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -5964,6 +6010,160 @@ impl From<LegacyV46Preferences> for Preferences {
             instructor_mode_enabled: old.instructor_mode_enabled,
             intercom_channel: old.intercom_channel,
             disable_expansion_radios: false,
+            radio_opacity: 100,
+            overlay_enabled: old.overlay_enabled,
+            overlay_x: old.overlay_x,
+            overlay_y: old.overlay_y,
+            overlay_w: old.overlay_w,
+            overlay_h: old.overlay_h,
+            main_x: old.main_x,
+            main_y: old.main_y,
+            main_w: old.main_w,
+            main_h: old.main_h,
+            recording_dir: old.recording_dir,
+            mic_gain: old.mic_gain,
+            output_gain: old.output_gain,
+            balance: old.balance,
+            vox_enabled: old.vox_enabled,
+            vox_threshold_db: old.vox_threshold_db,
+            vox_hold_ms: old.vox_hold_ms,
+            rx_agc_enabled: old.rx_agc_enabled,
+            agc_target_db: old.agc_target_db,
+            denoise_enabled: old.denoise_enabled,
+            denoise_attenuation_db: old.denoise_attenuation_db,
+            allow_server_eam_preset: old.allow_server_eam_preset,
+            bindings: pad_bindings(old.bindings),
+            tone_effects: old.tone_effects,
+            dcs_enabled: old.dcs_enabled,
+            background_noise_enabled: old.background_noise_enabled,
+            noise_gain_db: old.noise_gain_db,
+            hf_noise_gain_db: old.hf_noise_gain_db,
+            effects_amount: old.effects_amount,
+            effects_encryption: old.effects_encryption,
+            recording_enabled: old.recording_enabled,
+            recording_allow_me: old.recording_allow_me,
+            recording_disallowed_tone: old.recording_disallowed_tone,
+            ambient_enabled: old.ambient_enabled,
+            ambient_intercom_enabled: old.ambient_intercom_enabled,
+            ambient_volume: old.ambient_volume,
+            recording_mixdown: old.recording_mixdown,
+            recording_opus: old.recording_opus,
+            recording_bitrate_kbps: old.recording_bitrate_kbps,
+            recording_per_speaker: old.recording_per_speaker,
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV47 {
+    version: u32,
+    servers: Vec<Server>,
+    presets: Vec<Preset>,
+    preferences: LegacyV47Preferences,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV47Preferences {
+    ptt_key: u8,
+    background_mode: u8,
+    background_key: u8,
+    background_modifiers: u8,
+    background_intercom_key: u8,
+    background_intercom_modifiers: u8,
+    joystick_guid: String,
+    joystick_button: u8,
+    joystick_modifier_button: u8,
+    joystick_axis: u8,
+    joystick_pov: u8,
+    server_preset_selection: u8,
+    ptt_start_delay_ms: u16,
+    ptt_release_delay_ms: u16,
+    show_transmitter_name: bool,
+    auto_connect: bool,
+    auto_connect_mismatch_prompt: bool,
+    light_theme: bool,
+    last_server: String,
+    always_allow_hotas_controls: bool,
+    always_allow_transponder_overlay: bool,
+    allow_dcs_ptt: bool,
+    rotary_style_increment: bool,
+    nato_tone_volume: u16,
+    havequick_tone_volume: u16,
+    instructor_mode_enabled: bool,
+    intercom_channel: u32,
+    disable_expansion_radios: bool,
+    overlay_enabled: bool,
+    overlay_x: Option<i32>,
+    overlay_y: Option<i32>,
+    overlay_w: Option<u32>,
+    overlay_h: Option<u32>,
+    main_x: Option<i32>,
+    main_y: Option<i32>,
+    main_w: Option<u32>,
+    main_h: Option<u32>,
+    recording_dir: String,
+    mic_gain: u16,
+    output_gain: u16,
+    balance: i16,
+    vox_enabled: bool,
+    vox_threshold_db: i8,
+    vox_hold_ms: u16,
+    rx_agc_enabled: bool,
+    agc_target_db: i8,
+    denoise_enabled: bool,
+    denoise_attenuation_db: i8,
+    allow_server_eam_preset: bool,
+    bindings: [Option<KeyBinding>; 21],
+    tone_effects: u8,
+    dcs_enabled: bool,
+    background_noise_enabled: bool,
+    noise_gain_db: i8,
+    hf_noise_gain_db: i8,
+    effects_amount: u8,
+    effects_encryption: bool,
+    recording_enabled: bool,
+    recording_allow_me: bool,
+    recording_disallowed_tone: bool,
+    ambient_enabled: bool,
+    ambient_intercom_enabled: bool,
+    ambient_volume: u8,
+    recording_mixdown: bool,
+    recording_opus: bool,
+    recording_bitrate_kbps: u16,
+    recording_per_speaker: bool,
+}
+impl From<LegacyV47Preferences> for Preferences {
+    fn from(old: LegacyV47Preferences) -> Self {
+        Self {
+            ptt_key: old.ptt_key,
+            background_mode: old.background_mode,
+            background_key: old.background_key,
+            background_modifiers: old.background_modifiers,
+            background_intercom_key: old.background_intercom_key,
+            background_intercom_modifiers: old.background_intercom_modifiers,
+            joystick_guid: old.joystick_guid,
+            joystick_button: old.joystick_button,
+            joystick_modifier_button: old.joystick_modifier_button,
+            joystick_axis: old.joystick_axis,
+            joystick_pov: old.joystick_pov,
+            server_preset_selection: old.server_preset_selection,
+            ptt_start_delay_ms: old.ptt_start_delay_ms,
+            ptt_release_delay_ms: old.ptt_release_delay_ms,
+            show_transmitter_name: old.show_transmitter_name,
+            auto_connect: old.auto_connect,
+            auto_connect_mismatch_prompt: old.auto_connect_mismatch_prompt,
+            light_theme: old.light_theme,
+            last_server: old.last_server,
+            always_allow_hotas_controls: old.always_allow_hotas_controls,
+            always_allow_transponder_overlay: old.always_allow_transponder_overlay,
+            allow_dcs_ptt: old.allow_dcs_ptt,
+            rotary_style_increment: old.rotary_style_increment,
+            nato_tone_volume: old.nato_tone_volume,
+            havequick_tone_volume: old.havequick_tone_volume,
+            instructor_mode_enabled: old.instructor_mode_enabled,
+            intercom_channel: old.intercom_channel,
+            disable_expansion_radios: old.disable_expansion_radios,
+            radio_opacity: 100,
             overlay_enabled: old.overlay_enabled,
             overlay_x: old.overlay_x,
             overlay_y: old.overlay_y,
@@ -6028,7 +6228,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 preferences: Preferences::default(),
                 servers: old.servers,
                 presets: old
@@ -6060,7 +6260,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -6073,7 +6273,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -6086,7 +6286,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -6099,7 +6299,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -6112,7 +6312,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -6125,7 +6325,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -6138,7 +6338,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -6151,7 +6351,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -6164,7 +6364,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6177,7 +6377,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6190,7 +6390,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6203,7 +6403,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6216,7 +6416,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6229,7 +6429,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6242,7 +6442,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6255,7 +6455,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6268,7 +6468,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6281,7 +6481,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6294,7 +6494,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6307,7 +6507,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6320,7 +6520,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6333,7 +6533,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6346,7 +6546,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6359,7 +6559,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6372,7 +6572,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6385,7 +6585,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6398,7 +6598,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6411,7 +6611,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6424,7 +6624,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6437,7 +6637,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6450,7 +6650,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6463,7 +6663,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6476,7 +6676,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6489,7 +6689,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6502,7 +6702,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6515,7 +6715,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6528,7 +6728,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6541,7 +6741,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6554,7 +6754,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6567,7 +6767,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6580,7 +6780,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6593,7 +6793,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6606,7 +6806,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6619,7 +6819,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -6632,14 +6832,27 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 47,
+                version: 48,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
                 preferences: old.preferences.into(),
             }
         }
-        47 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
+        47 => {
+            let old: LegacyV47 = serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?;
+            if old.version != 47 {
+                return Err(StoreError::Invalid);
+            }
+            Data {
+                version: 48,
+                servers: old.servers,
+                presets: old.presets,
+                binding_profiles: Vec::new(),
+                preferences: old.preferences.into(),
+            }
+        }
+        48 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
         _ => return Err(StoreError::Invalid),
     };
     if !data.valid() {
@@ -6698,12 +6911,12 @@ impl Store {
         if read(&self.path)? != self.expected {
             return Err(StoreError::Conflict);
         }
-        // One-time backup of a legacy file before its first v47 rewrite, so a
+        // One-time backup of a legacy file before its first v48 rewrite, so a
         // future migration mis-decode can be recovered from the original
         // bytes. Written create-new: never overwrites an earlier backup.
         if let Some(old) = &self.expected
             && let Some(version) = file_version(old)
-            && version < 47
+            && version < 48
         {
             let backup = self.path.with_extension(format!("json.v{version}.bak"));
             let mut options = OpenOptions::new();
@@ -7388,7 +7601,7 @@ mod tests {
             .unwrap();
         s.save(data).unwrap();
         let data = store(path.clone()).load().unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -7502,13 +7715,14 @@ mod tests {
         prefs.remove("instructor_mode_enabled");
         prefs.remove("intercom_channel");
         prefs.remove("disable_expansion_radios");
+        prefs.remove("radio_opacity");
         prefs.remove("main_y");
         prefs.remove("main_w");
         prefs.remove("main_h");
         prefs.remove("background_intercom_key");
         prefs.remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -7593,6 +7807,7 @@ mod tests {
         prefs.remove("instructor_mode_enabled");
         prefs.remove("intercom_channel");
         prefs.remove("disable_expansion_radios");
+        prefs.remove("radio_opacity");
         prefs.remove("main_y");
         prefs.remove("main_w");
         prefs.remove("main_h");
@@ -7601,7 +7816,7 @@ mod tests {
         prefs.insert("mic_gain".into(), 150.into());
         prefs.insert("balance".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(
             (
                 data.preferences.vox_enabled,
@@ -7686,6 +7901,7 @@ mod tests {
         prefs.remove("instructor_mode_enabled");
         prefs.remove("intercom_channel");
         prefs.remove("disable_expansion_radios");
+        prefs.remove("radio_opacity");
         prefs.remove("main_y");
         prefs.remove("main_w");
         prefs.remove("main_h");
@@ -7694,7 +7910,7 @@ mod tests {
         prefs.insert("vox_enabled".into(), true.into());
         prefs.insert("vox_threshold_db".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(
             (
                 data.preferences.rx_agc_enabled,
@@ -7780,6 +7996,7 @@ mod tests {
         prefs.remove("instructor_mode_enabled");
         prefs.remove("intercom_channel");
         prefs.remove("disable_expansion_radios");
+        prefs.remove("radio_opacity");
         prefs.remove("main_y");
         prefs.remove("main_w");
         prefs.remove("main_h");
@@ -7788,7 +8005,7 @@ mod tests {
         prefs.insert("denoise_enabled".into(), true.into());
         prefs.insert("agc_target_db".into(), (-12).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(
             data.preferences.allow_server_eam_preset,
             "upstream default true"
@@ -8008,6 +8225,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -8022,7 +8243,7 @@ mod tests {
         old["presets"][0]["radios"][0]["routing"] = "left".into();
         old["presets"][0]["radios"][1]["routing"] = "right".into();
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         let monitor = data.presets[0].monitor().unwrap();
         assert_eq!(monitor[1].pan(), -100);
         assert_eq!(monitor[2].pan(), 100);
@@ -8214,6 +8435,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -8226,7 +8451,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.bindings, default_bindings());
         assert_eq!(data.preferences.tone_effects, 0);
         assert!(data.preferences.allow_server_eam_preset);
@@ -8424,6 +8649,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -8436,7 +8665,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.bindings, custom.preferences.bindings);
         assert_eq!(data.preferences.tone_effects, 0, "tones default off");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -8629,6 +8858,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -8642,7 +8875,7 @@ mod tests {
             .remove("background_intercom_modifiers");
         old["preferences"]["tone_effects"] = 0b1100_0101.into();
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.tone_effects, 0b1100_0101);
         assert!(!data.preferences.dcs_enabled);
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -8824,6 +9057,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -8836,7 +9073,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(!data.preferences.dcs_enabled, "v13 files link off");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
         // The flag itself roundtrips at v14.
@@ -8889,6 +9126,7 @@ mod tests {
             "instructor_mode_enabled",
             "intercom_channel",
             "disable_expansion_radios",
+            "radio_opacity",
             "overlay_enabled",
             "recording_dir",
             "overlay_x",
@@ -8908,7 +9146,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(data.preferences.dcs_enabled, "v14 flag preserved");
         assert!(!data.preferences.background_noise_enabled);
         assert_eq!(data.preferences.noise_gain_db, 0);
@@ -8966,6 +9204,7 @@ mod tests {
             "instructor_mode_enabled",
             "intercom_channel",
             "disable_expansion_radios",
+            "radio_opacity",
             "overlay_enabled",
             "recording_dir",
             "overlay_x",
@@ -8985,7 +9224,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(data.preferences.background_noise_enabled);
         assert_eq!(data.preferences.noise_gain_db, -12);
         assert_eq!(data.preferences.effects_amount, 0, "effects default off");
@@ -9043,6 +9282,7 @@ mod tests {
             "instructor_mode_enabled",
             "intercom_channel",
             "disable_expansion_radios",
+            "radio_opacity",
             "overlay_enabled",
             "recording_dir",
             "overlay_x",
@@ -9062,7 +9302,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.effects_amount, 55);
         assert!(
             !data.preferences.recording_enabled,
@@ -9116,6 +9356,7 @@ mod tests {
             "instructor_mode_enabled",
             "intercom_channel",
             "disable_expansion_radios",
+            "radio_opacity",
             "overlay_enabled",
             "recording_dir",
             "overlay_x",
@@ -9132,7 +9373,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(data.preferences.recording_enabled, "v17 flag preserved");
         assert!(!data.preferences.ambient_enabled, "ambient defaults off");
         assert_eq!(data.preferences.ambient_volume, 100);
@@ -9283,6 +9524,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -9295,7 +9540,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(data.preferences.ambient_enabled, "v18 flag preserved");
         assert_eq!(data.preferences.ambient_volume, 40);
         assert!(
@@ -9433,6 +9678,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -9445,7 +9694,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(data.preferences.recording_mixdown, "v19 flag preserved");
         assert!(
             !data.preferences.recording_opus,
@@ -9578,6 +9827,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -9590,7 +9843,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.bindings.len(), BINDING_COUNT);
         assert_eq!(
             &data.preferences.bindings[..16],
@@ -9734,6 +9987,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -9746,7 +10003,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.bindings.len(), BINDING_COUNT);
         assert_eq!(&data.preferences.bindings[..18], &default_bindings()[..18]);
         assert_eq!(
@@ -9879,6 +10136,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -9891,7 +10152,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(data.preferences.recording_opus, "v22 flag preserved");
         assert_eq!(
             data.preferences.recording_bitrate_kbps, 64,
@@ -10021,6 +10282,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -10033,7 +10298,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.recording_bitrate_kbps, 192);
         assert!(
             !data.preferences.recording_per_speaker,
@@ -10159,6 +10424,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -10171,7 +10440,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(data.preferences.recording_per_speaker, "v24 flag preserved");
         assert_eq!(
             data.preferences.joystick_modifier_button, 255,
@@ -10303,6 +10572,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -10315,7 +10588,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(
             data.preferences.joystick_modifier_button, 4,
             "v25 modifier preserved"
@@ -10440,6 +10713,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -10452,7 +10729,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.joystick_axis, 2, "v26 axis preserved");
         assert!(
             !data.preferences.overlay_enabled,
@@ -10566,6 +10843,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
@@ -10578,7 +10859,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(data.preferences.overlay_enabled, "v27 flag preserved");
         assert!(
             data.preferences.recording_dir.is_empty(),
@@ -10699,11 +10980,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.recording_dir, "/tmp/rec");
         assert_eq!(
             data.preferences.overlay_x, None,
@@ -10826,11 +11111,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(
             data.preferences.background_intercom_key, 11,
             "v29 chord preserved"
@@ -10940,11 +11229,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"].as_object_mut().unwrap().remove("main_y");
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(
             data.preferences.overlay_x,
             Some(400),
@@ -10991,11 +11284,12 @@ mod tests {
             "instructor_mode_enabled",
             "intercom_channel",
             "disable_expansion_radios",
+            "radio_opacity",
         ] {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.overlay_w, Some(440), "v31 size preserved");
         assert_eq!(data.preferences.main_x, None, "geometry defaults to none");
         assert_eq!(data.preferences.main_w, None);
@@ -11093,8 +11387,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.joystick_axis, 3, "v32 axis preserved");
         assert_eq!(data.preferences.joystick_pov, 255, "pov defaults to none");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -11186,12 +11484,16 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         old["preferences"]["bindings"]
             .as_array_mut()
             .unwrap()
             .truncate(19);
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.joystick_pov, 13, "v33 pov preserved");
         assert_eq!(
             data.preferences.server_preset_selection, 2,
@@ -11276,8 +11578,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.joystick_pov, 13, "v34 pov preserved");
         assert_eq!(
             data.preferences.server_preset_selection, 2,
@@ -11369,8 +11675,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(
             data.preferences.server_preset_selection, 1,
             "v35 selection preserved"
@@ -11454,8 +11764,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(
             data.preferences.show_transmitter_name,
             "names shown by default (upstream default)"
@@ -11527,8 +11841,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(data.preferences.auto_connect, "auto-connect defaults on");
         assert!(
             data.preferences.auto_connect_mismatch_prompt,
@@ -11590,8 +11908,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(!data.preferences.light_theme, "dark by default");
         assert!(
             !data.preferences.auto_connect,
@@ -11704,8 +12026,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.last_server, "", "no last server yet");
         assert!(data.preferences.light_theme, "v39 theme preserved");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -11739,11 +12065,12 @@ mod tests {
             "instructor_mode_enabled",
             "intercom_channel",
             "disable_expansion_radios",
+            "radio_opacity",
         ] {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(!data.preferences.always_allow_hotas_controls);
         assert!(!data.preferences.always_allow_transponder_overlay);
         assert!(
@@ -11786,8 +12113,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(
             !data.preferences.rotary_style_increment,
             "plain increments by default"
@@ -11816,11 +12147,12 @@ mod tests {
             "instructor_mode_enabled",
             "intercom_channel",
             "disable_expansion_radios",
+            "radio_opacity",
         ] {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.nato_tone_volume, 100, "unity by default");
         assert_eq!(data.preferences.havequick_tone_volume, 100);
         assert!(
@@ -11859,8 +12191,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(
             !data.preferences.instructor_mode_enabled,
             "instructor mode off by default"
@@ -11885,8 +12221,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert_eq!(data.preferences.intercom_channel, 0, "no seat recorded yet");
         assert!(
             data.preferences.instructor_mode_enabled,
@@ -11901,7 +12241,7 @@ mod tests {
         );
     }
     #[test]
-    fn v46_migrates_to_v47_with_expansion_allowed_and_preserved_seat() {
+    fn v46_migrates_to_v48_with_expansion_allowed_and_preserved_seat() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 46.into();
         old.as_object_mut().unwrap().remove("binding_profiles");
@@ -11910,14 +12250,50 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disable_expansion_radios");
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 47);
+        assert_eq!(data.version, 48);
         assert!(
             !data.preferences.disable_expansion_radios,
             "expansion allowed by default"
         );
         assert_eq!(data.preferences.intercom_channel, 7, "v46 seat preserved");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
+    }
+    #[test]
+    fn v47_migrates_to_v48_with_opaque_overlay_and_preserved_expansion_choice() {
+        let mut old = serde_json::to_value(example()).unwrap();
+        old["version"] = 47.into();
+        old.as_object_mut().unwrap().remove("binding_profiles");
+        old["preferences"]["disable_expansion_radios"] = true.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radio_opacity");
+        let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(data.version, 48);
+        assert_eq!(data.preferences.radio_opacity, 100, "opaque by default");
+        assert!(
+            data.preferences.disable_expansion_radios,
+            "v47 expansion choice preserved"
+        );
+        assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
+        let mut placed = data;
+        placed.preferences.radio_opacity = 55;
+        assert_eq!(
+            decode(&serde_json::to_vec(&placed).unwrap()).unwrap(),
+            placed
+        );
+        let mut invalid = serde_json::to_value(&placed).unwrap();
+        invalid["preferences"]["radio_opacity"] = 5.into();
+        assert_eq!(
+            decode(&serde_json::to_vec(&invalid).unwrap()),
+            Err(StoreError::Invalid),
+            "opacity below the floor rejected"
+        );
     }
     #[test]
     fn background_bindings_roundtrip_and_v4_migrates_without_enabling_input() {
