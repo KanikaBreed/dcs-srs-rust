@@ -705,6 +705,7 @@ impl App {
             always_allow_transponder_overlay: ui.get_always_allow_transponder_overlay(),
             allow_dcs_ptt: ui.get_allow_dcs_ptt(),
             rotary_style_increment: ui.get_rotary_style_increment(),
+            intercom_channel: self.profiles.preferences.intercom_channel,
             nato_tone_volume: Self::gain_percent(ui.get_tone_nato_volume()),
             havequick_tone_volume: Self::gain_percent(ui.get_tone_havequick_volume()),
             instructor_mode_enabled: ui.get_instructor_mode_enabled(),
@@ -1509,6 +1510,7 @@ impl App {
             config.always_allow_transponder_overlay = ui.get_always_allow_transponder_overlay();
             config.allow_dcs_ptt = ui.get_allow_dcs_ptt();
             config.rotary_style_increment = ui.get_rotary_style_increment();
+            config.intercom_channel = self.profiles.preferences.intercom_channel;
             config.retry = ui.get_retry();
             Handle::start(
                 config,
@@ -2617,6 +2619,19 @@ impl App {
         };
         ui.set_phase(phase_value);
         self.transponder = snapshot.transponder;
+        // Persist seat changes (spinner/9040) through the profile
+        // store once, when the watch value actually changes.
+        let seat = self
+            .handle
+            .as_ref()
+            .and_then(|handle| *handle.intercom_channel.borrow());
+        if let Some(channel) = seat
+            && channel != self.profiles.preferences.intercom_channel
+        {
+            let mut data = self.profiles.clone();
+            data.preferences.intercom_channel = channel;
+            self.store_command(ui, Command::Save(data));
+        }
         self.dcs_linked = snapshot.dcs_linked;
         self.lua_unit_id = snapshot.lua_unit_id;
         self.dcs_control = snapshot.dcs_control;

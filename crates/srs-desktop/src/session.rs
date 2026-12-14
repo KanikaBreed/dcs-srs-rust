@@ -89,6 +89,8 @@ pub struct Config {
     pub allow_dcs_ptt: bool,
     /// Rotary-style frequency increments.
     pub rotary_style_increment: bool,
+    /// Persisted intercom seat channel (0 = none).
+    pub intercom_channel: u32,
 }
 impl Config {
     pub fn parse(
@@ -140,6 +142,7 @@ impl Config {
             always_allow_transponder_overlay: false,
             allow_dcs_ptt: true,
             rotary_style_increment: false,
+            intercom_channel: 0,
         })
     }
 }
@@ -317,7 +320,8 @@ impl Handle {
         let dcs_transponder_cmd_tx = dcs_transponder_tx.clone();
         let dcs_transponder_handle_tx = dcs_transponder_tx.clone();
         let dcs_simultaneous_cmd_tx = dcs_simultaneous_tx.clone();
-        let (dcs_intercom_tx, dcs_intercom) = watch::channel(None);
+        let (dcs_intercom_tx, dcs_intercom) =
+            watch::channel((config.intercom_channel != 0).then_some(config.intercom_channel));
         let dcs_intercom_cmd_tx = dcs_intercom_tx.clone();
         let dcs_intercom_handle_tx = dcs_intercom_tx.clone();
         let (dcs_control_tx, dcs_control) = watch::channel(0);
