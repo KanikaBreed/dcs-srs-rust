@@ -88,6 +88,37 @@ impl Identity {
     }
 }
 
+/// One server-advertised preset channel (`SERVER_PRESETS` setting,
+/// upstream `ServerPresetChannel` at d01f540c): display name and
+/// frequency in MHz as sent (MIDS entries carry the raw Link-16
+/// channel number in the frequency field, interpreted at the use
+/// site like upstream).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerPresetChannel {
+    pub name: String,
+    pub frequency_mhz: f64,
+}
+
+/// Upstream `SyncedServerSettings.GetPresetChannels` matching: the
+/// radio name is normalized (non-alphanumerics stripped, lowercased —
+/// `FilePresetChannelsStore.NormaliseString`) and the first preset
+/// key it starts with wins. Keys arrive server-normalized and are
+/// compared as-is, like upstream.
+pub fn preset_channels_for<'a>(
+    presets: &'a [(String, Vec<ServerPresetChannel>)],
+    radio_name: &str,
+) -> &'a [ServerPresetChannel] {
+    let normalized: String = radio_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_lowercase();
+    presets
+        .iter()
+        .find(|(key, _)| normalized.starts_with(key.as_str()))
+        .map_or(&[], |(_, channels)| channels.as_slice())
+}
+
 /// One radio slot. Frequencies are Hz; encryption is SRS simulated key matching.
 #[derive(Clone, PartialEq)]
 pub struct Radio {
@@ -267,8 +298,8 @@ pub(crate) fn client_wire(
 #[cfg(test)]
 mod tests {
     use super::{
-        AmbientState, EAM_UNIT_ID, INTERCOM_UNIT_ID_OFFSET, Identity, TransponderState,
-        client_wire, disabled_radios,
+        AmbientState, EAM_UNIT_ID, INTERCOM_UNIT_ID_OFFSET, Identity, ServerPresetChannel,
+        TransponderState, client_wire, disabled_radios, preset_channels_for,
     };
     use srs_protocol::voice::ClientId;
 
@@ -355,5 +386,30 @@ mod tests {
         assert!(identity.set_intercom_channel(0).is_err());
         assert!(identity.set_intercom_channel(u32::MAX).is_err());
         assert_eq!(identity.unit_id, INTERCOM_UNIT_ID_OFFSET + 42);
+    }
+
+    #[test]
+    fn preset_channels_match_by_normalized_prefix() {
+        let presets = vec![
+            (
+                "arc210".to_string(),
+                vec![ServerPresetChannel {
+                    name: "Ground".to_string(),
+                    frequency_mhz: 251.5,
+                }],
+            ),
+            (
+                "arc164".to_string(),
+                vec![ServerPresetChannel {
+                    name: "Tower".to_string(),
+                    frequency_mhz: 241.0,
+                }],
+            ),
+        ];
+        let matched = preset_channels_for(&presets, "ARC-210 (VHF)");
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].name, "Ground");
+        assert_eq!(preset_channels_for(&presets, "Other Radio").len(), 0);
+        assert_eq!(preset_channels_for(&presets, "").len(), 0);
     }
 }

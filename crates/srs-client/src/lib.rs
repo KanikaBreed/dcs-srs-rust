@@ -19,7 +19,7 @@ pub mod voice;
 
 pub use model::{
     AmbientState, Coalition, EAM_UNIT_ID, INTERCOM_UNIT_ID_OFFSET, Identity, RADIO_COUNT, Radio,
-    TransponderState, disabled_radios,
+    ServerPresetChannel, TransponderState, disabled_radios, preset_channels_for,
 };
 use serde_json::{Map, Value};
 use srs_protocol::{
@@ -199,6 +199,18 @@ impl Default for DcsRadioCustom {
             simul: false,
         }
     }
+}
+/// Bound a server-supplied preset channel name for display:
+/// control characters stripped, trimmed, at most 128 bytes.
+fn sanitize_preset_name(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars().filter(|ch| !ch.is_control()) {
+        if out.len() + ch.len_utf8() > 128 {
+            break;
+        }
+        out.push(ch);
+    }
+    out.trim().to_owned()
 }
 fn radio_from_custom(custom: DcsRadioCustom) -> Option<Radio> {
     let modulation = Modulation(custom.modulation);
@@ -397,6 +409,50 @@ impl Session {
             *slot = radio_from_custom(entry)?;
         }
         Some(radios)
+    }
+    /// Server-advertised preset channels (`SERVER_PRESETS` setting:
+    /// a JSON string map of normalized radio name to channels,
+    /// upstream `SyncedServerSettings.Decode` /
+    /// `ServerPresetChannel{Name, Frequency}` at d01f540c).
+    /// Malformed JSON yields an empty list (upstream clears its
+    /// map); entries are bounded (64 radios × 256 channels) and
+    /// non-finite frequencies are dropped, where upstream keeps the
+    /// raw values and filters per-radio at refresh time. The server
+    /// only populates the setting when `SERVER_PRESETS_ENABLED` is
+    /// on. Selection/channel commands are not implemented yet.
+    pub fn server_preset_channels(&self) -> Vec<(String, Vec<ServerPresetChannel>)> {
+        const MAX_RADIOS: usize = 64;
+        const MAX_CHANNELS: usize = 256;
+        #[derive(serde::Deserialize, Default)]
+        struct RawPresetChannel {
+            #[serde(default, rename = "Name", alias = "name")]
+            name: String,
+            #[serde(default, rename = "Frequency", alias = "frequency")]
+            frequency: f64,
+        }
+        let Some(text) = self.settings.get("SERVER_PRESETS") else {
+            return Vec::new();
+        };
+        let Ok(map) = serde_json::from_str::<BTreeMap<String, Vec<RawPresetChannel>>>(text) else {
+            return Vec::new();
+        };
+        map.into_iter()
+            .take(MAX_RADIOS)
+            .map(|(key, channels)| {
+                (
+                    key,
+                    channels
+                        .into_iter()
+                        .take(MAX_CHANNELS)
+                        .filter(|channel| channel.frequency.is_finite())
+                        .map(|channel| ServerPresetChannel {
+                            name: sanitize_preset_name(&channel.name),
+                            frequency_mhz: channel.frequency,
+                        })
+                        .collect(),
+                )
+            })
+            .collect()
     }
     pub fn clients(&self) -> &BTreeMap<String, Map<String, Value>> {
         &self.clients
