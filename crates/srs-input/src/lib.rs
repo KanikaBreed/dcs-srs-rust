@@ -43,10 +43,14 @@ pub enum Mode {
         /// (upstream modifier-binding role, e.g. ModifierIntercomPTT).
         modifier: Option<u32>,
         /// Optional axis trigger (ORed with the button): the press
-        /// also holds while this axis exceeds +0.5. POV hats surface
-        /// as paired axes on most SDL devices; no separate hat
-        /// handling exists (documented simplification).
+        /// also holds while this axis exceeds +0.5.
         axis: Option<u32>,
+        /// Optional POV-hat trigger `(hat index, SDL direction
+        /// bitmask)` (ORed with the button/axis): the press also
+        /// holds while the hat reports every bit in the mask
+        /// (upstream binds POV directions like buttons,
+        /// `InputDeviceManager` at d01f540c).
+        pov: Option<(u32, u8)>,
     },
 }
 impl Mode {
@@ -72,11 +76,13 @@ impl Mode {
                 button,
                 modifier,
                 axis,
+                pov,
                 ..
             } => {
                 *button < 128
                     && modifier.is_none_or(|modifier| modifier < 128 && modifier != *button)
                     && axis.is_none_or(|axis| axis < 128)
+                    && pov.is_none_or(|(hat, mask)| hat < 128 && (1..=15).contains(&mask))
             }
             _ => true,
         }
@@ -107,6 +113,7 @@ pub struct Device {
     pub name: String,
     pub buttons: u32,
     pub axes: u32,
+    pub hats: u32,
 }
 #[derive(Clone, Debug)]
 pub struct Snapshot {

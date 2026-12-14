@@ -29,6 +29,7 @@ impl Context {
                     name: crate::clean(&device.name()),
                     buttons: device.num_buttons().min(128),
                     axes: device.num_axes().min(128),
+                    hats: device.num_hats().min(128),
                 });
             }
         }
@@ -46,6 +47,7 @@ pub(crate) async fn run(
     button: u32,
     modifier: Option<u32>,
     axis: Option<u32>,
+    pov: Option<(u32, u8)>,
     publisher: &mut Publisher,
 ) -> Result<(), State> {
     let context = context(slot)?;
@@ -53,6 +55,7 @@ pub(crate) async fn run(
     if button >= device.num_buttons()
         || modifier.is_some_and(|modifier| modifier >= device.num_buttons())
         || axis.is_some_and(|axis| axis >= device.num_axes())
+        || pov.is_some_and(|(hat, _)| hat >= device.num_hats())
     {
         return Err(State::Failed);
     }
@@ -70,7 +73,15 @@ pub(crate) async fn run(
                 .unwrap_or(0)
                 > 16383
         });
-        let held = button_held || axis_held;
+        let pov_held = pov.is_some_and(|(hat, mask)| {
+            // SDL hat states are bitmask directions (Up=1, Right=2,
+            // Down=4, Left=8); held while every configured bit is set.
+            device
+                .hat(hat)
+                .map(|state| state.to_raw() & mask == mask)
+                .unwrap_or(false)
+        });
+        let held = button_held || axis_held || pov_held;
         let intercom = modifier.is_some_and(|modifier| {
             device
                 .button(modifier)
