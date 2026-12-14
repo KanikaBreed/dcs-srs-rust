@@ -169,6 +169,9 @@ pub struct Snapshot {
     /// Latest Lua-reported unit id from the DCS watch (the
     /// intercom-seat gate input for the overlay control).
     pub lua_unit_id: Option<u32>,
+    /// Latest Lua radio-switch control (0 = HOTAS, the channel
+    /// step gate input for keyboard bindings).
+    pub dcs_control: i32,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -188,6 +191,7 @@ impl Default for Snapshot {
             dcs_suggestion: None,
             transponder: None,
             lua_unit_id: None,
+            dcs_control: 0,
         }
     }
 }
@@ -934,6 +938,7 @@ async fn connected(
                 snapshot.dcs_suggestion = current_dcs_suggestion.clone();
                 snapshot.transponder = *dcs_transponder_w.borrow();
                 snapshot.lua_unit_id = *dcs_unit.borrow();
+                snapshot.dcs_control = *dcs_control.borrow();
             });
             tokio::select! {
                 biased;

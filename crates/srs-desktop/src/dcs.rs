@@ -373,6 +373,47 @@ pub(crate) fn channel_frequency_hz(
     }
 }
 
+/// One channel step over a radio's server preset list (upstream
+/// `RadioChannelUp`/`Down` core): wrap at both ends; an unknown
+/// current channel (no frequency match) goes to the first preset
+/// stepping up or the last stepping down. Callers apply their own
+/// gates (9040: HOTAS control; keyboard: linked HOTAS).
+pub(crate) fn channel_step(
+    radios: &[Radio; srs_client::RADIO_COUNT],
+    server_presets: &[(String, Vec<srs_client::ServerPresetChannel>)],
+    slot: usize,
+    up: bool,
+) -> Option<srs_client::commands::RadioEdit> {
+    use srs_client::commands::RadioChange;
+    let radio = radios.get(slot)?;
+    if !tunable(radio) {
+        return None;
+    }
+    let channels = srs_client::preset_channels_for(server_presets, &radio.name);
+    if channels.is_empty() {
+        return None;
+    }
+    let current = channels.iter().position(|channel| {
+        channel_frequency_hz(channel, radio.modulation)
+            .is_some_and(|hz| (hz - radio.frequency_hz).abs() < 1.0)
+    });
+    let target = match (up, current) {
+        (true, Some(index)) => (index + 1) % channels.len(),
+        (true, None) => 0,
+        (false, Some(0)) | (false, None) => channels.len() - 1,
+        (false, Some(index)) => index - 1,
+    };
+    let hz = channel_frequency_hz(&channels[target], radio.modulation)?;
+    Some(
+        RadioChange::Tune {
+            slot,
+            hz,
+            modulation: radio.modulation,
+        }
+        .into(),
+    )
+}
+
 fn tunable(radio: &Radio) -> bool {
     !matches!(
         radio.modulation,
@@ -573,38 +614,24 @@ pub(crate) fn translate_command(
             None,
         )),
         // Channel up/down over the server preset list (upstream
-        // `RadioChannelUp`/`Down`): HOTAS control only, wrap at
-        // both ends, unknown current channel goes to the first
-        // (up) or last (down) preset. The current index is derived
-        // from the radio frequency (upstream tracks Lua's reported
-        // channel; standalone has no equivalent field).
+        // `RadioChannelUp`/`Down`): HOTAS control only. The
+        // current index is derived from the radio frequency
+        // (upstream tracks Lua's reported channel; standalone has
+        // no equivalent field).
         UdpCommand::ChannelUp | UdpCommand::ChannelDown => {
-            if control != 0 || !tunable(radio) {
+            if control != 0 {
                 return None;
             }
-            let channels = srs_client::preset_channels_for(server_presets, &radio.name);
-            if channels.is_empty() {
-                return None;
-            }
-            let current = channels.iter().position(|channel| {
-                channel_frequency_hz(channel, radio.modulation)
-                    .is_some_and(|hz| (hz - radio.frequency_hz).abs() < 1.0)
-            });
-            let target = match (command.command, current) {
-                (UdpCommand::ChannelUp, Some(index)) => (index + 1) % channels.len(),
-                (UdpCommand::ChannelUp, None) => 0,
-                (_, Some(0)) | (_, None) => channels.len() - 1,
-                (_, Some(index)) => index - 1,
-            };
-            let hz = channel_frequency_hz(&channels[target], radio.modulation)?;
-            Some(edit(
-                RadioChange::Tune {
-                    slot,
-                    hz,
-                    modulation: radio.modulation,
-                },
-                None,
-            ))
+            channel_step(
+                radios,
+                server_presets,
+                slot,
+                command.command == UdpCommand::ChannelUp,
+            )
+            .map(|change| CommandAction::Edit {
+                change,
+                monitor: None,
+            })
         }
         _ => None,
     }

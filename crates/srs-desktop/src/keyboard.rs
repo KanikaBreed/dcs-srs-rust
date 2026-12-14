@@ -53,11 +53,16 @@ pub enum RadioAction {
     VolumeUp,
     /// Step the selected radio's local receive level down 10%.
     VolumeDown,
+    /// Step to the next server preset channel on the selected
+    /// radio (upstream `RadioChannelUp` binding role).
+    ChannelUp,
+    /// Step to the previous server preset channel.
+    ChannelDown,
 }
 /// Action resolved from a stored binding table (index order:
 /// next, previous, freq-up x5 magnitudes, freq-down x5, guard,
 /// encryption toggle, key up, key down, volume up, volume down,
-/// intercom PTT).
+/// intercom PTT, channel up, channel down).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BoundAction {
     Next,
@@ -91,6 +96,8 @@ pub fn bound_action(
         16 => BoundAction::Adjust(RadioAction::VolumeUp),
         17 => BoundAction::Adjust(RadioAction::VolumeDown),
         18 => BoundAction::IntercomPtt,
+        19 => BoundAction::Adjust(RadioAction::ChannelUp),
+        20 => BoundAction::Adjust(RadioAction::ChannelDown),
         _ => return None,
     })
 }
@@ -289,7 +296,7 @@ mod tests {
         );
         // Volume actions resolve once assigned (unbound by default).
         let mut volume = crate::profiles::default_bindings();
-        assert_eq!(volume.len(), 19);
+        assert_eq!(volume.len(), 21);
         assert_eq!(volume[16], None, "volume up unbound by default");
         assert_eq!(volume[17], None, "volume down unbound by default");
         volume[16] = capture_binding(&Key::Character("+".into()), true, false, false);
@@ -304,12 +311,25 @@ mod tests {
         );
         // Intercom PTT (hold-style) resolves at index 18, unbound
         // by default like the volume actions.
-        assert_eq!(volume.len(), 19);
+        assert_eq!(volume.len(), 21);
         assert_eq!(volume[18], None, "intercom PTT unbound by default");
         volume[18] = capture_binding(&Key::Character("i".into()), true, false, false);
         assert_eq!(
             bound_action(&Key::Character("i".into()), true, false, false, &volume),
             Some(BoundAction::IntercomPtt)
+        );
+        // Channel steps resolve at indices 19/20, unbound by default.
+        assert_eq!(volume[19], None, "channel up unbound by default");
+        assert_eq!(volume[20], None, "channel down unbound by default");
+        volume[19] = capture_binding(&Key::Character("j".into()), true, false, false);
+        volume[20] = capture_binding(&Key::Character("k".into()), true, false, false);
+        assert_eq!(
+            bound_action(&Key::Character("j".into()), true, false, false, &volume),
+            Some(BoundAction::Adjust(RadioAction::ChannelUp))
+        );
+        assert_eq!(
+            bound_action(&Key::Character("k".into()), true, false, false, &volume),
+            Some(BoundAction::Adjust(RadioAction::ChannelDown))
         );
         // Unbound actions never fire.
         let mut unbound = crate::profiles::default_bindings();

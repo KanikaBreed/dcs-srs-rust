@@ -349,6 +349,9 @@ export global Strings {
         slot == 15 ? @tr("binding.enc-down" => "Encryption key down") :
         slot == 16 ? @tr("binding.volume-up" => "Volume up") :
         slot == 17 ? @tr("binding.volume-down" => "Volume down") :
+        slot == 18 ? @tr("binding.intercom-ptt" => "Intercom push-to-talk (hold)") :
+        slot == 19 ? @tr("binding.channel-up" => "Channel up (server presets)") :
+        slot == 20 ? @tr("binding.channel-down" => "Channel down (server presets)") :
         @tr("binding.intercom-ptt" => "Intercom push-to-talk (hold)")
     }
     public pure function counters(sent: string, received: string) -> string { @tr("status.counters" => "Sent {0} frames • Played {1} mixed frames", sent, received) }
