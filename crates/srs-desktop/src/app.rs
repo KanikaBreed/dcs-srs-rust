@@ -1420,6 +1420,8 @@ impl App {
             config.ambient = self.ambient(ui);
             config.dcs_enabled = ui.get_dcs_enabled();
             config.allow_server_preset = ui.get_allow_server_preset();
+            config.client_presets = self.client_presets.clone();
+            config.preset_selection = self.preset_selection;
             config.retry = ui.get_retry();
             Handle::start(
                 config,
@@ -1711,22 +1713,20 @@ impl App {
     /// USE_CLIENT_AND_SERVER_IF_SET merge; the selection-mode
     /// setting itself is not modeled yet).
     fn effective_channels(&self, radio_name: &str) -> Vec<srs_client::ServerPresetChannel> {
-        // Upstream ServerPresetConfiguration merge: 1 = client
-        // only, 0 = server only if set (else client), 2/default =
-        // both with client priority.
-        let client = || srs_client::preset_channels_for(&self.client_presets, radio_name).to_vec();
-        let server = || srs_client::preset_channels_for(&self.server_presets, radio_name).to_vec();
-        match self.preset_selection {
-            1 => client(),
-            0 => {
-                let server = server();
-                if server.is_empty() { client() } else { server }
-            }
-            _ => {
-                let mut channels = client();
-                channels.extend(server());
-                channels
-            }
+        crate::dcs::effective_preset_channels(
+            &self.client_presets,
+            &self.server_presets,
+            self.preset_selection,
+            radio_name,
+        )
+    }
+    /// Publish the current client presets + selection to the
+    /// session's 9040 channel translation.
+    fn publish_client_presets(&self) {
+        if let Some(handle) = &self.handle {
+            handle
+                .client_presets
+                .send_replace((self.client_presets.clone(), self.preset_selection));
         }
     }
     /// Re-read client preset files and force combo resync
@@ -1737,6 +1737,7 @@ impl App {
         }
         self.channel_sync.clear();
         self.channel_freq_sync = u64::MAX;
+        self.publish_client_presets();
         self.editor(ui);
     }
     /// Create the selected radio's preset file if missing, then
@@ -2313,7 +2314,11 @@ impl App {
         self.dcs_control = snapshot.dcs_control;
         // Settings combo order is [both, client-only, server-if-set]
         // mapping to upstream ordinals [2, 1, 0].
-        self.preset_selection = [2, 1, 0][ui.get_preset_source().clamp(0, 2) as usize];
+        let mapped_selection = [2, 1, 0][ui.get_preset_source().clamp(0, 2) as usize];
+        if mapped_selection != self.preset_selection {
+            self.preset_selection = mapped_selection;
+            self.publish_client_presets();
+        }
         if self.server_presets != snapshot.details.server_presets {
             self.server_presets = snapshot.details.server_presets.clone();
         }
