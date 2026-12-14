@@ -765,6 +765,44 @@ impl Data {
         }
         Ok(())
     }
+    /// Duplicate the profile at `index` under a new name.
+    pub fn copy_binding_profile(&mut self, index: usize, name: &str) -> Result<usize, Problem> {
+        let mut copy = self
+            .binding_profiles
+            .get(index)
+            .cloned()
+            .ok_or(Problem::Profile)?;
+        if !label(name.trim(), 64, false)
+            || self
+                .binding_profiles
+                .iter()
+                .any(|profile| profile.name == name.trim())
+            || self.binding_profiles.len() >= MAX_BINDING_PROFILES
+        {
+            return Err(Problem::Profile);
+        }
+        copy.name = name.trim().into();
+        self.binding_profiles.push(copy);
+        Ok(self.binding_profiles.len() - 1)
+    }
+    /// Rename the profile at `index` (name must stay unique).
+    pub fn rename_binding_profile(&mut self, index: usize, name: &str) -> Result<(), Problem> {
+        if !label(name.trim(), 64, false)
+            || self
+                .binding_profiles
+                .iter()
+                .enumerate()
+                .any(|(other, profile)| other != index && profile.name == name.trim())
+        {
+            return Err(Problem::Profile);
+        }
+        let profile = self
+            .binding_profiles
+            .get_mut(index)
+            .ok_or(Problem::Profile)?;
+        profile.name = name.trim().into();
+        Ok(())
+    }
     pub fn save_preset(&mut self, preset: Preset) -> Result<(), Problem> {
         if let Some(old) = self.presets.iter_mut().find(|p| p.name == preset.name) {
             *old = preset;
@@ -9285,6 +9323,31 @@ mod tests {
         let mut bad = profile.clone();
         bad.joystick_axis = 200;
         assert!(!bad.valid(), "out-of-range joystick axis rejected");
+    }
+    #[test]
+    fn binding_profile_copy_and_rename_validate_names() {
+        let prefs = Preferences::default();
+        let mut data = Data::default();
+        data.binding_profiles
+            .push(BindingProfile::new("Helicopter", &prefs).unwrap());
+        let at = data.copy_binding_profile(0, "Fixed wing").unwrap();
+        assert_eq!(at, 1);
+        assert_eq!(data.binding_profiles[1].name, "Fixed wing");
+        assert_eq!(
+            data.binding_profiles[1].bindings, data.binding_profiles[0].bindings,
+            "copy duplicates the binding table"
+        );
+        assert!(
+            data.copy_binding_profile(0, "Helicopter").is_err(),
+            "duplicate name"
+        );
+        assert!(data.copy_binding_profile(9, "Other").is_err(), "bad index");
+        assert!(data.copy_binding_profile(0, "  ").is_err(), "blank name");
+        data.rename_binding_profile(1, "Trainer").unwrap();
+        assert_eq!(data.binding_profiles[1].name, "Trainer");
+        assert!(data.rename_binding_profile(1, "Helicopter").is_err());
+        assert!(data.rename_binding_profile(9, "Other").is_err());
+        assert!(data.valid(), "renamed set stays valid");
     }
     #[test]
     fn v39_migrates_to_v40_with_empty_last_server_and_preserved_theme() {

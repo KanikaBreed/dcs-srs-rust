@@ -195,6 +195,8 @@ export component MainWindow inherits Window {
     callback input-profile-save;
     callback input-profile-apply;
     callback input-profile-delete;
+    callback input-profile-copy;
+    callback input-profile-rename;
     callback preset-reload;
     callback preset-create;
     callback edit-monitor(int, bool);
@@ -500,6 +502,8 @@ export component MainWindow inherits Window {
                     ComboBox { model: root.input-profile-names; current-index <=> root.input-profile-index; enabled: root.input-profile-names.length > 0; accessible-label: Strings.input-profile; }
                     Button { text: Strings.input-profile-apply; enabled: root.input-profile-names.length > 0; clicked => { root.input-profile-apply(); } }
                     Button { text: Strings.input-profile-delete; enabled: root.input-profile-names.length > 0; clicked => { root.input-profile-delete(); } }
+                    Button { text: Strings.input-profile-copy; enabled: root.input-profile-names.length > 0; clicked => { root.input-profile-copy(); } }
+                    Button { text: Strings.input-profile-rename; enabled: root.input-profile-names.length > 0; clicked => { root.input-profile-rename(); } }
                 }
                 HorizontalLayout { spacing: 12px;
                     LineEdit { text <=> root.input-profile-name; placeholder-text: Strings.input-profile; accessible-label: Strings.input-profile; }
