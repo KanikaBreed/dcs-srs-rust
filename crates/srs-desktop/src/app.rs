@@ -291,22 +291,6 @@ fn instructor_clone(radio: &Radio, unit_id: u32) -> Radio {
     clone
 }
 
-/// Effective frequency of a server preset channel on a radio:
-/// MHz × 1e6 normally; MIDS entries carry the raw Link-16 channel
-/// number (1..=126 upstream) mapped through the Link-16 plan.
-fn channel_frequency_hz(
-    channel: &srs_client::ServerPresetChannel,
-    modulation: Modulation,
-) -> Option<f64> {
-    if modulation == Modulation::MIDS {
-        let mids_channel = channel.frequency_mhz as i32;
-        (1..127)
-            .contains(&mids_channel)
-            .then(|| srs_core::mids_channel_frequency_hz(mids_channel))
-    } else {
-        Some(channel.frequency_mhz * 1e6)
-    }
-}
 /// Dropdown label like upstream `NameChannel`: "N: name", with a
 /// frequency fallback for unnamed channels and the MIDS channel
 /// suffix on MIDS radios.
@@ -1693,7 +1677,7 @@ impl App {
         else {
             return Err(Problem::Radio);
         };
-        let Some(hz) = channel_frequency_hz(channel, radio.modulation) else {
+        let Some(hz) = crate::dcs::channel_frequency_hz(channel, radio.modulation) else {
             return Err(Problem::Radio);
         };
         let modulation = radio.modulation;
@@ -1783,6 +1767,8 @@ impl App {
             Some(state),
             false,
             None,
+            &[],
+            0,
         ) && let Some(handle) = &self.handle
         {
             handle.transponder.send_replace(Some(next));
@@ -1811,6 +1797,8 @@ impl App {
                 None,
                 self.dcs_linked,
                 self.lua_unit_id,
+                &[],
+                0,
             )
             && let Some(handle) = &self.handle
         {
@@ -1847,6 +1835,8 @@ impl App {
             Some(state),
             false,
             None,
+            &[],
+            0,
         ) && let Some(handle) = &self.handle
         {
             handle.transponder.send_replace(Some(next));
@@ -2273,7 +2263,7 @@ impl App {
                 if bits != self.channel_freq_sync {
                     self.channel_freq_sync = bits;
                     let index = channels.iter().position(|channel| {
-                        channel_frequency_hz(channel, radio.modulation)
+                        crate::dcs::channel_frequency_hz(channel, radio.modulation)
                             .is_some_and(|hz| (hz - radio.frequency_hz).abs() < 1.0)
                     });
                     overlay.set_channel_index(

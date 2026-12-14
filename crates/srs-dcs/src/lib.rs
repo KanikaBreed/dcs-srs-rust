@@ -69,6 +69,11 @@ pub struct CockpitState {
     /// peers in our client state like upstream; `None` when Lua
     /// reports no usable transponder block.
     pub iff: Option<srs_client::TransponderState>,
+    /// Radio-switch control as reported by Lua (`control`):
+    /// 0 = HOTAS (upstream default when absent), 1 = IN_COCKPIT;
+    /// unknown values normalize to -1 (never HOTAS). Channel
+    /// up/down commands gate on HOTAS like upstream.
+    pub control: i32,
     /// Effective global simultaneous-transmission toggle:
     /// upstream sets it (under EXTERNAL_DCS_CONTROL) when any
     /// Lua-reported radio carries `simul`. Under internal SRS
@@ -104,6 +109,8 @@ struct PlayerRadioInfo {
     ambient: Option<AmbientIn>,
     #[serde(default, rename = "simultaneousTransmissionControl")]
     simultaneous_transmission_control: Option<i64>,
+    #[serde(default)]
+    control: Option<i64>,
     #[serde(default)]
     iff: Option<TransponderIn>,
 }
@@ -296,6 +303,12 @@ pub fn parse_player_radio_info(bytes: &[u8]) -> Option<CockpitState> {
         ambient,
         iff,
         simultaneous_transmission,
+        // Upstream default is HOTAS (0); unrepresentable values
+        // normalize to -1 so they never pass the HOTAS gate.
+        control: match info.control {
+            None => 0,
+            Some(value) => i32::try_from(value).unwrap_or(-1),
+        },
     })
 }
 
@@ -792,6 +805,9 @@ mod tests {
         assert_eq!(state.selected, Some(2));
         assert_eq!(state.unit_id, Some(100_000_001));
         assert!(state.ptt, "cockpit mic switch reported pressed");
+        assert_eq!(state.control, 0, "absent control defaults HOTAS");
+        let cockpit = parse_player_radio_info(br#"{"radios":[],"control":1}"#.as_slice()).unwrap();
+        assert_eq!(cockpit.control, 1, "IN_COCKPIT reported by Lua");
         assert!(
             !state.intercom_hot_mic,
             "absent hot-mic capability defaults off"
