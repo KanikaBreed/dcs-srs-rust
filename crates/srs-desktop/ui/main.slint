@@ -130,6 +130,7 @@ export component MainWindow inherits Window {
     in-out property<float> tone-havequick-volume: 100;
     in-out property<bool> tone-havequick: false;
     in-out property<bool> play-connection-sounds: true;
+    in-out property<bool> start-minimised: false;
     in-out property<bool> background-noise-enabled: false;
     in-out property<float> noise-gain: 0;
     in-out property<float> hf-noise-gain: 0;
@@ -665,6 +666,7 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.tone-nato; checked <=> root.tone-nato; toggled => { root.tone-action(); } }
                 CheckBox { text: Strings.tone-havequick; checked <=> root.tone-havequick; toggled => { root.tone-action(); } }
                 CheckBox { text: Strings.play-connection-sounds; checked <=> root.play-connection-sounds; toggled => { root.tone-action(); } }
+                CheckBox { text: Strings.start-minimised; checked <=> root.start-minimised; enabled: !root.busy; }
                 if root.tone-nato: HorizontalLayout { spacing: 12px;
                     Label { text: Strings.tone-nato-volume; vertical-alignment: center; }
                     Slider { minimum: 0; maximum: 200; step: 1; value <=> root.tone-nato-volume; accessible-label: Strings.tone-nato-volume;

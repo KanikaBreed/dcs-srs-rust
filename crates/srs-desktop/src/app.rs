@@ -58,6 +58,7 @@ struct App {
     lua_unit_id: Option<u32>,
     dcs_control: i32,
     always_transponder_overlay: bool,
+    start_minimised_applied: bool,
     control_forces_sent: (bool, bool, bool, bool, bool),
     /// Latest server preset channels mirrored from session
     /// details, plus the overlay channel-combo sync guards
@@ -713,6 +714,7 @@ impl App {
             nato_tone_volume: Self::gain_percent(ui.get_tone_nato_volume()),
             havequick_tone_volume: Self::gain_percent(ui.get_tone_havequick_volume()),
             play_connection_sounds: ui.get_play_connection_sounds(),
+            start_minimised: ui.get_start_minimised(),
             instructor_mode_enabled: ui.get_instructor_mode_enabled(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
@@ -2368,6 +2370,11 @@ impl App {
                     ui.set_tone_nato_volume(f32::from(prefs.nato_tone_volume));
                     ui.set_tone_havequick_volume(f32::from(prefs.havequick_tone_volume));
                     ui.set_play_connection_sounds(prefs.play_connection_sounds);
+                    ui.set_start_minimised(prefs.start_minimised);
+                    if prefs.start_minimised && !self.start_minimised_applied {
+                        self.start_minimised_applied = true;
+                        ui.window().set_minimized(true);
+                    }
                     ui.set_instructor_mode_enabled(prefs.instructor_mode_enabled);
                     ui.set_dcs_enabled(prefs.dcs_enabled);
                     ui.set_background_noise_enabled(prefs.background_noise_enabled);
@@ -2873,6 +2880,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         lua_unit_id: None,
         dcs_control: 0,
         always_transponder_overlay: false,
+        start_minimised_applied: false,
         control_forces_sent: (false, false, true, false, false),
         server_presets: Vec::new(),
         preset_selection: 2,
