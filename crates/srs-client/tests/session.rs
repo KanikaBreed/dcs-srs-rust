@@ -217,6 +217,60 @@ async fn server_eam_preset_parses_and_validates() {
 }
 
 #[tokio::test]
+async fn server_preset_channels_parse_and_match() {
+    use srs_client::preset_channels_for;
+    fn presets_sync(value: &str) -> Value {
+        json!({"MsgType":2,"Version":"2.4.1.0","Clients":[],
+               "ServerSettings":{"EXTERNAL_AWACS_MODE":"true",
+                 "SERVER_PRESETS_ENABLED":"true", "SERVER_PRESETS": value}})
+    }
+    // Valid map: PascalCase and camelCase spellings both decode;
+    // names are sanitized/bounded on the way in.
+    let (listener1, address1) = listener().await;
+    let server = tokio::spawn(async move {
+        let mut peer = BufReader::new(listener1.accept().await.unwrap().0);
+        read(&mut peer).await;
+        send(
+            &mut peer,
+            presets_sync(
+                r#"{"arc210":[{"Name":"Ground\nTower","Frequency":251.5},{"name":"Approach","frequency":243.0}],"arc164":[{"Name":"Tower","Frequency":241.0}]}"#,
+            ),
+        )
+        .await;
+        let mut line = String::new();
+        assert_eq!(peer.read_line(&mut line).await.unwrap(), 0);
+    });
+    let mut client = Session::connect(address1, identity(), options())
+        .await
+        .unwrap();
+    let presets = client.server_preset_channels();
+    assert_eq!(presets.len(), 2);
+    let arc210 = preset_channels_for(&presets, "ARC-210 (VHF)");
+    assert_eq!(arc210.len(), 2);
+    assert_eq!(arc210[0].name, "GroundTower", "control chars stripped");
+    assert_eq!(arc210[0].frequency_mhz, 251.5);
+    assert_eq!(arc210[1].name, "Approach");
+    assert_eq!(preset_channels_for(&presets, "Unknown").len(), 0);
+    client.close();
+    server.await.unwrap();
+    // Malformed JSON clears the map (upstream catch-and-empty).
+    let (listener2, address2) = listener().await;
+    let server = tokio::spawn(async move {
+        let mut peer = BufReader::new(listener2.accept().await.unwrap().0);
+        read(&mut peer).await;
+        send(&mut peer, presets_sync("not json")).await;
+        let mut line = String::new();
+        assert_eq!(peer.read_line(&mut line).await.unwrap(), 0);
+    });
+    let mut client = Session::connect(address2, identity(), options())
+        .await
+        .unwrap();
+    assert!(client.server_preset_channels().is_empty());
+    client.close();
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn disabled_eam_never_sends_a_password() {
     let (listener, address) = listener().await;
     let server = tokio::spawn(async move {
