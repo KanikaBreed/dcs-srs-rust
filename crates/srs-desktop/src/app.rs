@@ -57,6 +57,8 @@ struct App {
     dcs_linked: bool,
     lua_unit_id: Option<u32>,
     dcs_control: i32,
+    always_transponder_overlay: bool,
+    control_forces_sent: (bool, bool, bool),
     /// Latest server preset channels mirrored from session
     /// details, plus the overlay channel-combo sync guards
     /// (signature of the last pushed model, frequency bits of
@@ -442,6 +444,19 @@ impl App {
             CHOICES[ui.get_ptt_release_delay().clamp(0, 2) as usize],
         )
     }
+    fn control_forces_action(&mut self, ui: &MainWindow) {
+        self.always_transponder_overlay = ui.get_always_allow_transponder_overlay();
+        let forces = (
+            ui.get_always_allow_hotas_controls(),
+            self.always_transponder_overlay,
+            ui.get_allow_dcs_ptt(),
+        );
+        self.control_forces_sent = forces;
+        if let Some(handle) = &self.handle {
+            handle.control_forces.send_replace(forces);
+        }
+        ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
     fn ptt_delay_action(&mut self, ui: &MainWindow) {
         if let Some(handle) = &self.handle {
             handle.ptt_delays.send_replace(self.ptt_delays(ui));
@@ -683,6 +698,9 @@ impl App {
             auto_connect_mismatch_prompt: ui.get_auto_connect_mismatch_prompt(),
             light_theme: ui.get_light_theme(),
             last_server: self.profiles.preferences.last_server.clone(),
+            always_allow_hotas_controls: ui.get_always_allow_hotas_controls(),
+            always_allow_transponder_overlay: ui.get_always_allow_transponder_overlay(),
+            allow_dcs_ptt: ui.get_allow_dcs_ptt(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
             dcs_enabled: ui.get_dcs_enabled(),
@@ -1475,6 +1493,9 @@ impl App {
             let (delay_start, delay_release) = self.ptt_delays(ui);
             config.ptt_start_delay_ms = delay_start.as_millis() as u16;
             config.ptt_release_delay_ms = delay_release.as_millis() as u16;
+            config.always_allow_hotas_controls = ui.get_always_allow_hotas_controls();
+            config.always_allow_transponder_overlay = ui.get_always_allow_transponder_overlay();
+            config.allow_dcs_ptt = ui.get_allow_dcs_ptt();
             config.retry = ui.get_retry();
             Handle::start(
                 config,
@@ -2096,6 +2117,7 @@ impl App {
             None,
             &[],
             0,
+            self.always_transponder_overlay,
         ) && let Some(handle) = &self.handle
         {
             handle.transponder.send_replace(Some(next));
@@ -2126,6 +2148,7 @@ impl App {
                 self.lua_unit_id,
                 &[],
                 0,
+                false,
             )
             && let Some(handle) = &self.handle
         {
@@ -2164,6 +2187,7 @@ impl App {
             None,
             &[],
             0,
+            _ui.get_always_allow_transponder_overlay(),
         ) && let Some(handle) = &self.handle
         {
             handle.transponder.send_replace(Some(next));
@@ -2296,6 +2320,9 @@ impl App {
                     ui.set_auto_connect(prefs.auto_connect);
                     ui.set_auto_connect_mismatch_prompt(prefs.auto_connect_mismatch_prompt);
                     ui.set_light_theme(prefs.light_theme);
+                    ui.set_always_allow_hotas_controls(prefs.always_allow_hotas_controls);
+                    ui.set_always_allow_transponder_overlay(prefs.always_allow_transponder_overlay);
+                    ui.set_allow_dcs_ptt(prefs.allow_dcs_ptt);
                     if !prefs.last_server.is_empty() {
                         ui.set_server(prefs.last_server.as_str().into());
                     }
@@ -2572,6 +2599,18 @@ impl App {
         self.dcs_control = snapshot.dcs_control;
         // Settings combo order is [both, client-only, server-if-set]
         // mapping to upstream ordinals [2, 1, 0].
+        self.always_transponder_overlay = ui.get_always_allow_transponder_overlay();
+        let forces = (
+            ui.get_always_allow_hotas_controls(),
+            self.always_transponder_overlay,
+            ui.get_allow_dcs_ptt(),
+        );
+        if forces != self.control_forces_sent {
+            self.control_forces_sent = forces;
+            if let Some(handle) = &self.handle {
+                handle.control_forces.send_replace(forces);
+            }
+        }
         let mapped_selection = [2, 1, 0][ui.get_preset_source().clamp(0, 2) as usize];
         if mapped_selection != self.preset_selection {
             self.preset_selection = mapped_selection;
@@ -2780,6 +2819,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         dcs_linked: false,
         lua_unit_id: None,
         dcs_control: 0,
+        always_transponder_overlay: false,
+        control_forces_sent: (false, false, true),
         server_presets: Vec::new(),
         preset_selection: 2,
         client_presets,
@@ -2876,6 +2917,9 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     });
     callback!(on_ptt_delay_action, |state, window| {
         state.ptt_delay_action(&window);
+    });
+    callback!(on_control_forces_action, |state, window| {
+        state.control_forces_action(&window);
     });
     callback!(on_autoconnect_accept, |state, window| {
         state.autoconnect_accept(&window);

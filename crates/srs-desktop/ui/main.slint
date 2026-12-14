@@ -75,6 +75,9 @@ export component MainWindow inherits Window {
     in-out property<bool> auto-connect: true;
     in-out property<bool> auto-connect-mismatch-prompt: true;
     in-out property<bool> light-theme: false;
+    in-out property<bool> always-allow-hotas-controls: false;
+    in-out property<bool> always-allow-transponder-overlay: false;
+    in-out property<bool> allow-dcs-ptt: true;
     in property<bool> autoconnect-prompt-visible: false;
     in property<string> autoconnect-prompt-text;
     in-out property<bool> dcs-enabled: false;
@@ -146,6 +149,7 @@ export component MainWindow inherits Window {
     callback master-action();
     callback vox-action();
     callback ptt-delay-action();
+    callback control-forces-action();
     callback autoconnect-accept;
     callback autoconnect-decline;
     callback tone-action();
@@ -295,6 +299,9 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.auto-connect; checked <=> root.auto-connect; enabled: !root.busy; }
                 CheckBox { text: Strings.auto-connect-mismatch-prompt; checked <=> root.auto-connect-mismatch-prompt; enabled: !root.busy && root.auto-connect; }
                 CheckBox { text: Strings.light-theme; checked <=> root.light-theme; enabled: !root.busy; }
+                CheckBox { text: Strings.always-allow-hotas; checked <=> root.always-allow-hotas-controls; enabled: !root.busy; toggled => { root.control-forces-action(); } }
+                CheckBox { text: Strings.always-allow-transponder; checked <=> root.always-allow-transponder-overlay; enabled: !root.busy; toggled => { root.control-forces-action(); } }
+                CheckBox { text: Strings.allow-dcs-ptt; checked <=> root.allow-dcs-ptt; enabled: !root.busy; toggled => { root.control-forces-action(); } }
                 CheckBox { text: Strings.dcs-link; checked <=> root.dcs-enabled; enabled: !root.busy; }
                 Label { text: Strings.dcs-link-help; wrap: word-wrap; }
                 Label { text: root.dcs-linked ? Strings.dcs-linked-text : Strings.dcs-unlinked-text; wrap: word-wrap; }
