@@ -793,6 +793,9 @@ export component OverlayWindow inherits Window {
     in property<bool> intercom-enabled;
     in-out property<int> intercom-seat: 1;
     callback intercom-seat-changed(int);
+    in property<[string]> channel-names;
+    in-out property<int> channel-index: -1;
+    callback channel-select(int);
     callback ptt-changed(bool);
     VerticalLayout {
         padding: 8px; spacing: 4px;
@@ -924,6 +927,13 @@ export component OverlayWindow inherits Window {
             Label { text: Strings.overlay-intercom-seat; color: Theme.muted; vertical-alignment: center; }
             SpinBox { value <=> root.intercom-seat; minimum: 1; maximum: 30; enabled: root.intercom-enabled; accessible-label: Strings.overlay-intercom-seat;
                 edited(value) => { root.intercom-seat-changed(value); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Label { text: Strings.overlay-channel; color: Theme.muted; vertical-alignment: center; }
+            ComboBox { model: root.channel-names; current-index <=> root.channel-index; enabled: root.channel-names.length > 0; accessible-label: Strings.overlay-channel;
+                selected(value) => { root.channel-select(self.current-index); }
             }
         }
         Label { text: Strings.overlay-help; wrap: word-wrap; }

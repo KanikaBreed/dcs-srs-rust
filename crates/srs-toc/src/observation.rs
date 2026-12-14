@@ -54,6 +54,9 @@ pub struct SessionDetails {
     /// name) from roster metadata, for sender-model effects preset
     /// selection. Internal only — never displayed.
     pub sender_models: Vec<(String, Vec<SenderRadio>)>,
+    /// Server preset channel lists (`SERVER_PRESETS`, parsed
+    /// bounded in `srs-client`), for the overlay channel dropdown.
+    pub server_presets: Vec<(String, Vec<srs_client::ServerPresetChannel>)>,
 }
 
 /// One roster-advertised radio of a peer client.
@@ -278,6 +281,7 @@ impl SessionDetails {
             record_allowed: record_allowed_ids(session.clients()),
             ambient_vols: ambient_vols(session.clients()),
             sender_models: sender_models(session.clients()),
+            server_presets: session.server_preset_channels(),
         }
     }
 }
