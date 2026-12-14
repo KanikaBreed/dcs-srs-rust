@@ -70,6 +70,8 @@ export component MainWindow inherits Window {
     in property<bool> dcs-linked: false;
     in property<int> retry-attempt;
     in property<int> ptt-key: 8;
+    in-out property<int> ptt-start-delay: 0;
+    in-out property<int> ptt-release-delay: 0;
     in property<bool> controls-saved: true;
     in-out property<int> background-mode;
     in-out property<int> background-key: 7;
@@ -132,6 +134,7 @@ export component MainWindow inherits Window {
     callback background-action(int);
     callback master-action();
     callback vox-action();
+    callback ptt-delay-action();
     callback tone-action();
     callback noise-action();
     callback effects-action();
@@ -454,6 +457,16 @@ export component MainWindow inherits Window {
                     }
                     Button { text: Strings.save-controls; enabled: !root.diagnostic-active && !root.storage-busy;
                         clicked => { root.profile-action(7); }
+                    }
+                }
+                HorizontalLayout { spacing: 16px;
+                    Label { text: Strings.ptt-start-delay; vertical-alignment: center; }
+                    ComboBox { model: [Strings.delay-0, Strings.delay-500, Strings.delay-1000]; current-index <=> root.ptt-start-delay; accessible-label: Strings.ptt-start-delay;
+                        selected(value) => { root.ptt-delay-action(); }
+                    }
+                    Label { text: Strings.ptt-release-delay; vertical-alignment: center; }
+                    ComboBox { model: [Strings.delay-0, Strings.delay-500, Strings.delay-1000]; current-index <=> root.ptt-release-delay; accessible-label: Strings.ptt-release-delay;
+                        selected(value) => { root.ptt-delay-action(); }
                     }
                 }
                 Label { text: Strings.controls-help; wrap: word-wrap; }

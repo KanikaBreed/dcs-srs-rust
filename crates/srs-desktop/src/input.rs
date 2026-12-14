@@ -199,6 +199,15 @@ impl UiInput {
 pub struct Lease {
     generation: Option<u64>,
     active: bool,
+    /// First-seen time of a press still inside the start-delay
+    /// inhibit window (upstream `PTTStartDelay`).
+    pending_since: Option<Instant>,
+    /// Slot pressed (or pending) for the release-hang same-radio
+    /// check (upstream release-delay condition).
+    pressed_slot: Option<usize>,
+    last_held: Option<Instant>,
+    start_delay: Duration,
+    release_delay: Duration,
 }
 #[derive(Debug, PartialEq)]
 pub enum Update {
@@ -207,27 +216,90 @@ pub enum Update {
     Release,
 }
 impl Lease {
+    /// Configure upstream-style PTT delays (defaults zero = the
+    /// historical immediate press/release). The start delay
+    /// inhibits a press until held continuously for the delay;
+    /// the release delay keeps a cleanly released press alive
+    /// (same selected radio) for the delay after the last held
+    /// tick. Stale/not-ready/revoked intents always release
+    /// immediately, bypassing both delays.
+    pub fn set_delays(&mut self, start: Duration, release: Duration) {
+        self.start_delay = start;
+        self.release_delay = release;
+    }
     /// Consume even an ineligible generation, so readiness/freshness recovery
     /// cannot start a previously held action.
     pub fn update(&mut self, intent: Intent, ready: bool, now: Instant) -> Update {
         let fresh = now.saturating_duration_since(intent.at) < FRESHNESS;
         let new = self.generation != Some(intent.generation);
         self.generation = Some(intent.generation);
-        if !fresh || !ready || intent.radio.is_none() {
+        if !fresh || !ready {
             self.active = false;
+            self.pending_since = None;
+            self.pressed_slot = None;
+            self.last_held = None;
             return Update::Release;
         }
-        if new {
-            self.active = true;
-            Update::Press(intent.radio.unwrap_or(0))
-        } else if self.active {
-            Update::Renew
-        } else {
-            Update::Release
+        if intent.radio.is_none() {
+            // Clean release: hold TX through the release delay
+            // while still selected on the pressed radio.
+            let hanging = self.active
+                && !self.release_delay.is_zero()
+                && self.pressed_slot == Some(intent.selected)
+                && self
+                    .last_held
+                    .is_some_and(|at| now.saturating_duration_since(at) < self.release_delay);
+            if !hanging {
+                self.active = false;
+                self.pending_since = None;
+                self.pressed_slot = None;
+                self.last_held = None;
+            }
+            return if hanging {
+                Update::Renew
+            } else {
+                Update::Release
+            };
         }
+        let slot = intent.radio.unwrap_or(0);
+        if new {
+            // Re-press of the same slot during a release hang is
+            // seamless (the press never dropped).
+            if self.active && self.pressed_slot == Some(slot) {
+                self.last_held = Some(now);
+                return Update::Renew;
+            }
+            self.active = false;
+            self.pressed_slot = Some(slot);
+            self.last_held = None;
+            if self.start_delay.is_zero() {
+                self.pending_since = None;
+                self.active = true;
+                self.last_held = Some(now);
+                return Update::Press(slot);
+            }
+            self.pending_since = Some(now);
+            return Update::Release;
+        }
+        if self.active {
+            self.last_held = Some(now);
+            return Update::Renew;
+        }
+        if let Some(since) = self.pending_since
+            && now.saturating_duration_since(since) >= self.start_delay
+        {
+            self.pending_since = None;
+            self.active = true;
+            self.last_held = Some(now);
+            return Update::Press(slot);
+        }
+        Update::Release
     }
     pub fn revoke(&mut self) {
         self.active = false;
+        self.pending_since = None;
+        self.pressed_slot = None;
+        self.last_held = None;
     }
 }
 
@@ -363,6 +435,100 @@ mod tests {
         assert_eq!(lease.update(intent, true, intent.at), Update::Press(2));
         lease.revoke();
         assert_eq!(lease.update(intent, true, intent.at), Update::Release);
+    }
+    #[test]
+    fn start_and_release_delays_inhibit_then_hang() {
+        let now = Instant::now();
+        let mut lease = Lease::default();
+        lease.set_delays(Duration::from_millis(500), Duration::from_millis(500));
+        let held = |at: Instant| Intent {
+            generation: 7,
+            radio: Some(2),
+            at,
+            selected: 2,
+        };
+        // Start delay: inhibited at first sight, presses once the
+        // hold has lasted the full delay on the same generation.
+        assert_eq!(lease.update(held(now), true, now), Update::Release);
+        assert_eq!(
+            lease.update(
+                held(now + Duration::from_millis(400)),
+                true,
+                now + Duration::from_millis(400)
+            ),
+            Update::Release
+        );
+        let press_at = now + Duration::from_millis(500);
+        assert_eq!(
+            lease.update(held(press_at), true, press_at),
+            Update::Press(2)
+        );
+        // Release hang: clean release renews for the delay while
+        // the selected radio is unchanged.
+        let released = |at: Instant, selected: usize| Intent {
+            generation: 7,
+            radio: None,
+            at,
+            selected,
+        };
+        let rel = press_at + Duration::from_millis(100);
+        assert_eq!(lease.update(released(rel, 2), true, rel), Update::Renew);
+        let rel2 = rel + Duration::from_millis(300);
+        assert_eq!(lease.update(released(rel2, 2), true, rel2), Update::Renew);
+        let rel3 = rel2 + Duration::from_millis(200);
+        assert_eq!(lease.update(released(rel3, 2), true, rel3), Update::Release);
+    }
+    #[test]
+    fn delays_never_override_revoke_selection_change_or_stale() {
+        let now = Instant::now();
+        let mut lease = Lease::default();
+        lease.set_delays(Duration::from_millis(500), Duration::from_millis(500));
+        let held = |generation: u64, at: Instant| Intent {
+            generation,
+            radio: Some(2),
+            at,
+            selected: 2,
+        };
+        assert_eq!(lease.update(held(1, now), true, now), Update::Release);
+        let pressed = now + Duration::from_millis(500);
+        assert_eq!(
+            lease.update(held(1, pressed), true, pressed),
+            Update::Press(2)
+        );
+        // Selection change releases immediately despite the hang.
+        let switched = Intent {
+            generation: 1,
+            radio: None,
+            at: pressed,
+            selected: 3,
+        };
+        assert_eq!(lease.update(switched, true, pressed), Update::Release);
+        // Revoke during the start-delay window cancels the press.
+        assert_eq!(
+            lease.update(held(2, pressed), true, pressed),
+            Update::Release
+        );
+        lease.revoke();
+        let later = pressed + Duration::from_millis(600);
+        assert_eq!(lease.update(held(2, later), true, later), Update::Release);
+        // Stale intent releases immediately even mid-hang.
+        assert_eq!(lease.update(held(3, later), true, later), Update::Release);
+        let established = later + Duration::from_millis(500);
+        assert_eq!(
+            lease.update(held(3, established), true, established),
+            Update::Press(2)
+        );
+        let released = Intent {
+            generation: 3,
+            radio: None,
+            at: established,
+            selected: 2,
+        };
+        assert_eq!(
+            lease.update(released, true, established + FRESHNESS),
+            Update::Release,
+            "stale release bypasses the hang"
+        );
     }
     #[test]
     fn stall_discards_queued_press_and_uses_quiet_release_to_calibrate() {

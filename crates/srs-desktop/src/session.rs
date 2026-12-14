@@ -77,6 +77,10 @@ pub struct Config {
     /// Preset source selection ordinal (0 server-if-set, 1 client
     /// only, 2 both).
     pub preset_selection: u8,
+    /// PTT start-delay inhibit (ms, upstream choices 0/500/1000).
+    pub ptt_start_delay_ms: u16,
+    /// PTT release-delay hang (ms, upstream choices 0/500/1000).
+    pub ptt_release_delay_ms: u16,
 }
 impl Config {
     pub fn parse(
@@ -122,6 +126,8 @@ impl Config {
             dcs_port: srs_dcs::DCS_INCOMING_PORT,
             client_presets: Vec::new(),
             preset_selection: 2,
+            ptt_start_delay_ms: 0,
+            ptt_release_delay_ms: 0,
         })
     }
 }
@@ -256,6 +262,8 @@ pub struct Handle {
     /// channel translation (UI reloads/selection changes publish
     /// here).
     pub client_presets: watch::Sender<crate::dcs::ClientPresets>,
+    /// Live PTT start/release delays applied to the session lease.
+    pub ptt_delays: watch::Sender<(Duration, Duration)>,
     pub view: watch::Receiver<Snapshot>,
     thread: Option<JoinHandle<()>>,
 }
@@ -302,6 +310,11 @@ impl Handle {
         let (client_presets_tx, client_presets_rx) =
             watch::channel((config.client_presets.clone(), config.preset_selection));
         let client_presets_handle_tx = client_presets_tx.clone();
+        let (ptt_delays_tx, ptt_delays_rx) = watch::channel((
+            Duration::from_millis(u64::from(config.ptt_start_delay_ms)),
+            Duration::from_millis(u64::from(config.ptt_release_delay_ms)),
+        ));
+        let ptt_delays_handle_tx = ptt_delays_tx.clone();
         let (dcs_position_tx, dcs_position) = watch::channel(None);
         let (dcs_name_tx, dcs_name) = watch::channel(None);
         let (dcs_suggestion_tx, dcs_suggestion) = watch::channel(None);
@@ -391,7 +404,7 @@ impl Handle {
                         tokio::select! {
                             biased;
                             _ = cancelled(stopped) => Ok(()),
-                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_ambient, dcs_simultaneous, dcs_transponder, dcs_transponder_tx: dcs_transponder_cmd_tx, dcs_simultaneous_tx: dcs_simultaneous_cmd_tx, dcs_intercom_channel: dcs_intercom, dcs_intercom_tx: dcs_intercom_cmd_tx, dcs_control, client_presets: client_presets_rx, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
+                            result = reconnecting(config, inputs, requests, Watches { monitor: levels, master: master_levels, vox: vox_settings, tones: tone_settings, dcs_linked, dcs_selected, dcs_unit, dcs_ptt, dcs_hot_mic, dcs_ambient, dcs_simultaneous, dcs_transponder, dcs_transponder_tx: dcs_transponder_cmd_tx, dcs_simultaneous_tx: dcs_simultaneous_cmd_tx, dcs_intercom_channel: dcs_intercom, dcs_intercom_tx: dcs_intercom_cmd_tx, dcs_control, client_presets: client_presets_rx, ptt_delays: ptt_delays_rx, dcs_position, dcs_name, dcs_suggestion, background: background_settings, effects: effects_settings, recording: recording_settings, ambient: ambient_settings, edit_tx: watches_edit_tx, dcs_selected_tx: watches_selected_tx, stop: stopped_for_watches }, &view) => result,
                         }
                     }),
                     Err(_) => Err(Problem::Runtime),
@@ -419,6 +432,7 @@ impl Handle {
             transponder: dcs_transponder_handle_tx,
             intercom_channel: dcs_intercom_handle_tx,
             client_presets: client_presets_handle_tx,
+            ptt_delays: ptt_delays_handle_tx,
             view: receiver,
             thread: Some(thread),
         })
@@ -498,6 +512,7 @@ struct Watches {
     dcs_intercom_tx: watch::Sender<Option<u32>>,
     dcs_control: watch::Receiver<i32>,
     client_presets: watch::Receiver<crate::dcs::ClientPresets>,
+    ptt_delays: watch::Receiver<(Duration, Duration)>,
     dcs_position: watch::Receiver<Option<[f64; 3]>>,
     dcs_name: watch::Receiver<Option<String>>,
     dcs_suggestion: watch::Receiver<Option<String>>,
@@ -614,6 +629,7 @@ async fn connected(
         dcs_intercom_tx,
         dcs_control,
         client_presets,
+        ptt_delays: mut ptt_delays_w,
         dcs_position,
         mut dcs_name,
         dcs_suggestion: mut dcs_suggestion_w,
@@ -807,6 +823,8 @@ async fn connected(
         let mut dcs_generation = DCS_GENERATION_BASE;
         let mut dcs_ptt_prev = false;
         let mut lease = Lease::default();
+        let (delay_start, delay_release) = *ptt_delays_w.borrow_and_update();
+        lease.set_delays(delay_start, delay_release);
         lease.update(*inputs.borrow_and_update(), false, Instant::now());
         let mut released = true;
         let mut ticker = tokio::time::interval(Duration::from_millis(25));
@@ -821,6 +839,10 @@ async fn connected(
             }
             if vox.has_changed().unwrap_or(false) {
                 controller.set_vox(*vox.borrow_and_update());
+            }
+            if ptt_delays_w.has_changed().unwrap_or(false) {
+                let (start, release) = *ptt_delays_w.borrow_and_update();
+                lease.set_delays(start, release);
             }
             if dcs_hot_mic_w.has_changed().unwrap_or(false) {
                 controller.set_hot_mic(*dcs_hot_mic_w.borrow_and_update());
@@ -965,6 +987,7 @@ async fn connected(
                 _ = monitor.changed() => { current_monitor = *monitor.borrow_and_update(); controller.set_monitor(current_monitor); },
                 _ = master.changed() => { controller.set_master_levels(*master.borrow_and_update()); },
                 _ = vox.changed() => { controller.set_vox(*vox.borrow_and_update()); },
+                _ = ptt_delays_w.changed() => { let (start, release) = *ptt_delays_w.borrow_and_update(); lease.set_delays(start, release); },
                 _ = dcs_hot_mic_w.changed() => { controller.set_hot_mic(*dcs_hot_mic_w.borrow_and_update()); },
                 _ = dcs_ambient_w.changed() => { controller.set_own_ambient(dcs_ambient_w.borrow_and_update().clone()); },
                 _ = dcs_simultaneous_w.changed() => { controller.set_simultaneous(*dcs_simultaneous_w.borrow_and_update()); },
@@ -1091,6 +1114,7 @@ mod tests {
         let (_dcs_intercom_tx, dcs_intercom_rx) = watch::channel(None);
         let (_dcs_control_tx, dcs_control_rx) = watch::channel(0);
         let (_client_presets_tx, client_presets_rx) = watch::channel((Vec::new(), 2));
+        let (_ptt_delays_tx, ptt_delays_rx) = watch::channel((Duration::ZERO, Duration::ZERO));
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
         let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);
@@ -1121,6 +1145,7 @@ mod tests {
                     dcs_intercom_tx: _dcs_intercom_tx,
                     dcs_control: dcs_control_rx,
                     client_presets: client_presets_rx,
+                    ptt_delays: ptt_delays_rx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,
                     dcs_suggestion: dcs_suggestion_rx,
@@ -1184,6 +1209,7 @@ mod tests {
         let (_dcs_intercom_tx, dcs_intercom_rx) = watch::channel(None);
         let (_dcs_control_tx, dcs_control_rx) = watch::channel(0);
         let (_client_presets_tx, client_presets_rx) = watch::channel((Vec::new(), 2));
+        let (_ptt_delays_tx, ptt_delays_rx) = watch::channel((Duration::ZERO, Duration::ZERO));
         let (_dcs_position_tx, dcs_position_rx) = watch::channel(None);
         let (_dcs_name_tx, dcs_name_rx) = watch::channel(None);
         let (_dcs_suggestion_tx, dcs_suggestion_rx) = watch::channel(None);
@@ -1213,6 +1239,7 @@ mod tests {
                     dcs_intercom_tx: _dcs_intercom_tx,
                     dcs_control: dcs_control_rx,
                     client_presets: client_presets_rx,
+                    ptt_delays: ptt_delays_rx,
                     dcs_position: dcs_position_rx,
                     dcs_name: dcs_name_rx,
                     dcs_suggestion: dcs_suggestion_rx,
