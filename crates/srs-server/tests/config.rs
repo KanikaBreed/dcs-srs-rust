@@ -65,6 +65,90 @@ fn rejects_malformed_lines_and_bad_typed_values() {
 }
 
 #[tokio::test]
+async fn config_reload_rotates_password_and_rebroadcasts_settings() {
+    let dir = std::env::temp_dir().join(format!("srs-server-reload-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("server.cfg");
+    let initial = "[Server Settings]\nSERVER_PORT = 0\nSERVER_IP = 127.0.0.1\n\
+                   EXTERNAL_AWACS_MODE = true\nEXTERNAL_AWACS_MODE_BLUE_PASSWORD = oldpw\n\
+                   SHOW_TRANSMITTER_NAME = false\n";
+    std::fs::write(&path, initial).unwrap();
+    let config = srs_server::parse_config_str(
+        &std::fs::read_to_string(&path).unwrap(),
+        srs_server::Config::default(),
+    )
+    .unwrap();
+    let (server, addr) = srs_server::Server::bind(config).await.unwrap();
+    server.watch_config(path.clone());
+    let handle = tokio::spawn(server.run());
+    let mut session = Session::connect(
+        addr,
+        Identity::new(
+            ClientId::from_bytes(b"AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
+            "Alpha",
+        ),
+        Options {
+            operation_timeout: Duration::from_secs(2),
+            ..Options::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        session
+            .settings()
+            .get("SHOW_TRANSMITTER_NAME")
+            .map(String::as_str),
+        Some("false")
+    );
+    std::fs::write(
+        &path,
+        initial.replace("oldpw", "newpw").replace(
+            "SHOW_TRANSMITTER_NAME = false",
+            "SHOW_TRANSMITTER_NAME = true",
+        ),
+    )
+    .unwrap();
+    // The watcher polls every 2 s; wait for the rebroadcast inside
+    // one long timeout (cancelling next_event() would close the
+    // session, per the client contract).
+    let updated = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            session.next_event().await?;
+            if session
+                .settings()
+                .get("SHOW_TRANSMITTER_NAME")
+                .map(String::as_str)
+                == Some("true")
+            {
+                return Ok::<(), srs_client::Error>(());
+            }
+        }
+    })
+    .await;
+    assert!(
+        updated.is_ok_and(|r| r.is_ok()),
+        "reload rebroadcast never arrived"
+    );
+    // New password works (retry across the reload boundary).
+    let mut authed = false;
+    for _ in 0..20 {
+        if session.authenticate("newpw").await.is_ok() {
+            authed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert!(authed, "rotated password accepted after reload");
+    assert_eq!(
+        session.state(),
+        srs_client::State::Authenticated(Coalition::Blue)
+    );
+    handle.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn config_driven_server_authenticates_and_publishes_overrides() {
     let config = srs_server::parse_config_str(STOCK_CFG, srs_server::Config::default()).unwrap();
     let (server, addr) = srs_server::Server::bind(config).await.unwrap();
