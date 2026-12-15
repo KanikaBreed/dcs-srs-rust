@@ -66,6 +66,9 @@ jobs:
         env:
           SRS_TEST_SUDO_NAMESPACE: '1'
         run: python scripts/test_stock_server.py --soak-seconds 15
+      - name: Verify desktop smoke against Rust srs-server (loopback)
+        if: matrix.os == 'ubuntu-latest'
+        run: python scripts/test_rust_server.py
       - name: Set up .NET for independent upstream verification
         if: matrix.os == 'ubuntu-latest'
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
