@@ -411,6 +411,15 @@ impl App {
     fn gain_percent(value: f32) -> u16 {
         value.round().clamp(0.0, 200.0) as u16
     }
+    /// Idle-timeout combo choices in seconds (upstream
+    /// `IdleTimeOut` default 600 s); index 4 is the default.
+    /// Hand-edited profile values outside the list load as the
+    /// default and normalise to it on the next save.
+    const IDLE_TIMEOUT_CHOICES: [u32; 7] = [30, 60, 120, 300, 600, 1800, 3600];
+    fn idle_timeout_secs(ui: &MainWindow) -> u32 {
+        let index = ui.get_idle_timeout_index().clamp(0, 6) as usize;
+        Self::IDLE_TIMEOUT_CHOICES[index]
+    }
     fn master_levels(&self, ui: &MainWindow) -> srs_toc::MasterLevels {
         srs_toc::MasterLevels::new(
             Self::gain_percent(ui.get_mic_gain()),
@@ -719,6 +728,7 @@ impl App {
             play_connection_sounds: ui.get_play_connection_sounds(),
             start_minimised: ui.get_start_minimised(),
             minimise_to_tray: ui.get_minimise_to_tray(),
+            idle_timeout_secs: Self::idle_timeout_secs(ui),
             instructor_mode_enabled: ui.get_instructor_mode_enabled(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
@@ -1512,6 +1522,7 @@ impl App {
             config.ambient = self.ambient(ui);
             config.dcs_enabled = ui.get_dcs_enabled();
             config.allow_server_preset = ui.get_allow_server_preset();
+            config.idle_timeout_secs = Self::idle_timeout_secs(ui);
             config.client_presets = self.client_presets.clone();
             config.preset_selection = self.preset_selection;
             let (delay_start, delay_release) = self.ptt_delays(ui);
@@ -2418,6 +2429,12 @@ impl App {
                     ui.set_play_connection_sounds(prefs.play_connection_sounds);
                     ui.set_start_minimised(prefs.start_minimised);
                     ui.set_minimise_to_tray(prefs.minimise_to_tray);
+                    ui.set_idle_timeout_index(
+                        Self::IDLE_TIMEOUT_CHOICES
+                            .iter()
+                            .position(|choice| *choice == prefs.idle_timeout_secs)
+                            .unwrap_or(4) as i32,
+                    );
                     if prefs.start_minimised && !self.start_minimised_applied {
                         self.start_minimised_applied = true;
                         ui.window().set_minimized(true);

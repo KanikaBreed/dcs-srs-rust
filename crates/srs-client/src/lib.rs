@@ -105,12 +105,21 @@ impl fmt::Display for Error {
 pub struct Options {
     pub compatibility_version: String,
     pub operation_timeout: Duration,
+    /// Disconnect when no control message has been sent for this
+    /// long (upstream `IdleTimeOut` global setting, default
+    /// 600 s). The drive loop evaluates the same last-send
+    /// deadline upstream checks on a separate 30 s timer; the 60 s
+    /// refresh send keeps resetting the stamp, so the default
+    /// fires only when sends stall. Zero disconnects at the first
+    /// drive pass past the last send. Above 86400 s is rejected.
+    pub idle_timeout: Duration,
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
             compatibility_version: COMPATIBILITY_VERSION.into(),
             operation_timeout: Duration::from_secs(10),
+            idle_timeout: Duration::from_secs(600),
         }
     }
 }
@@ -284,6 +293,7 @@ impl Session {
         version(&options.compatibility_version).map_err(|_| Error::InvalidOptions)?;
         if options.operation_timeout.is_zero()
             || options.operation_timeout > Duration::from_secs(90)
+            || options.idle_timeout > Duration::from_secs(86_400)
         {
             return Err(Error::InvalidOptions);
         }
@@ -696,11 +706,17 @@ impl Session {
                     .await?;
                 self.refresh_at = Instant::now() + REFRESH_INTERVAL;
             }
+            // Idle deadline from the last send stamp (computed
+            // after the refresh above so a just-sent update pushes
+            // it out, exactly as upstream's `_lastSent` behaves).
+            let idle_at =
+                tokio::time::Instant::from_std(transport.last_sent() + self.options.idle_timeout);
             // Local edits are polled before inbound messages: a continuously
             // ready socket must not starve a queued edit (see RadioControl).
             let message = tokio::select! {
                 biased;
                 _ = tokio::time::sleep_until(self.refresh_at) => continue,
+                _ = tokio::time::sleep_until(idle_at) => return Err(Error::Disconnected),
                 request = async {
                     match updates.as_mut() {
                         Some(updates) => updates.0.recv().await,
