@@ -64,6 +64,44 @@ fn rejects_malformed_lines_and_bad_typed_values() {
     assert!(err.contains("TEST_FREQUENCIES"), "{err}");
 }
 
+#[test]
+fn parser_never_panics_on_arbitrary_input() {
+    // Deterministic byte-soup sweep (LCG): the parser must return
+    // Ok/Err for every input — never panic — including mutations
+    // seeded from valid stock-format lines.
+    let seeds = [
+        "SERVER_PORT = 5002\n",
+        "EXTERNAL_AWACS_MODE = true\n",
+        "TEST_FREQUENCIES = 247.2,120.3\n",
+        "RETRANSMISSION_NODE_LIMIT = 3\n",
+        "SERVER_IP = 127.0.0.1\n",
+        "COALITION_AUDIO_SECURITY = false\n",
+    ];
+    let mut state: u64 = 0x853c_49e6_748f_ea9b;
+    let mut next = move || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) as usize
+    };
+    for _ in 0..2000 {
+        let mut text = String::new();
+        for _ in 0..(next() % 6 + 1) {
+            let seed = seeds[next() % seeds.len()];
+            let mut bytes: Vec<u8> = seed.bytes().collect();
+            for _ in 0..(next() % 5) {
+                if bytes.is_empty() {
+                    break;
+                }
+                let at = next() % bytes.len();
+                bytes[at] = (next() % 128) as u8;
+            }
+            text.push_str(&String::from_utf8_lossy(&bytes));
+        }
+        let _ = srs_server::parse_config_str(&text, srs_server::Config::default());
+    }
+}
+
 #[tokio::test]
 async fn config_reload_rotates_password_and_rebroadcasts_settings() {
     let dir = std::env::temp_dir().join(format!("srs-server-reload-test-{}", std::process::id()));
