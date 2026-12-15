@@ -4151,6 +4151,7 @@ mod tests {
                         .dispatch_event(slint::platform::WindowEvent::KeyPressed {
                             text: " ".into(),
                         });
+                    at = Instant::now();
                     *step = 35;
                 }
                 35 if ui.get_phase() == 3 => {
@@ -4162,6 +4163,20 @@ mod tests {
                     assert!(state.borrow().ptt.intent(2, Instant::now()).radio.is_none());
                     ui.invoke_disconnect_requested();
                     *step = 36;
+                }
+                35 if at.elapsed() >= Duration::from_millis(200) => {
+                    // TX may have ended (hold cap or post-stall quiet
+                    // window) between steps 34 and 35 under load;
+                    // retake the focused Space transmission like
+                    // step 34's retry instead of waiting on a single
+                    // shot forever. Spaced past the 150 ms freshness
+                    // window for the same reason.
+                    at = Instant::now();
+                    ui.invoke_focus_talk();
+                    ui.window()
+                        .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+                            text: " ".into(),
+                        });
                 }
                 36 if !ui.get_busy() => {
                     ui.invoke_navigate(6);
