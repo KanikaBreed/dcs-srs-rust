@@ -72,6 +72,11 @@ pub struct Config {
     /// Spectator (coalition 0) transmissions are dropped when
     /// true (upstream `SPECTATORS_AUDIO_DISABLED`, default false).
     pub spectators_audio_disabled: bool,
+    /// Extra settings-dict entries from a config file (upstream
+    /// `server.cfg` keys this server does not enforce), sent to
+    /// clients verbatim. Secret keys (coalition passwords, HTTP
+    /// API key) are never included.
+    pub settings_overrides: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -89,6 +94,7 @@ impl Default for Config {
             coalition_audio_security: false,
             strict_radio_encryption: false,
             spectators_audio_disabled: false,
+            settings_overrides: BTreeMap::new(),
         }
     }
 }
@@ -854,6 +860,94 @@ async fn route_voice_packet(
     }
 }
 
+/// Parses stock-format `server.cfg` text (`[section]` headers,
+/// `KEY = value` lines, `;`/`#` comments) onto `base`. Typed keys
+/// map to fields; every other key lands in `settings_overrides`
+/// for verbatim dict passthrough. Section names are ignored (the
+/// stock keys are unambiguous across its sections). Errors name
+/// the offending line.
+pub fn parse_config_str(text: &str, base: Config) -> Result<Config, String> {
+    let mut config = base;
+    let parse_bool = |key: &str, value: &str, line: usize| -> Result<bool, String> {
+        match value.to_ascii_lowercase().as_str() {
+            "true" | "1" => Ok(true),
+            "false" | "0" => Ok(false),
+            _ => Err(format!("line {line}: {key} is not a boolean: {value:?}")),
+        }
+    };
+    let parse_mhz = |key: &str, value: &str, line: usize| -> Result<Vec<f64>, String> {
+        let mut out = Vec::new();
+        for part in value.split(',') {
+            match part.trim().parse::<f64>() {
+                Ok(mhz) => out.push(mhz * 1e6),
+                Err(_) => {
+                    return Err(format!(
+                        "line {line}: {key} entry is not a number: {part:?}"
+                    ));
+                }
+            }
+        }
+        Ok(out)
+    };
+    for (index, raw_line) in text.lines().enumerate() {
+        let line_no = index + 1;
+        let line = raw_line.trim();
+        if line.is_empty()
+            || line.starts_with(';')
+            || line.starts_with('#')
+            || line.starts_with('[')
+        {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(format!("line {line_no}: expected KEY = value: {line:?}"));
+        };
+        let key = key.trim();
+        let value = value.trim();
+        match key {
+            "SERVER_PORT" => {
+                config.port = value
+                    .parse()
+                    .map_err(|_| format!("line {line_no}: SERVER_PORT is not a port: {value:?}"))?;
+            }
+            "SERVER_IP" => {
+                config.bind = value
+                    .parse()
+                    .map_err(|_| format!("line {line_no}: SERVER_IP is not an IP: {value:?}"))?;
+            }
+            "EXTERNAL_AWACS_MODE" => config.eam_enabled = parse_bool(key, value, line_no)?,
+            "EXTERNAL_AWACS_MODE_BLUE_PASSWORD" => config.blue_password = value.to_owned(),
+            "EXTERNAL_AWACS_MODE_RED_PASSWORD" => config.red_password = value.to_owned(),
+            "TEST_FREQUENCIES" => config.test_frequencies_hz = parse_mhz(key, value, line_no)?,
+            "GLOBAL_LOBBY_FREQUENCIES" => {
+                config.global_frequencies_hz = parse_mhz(key, value, line_no)?;
+            }
+            "RETRANSMISSION_NODE_LIMIT" => {
+                config.retransmission_node_limit = value.parse().map_err(|_| {
+                    format!(
+                        "line {line_no}: RETRANSMISSION_NODE_LIMIT is not an integer: {value:?}"
+                    )
+                })?;
+            }
+            "COALITION_AUDIO_SECURITY" => {
+                config.coalition_audio_security = parse_bool(key, value, line_no)?;
+            }
+            "STRICT_RADIO_ENCRYPTION" => {
+                config.strict_radio_encryption = parse_bool(key, value, line_no)?;
+            }
+            "SPECTATORS_AUDIO_DISABLED" => {
+                config.spectators_audio_disabled = parse_bool(key, value, line_no)?;
+            }
+            _ => {
+                config
+                    .settings_overrides
+                    .insert(key.to_owned(), value.to_owned());
+            }
+        }
+    }
+    Ok(config)
+}
+
 /// Upstream `DefaultServerSettings.Defaults` with this server's
 /// overrides. Password values and the per-process HTTP API key are
 /// sent empty (see module docs); absent keys stay absent.
@@ -902,6 +996,18 @@ fn settings_dict(shared: &Arc<Shared>) -> BTreeMap<String, String> {
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
+    // Config-file extras first (secret keys never leave the
+    // server); typed fields below win over same-named entries.
+    for (key, value) in &shared.config.settings_overrides {
+        if !matches!(
+            key.as_str(),
+            "EXTERNAL_AWACS_MODE_BLUE_PASSWORD"
+                | "EXTERNAL_AWACS_MODE_RED_PASSWORD"
+                | "HTTP_SERVER_API_KEY"
+        ) {
+            dict.insert(key.clone(), value.clone());
+        }
+    }
     dict.insert("SERVER_PORT".into(), port);
     dict.insert("EXTERNAL_AWACS_MODE".into(), eam);
     let mhz_list = |hz: &[f64]| {
