@@ -3,7 +3,7 @@ import { Strings } from "strings.slint";
 export { Strings }
 export struct PeerRow { name: string, coalition: int }
 export struct PolicyRow { index: int, state: int }
-export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool, retransmit: bool, transmitter: string, channel: string }
+export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool, retransmit: bool, transmitter: string, channel: string, instructor: bool }
 export struct BindingRow { slot: int, value: string, capturing: bool }
 export global Theme {
     in-out property<bool> light: false;
@@ -966,6 +966,7 @@ export component OverlayWindow inherits Window {
                     }
                     Button { text: "CH−"; min-width: 30px; clicked => { root.channel-step(idx + 1, false); } }
                     Button { text: "CH+"; min-width: 30px; clicked => { root.channel-step(idx + 1, true); } }
+                    Button { text: radio.instructor ? "INST●" : "INST"; min-width: 36px; enabled: root.instructor-allowed; clicked => { root.instructor-toggle(idx + 1, root.instructor-unit); } }
                     Button { text: "M"; min-width: 22px; clicked => { root.toggle-mute(idx + 1); } }
                     Button { text: radio.simul ? "SIM" : "S"; min-width: 26px; clicked => { root.toggle-simul(idx + 1); } }
                     Button { text: radio.rx-only ? "RXO" : "R"; min-width: 26px; clicked => { root.toggle-rx-only(idx + 1); } }
