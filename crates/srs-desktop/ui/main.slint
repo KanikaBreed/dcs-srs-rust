@@ -887,6 +887,8 @@ export component OverlayWindow inherits Window {
     callback toggle-mute(int);
     /// Slot volume step (slot, up).
     callback step-volume(int, bool);
+    /// Slot volume slider (slot, percent 0..=100).
+    callback volume-slot-changed(int, int);
     /// Slot modulation toggle AM↔FM.
     callback toggle-modulation(int);
     /// Slot simul membership / receive-only toggles.
@@ -957,6 +959,9 @@ export component OverlayWindow inherits Window {
                     Button { text: "K+"; min-width: 24px; clicked => { root.tune-slot(idx + 1, 5); } }
                     Button { text: "V−"; min-width: 24px; clicked => { root.step-volume(idx + 1, false); } }
                     Button { text: "V+"; min-width: 24px; clicked => { root.step-volume(idx + 1, true); } }
+                    Slider { minimum: 0; maximum: 100; step: 1; value: radio.volume; min-width: 56px; accessible-label: Strings.volume;
+                        changed(value) => { root.volume-slot-changed(idx + 1, round(value)); }
+                    }
                     Button { text: "M"; min-width: 22px; clicked => { root.toggle-mute(idx + 1); } }
                     Button { text: radio.simul ? "SIM" : "S"; min-width: 26px; clicked => { root.toggle-simul(idx + 1); } }
                     Button { text: radio.rx-only ? "RXO" : "R"; min-width: 26px; clicked => { root.toggle-rx-only(idx + 1); } }

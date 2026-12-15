@@ -3408,6 +3408,18 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         {
             let state = app.clone();
             let main = ui.as_weak();
+            overlay.on_volume_slot_changed(move |slot, value| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut())
+                    && let Ok(slot) = usize::try_from(slot)
+                    && let Some(level) = state.monitor.get(slot).copied()
+                {
+                    state.edit_monitor_slot(&main, slot, value.clamp(0, 100), level.muted());
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
             overlay.on_toggle_mute(move |slot| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.toggle_mute_slot(&main, slot as usize);
