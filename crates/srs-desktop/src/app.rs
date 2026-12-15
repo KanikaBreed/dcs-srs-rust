@@ -1957,7 +1957,71 @@ impl App {
             .map_or(-1, |index| index as i32);
         ui.set_joystick_index(joystick_index);
         ui.set_bindings(binding_model(&self.bindings, self.capturing));
+        if profile.settings.is_some() {
+            self.apply_profile_settings(ui, &prefs);
+        }
         ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
+    }
+    /// Pushes the applied profile-settings subset (already merged
+    /// into the working preferences by `apply_to`) into the UI and
+    /// the live session watches, mirroring the preferences-load
+    /// path. Global fields are not touched.
+    fn apply_profile_settings(&mut self, ui: &MainWindow, prefs: &profiles::Preferences) {
+        let tones = srs_toc::ToneSettings::from_bits(prefs.tone_effects);
+        ui.set_tone_rx_start(tones.rx_start);
+        ui.set_tone_rx_end(tones.rx_end);
+        ui.set_tone_tx_start(tones.tx_start);
+        ui.set_tone_tx_end(tones.tx_end);
+        ui.set_tone_encryption(tones.encryption);
+        ui.set_tone_mids(tones.mids);
+        ui.set_tone_nato(tones.nato);
+        ui.set_tone_havequick(tones.havequick);
+        ui.set_tone_nato_volume(f32::from(prefs.nato_tone_volume));
+        ui.set_tone_havequick_volume(f32::from(prefs.havequick_tone_volume));
+        self.tone_action(ui);
+        ui.set_background_noise_enabled(prefs.background_noise_enabled);
+        ui.set_noise_gain(f32::from(prefs.noise_gain_db));
+        ui.set_hf_noise_gain(f32::from(prefs.hf_noise_gain_db));
+        self.noise_action(ui);
+        ui.set_effects_amount(f32::from(prefs.effects_amount));
+        ui.set_effects_encryption(prefs.effects_encryption);
+        self.effects_action(ui);
+        ui.set_ambient_enabled(prefs.ambient_enabled);
+        ui.set_ambient_intercom_enabled(prefs.ambient_intercom_enabled);
+        ui.set_ambient_volume(f32::from(prefs.ambient_volume));
+        self.ambient_action(ui);
+        ui.set_ptt_start_delay(match prefs.ptt_start_delay_ms {
+            500 => 1,
+            1000 => 2,
+            _ => 0,
+        });
+        ui.set_ptt_release_delay(match prefs.ptt_release_delay_ms {
+            500 => 1,
+            1000 => 2,
+            _ => 0,
+        });
+        ui.set_preset_source(match prefs.server_preset_selection {
+            1 => 1,
+            0 => 2,
+            _ => 0,
+        });
+        ui.set_allow_server_preset(prefs.allow_server_eam_preset);
+        ui.set_always_allow_hotas_controls(prefs.always_allow_hotas_controls);
+        ui.set_always_allow_transponder_overlay(prefs.always_allow_transponder_overlay);
+        ui.set_allow_dcs_ptt(prefs.allow_dcs_ptt);
+        ui.set_rotary_style_increment(prefs.rotary_style_increment);
+        ui.set_disable_expansion_radios(prefs.disable_expansion_radios);
+        ui.set_instructor_mode_enabled(prefs.instructor_mode_enabled);
+        self.profiles.preferences.intercom_channel = prefs.intercom_channel;
+        if let Some(handle) = &self.handle {
+            handle
+                .intercom_channel
+                .send_replace(if prefs.intercom_channel == 0 {
+                    None
+                } else {
+                    Some(prefs.intercom_channel)
+                });
+        }
     }
     fn copy_binding_profile(&mut self, ui: &MainWindow) -> Result<(), Problem> {
         let index = usize::try_from(ui.get_input_profile_index()).map_err(|_| Problem::Profile)?;
@@ -4087,6 +4151,7 @@ mod tests {
                         .dispatch_event(slint::platform::WindowEvent::KeyPressed {
                             text: " ".into(),
                         });
+                    at = Instant::now();
                     *step = 35;
                 }
                 35 if ui.get_phase() == 3 => {
@@ -4098,6 +4163,20 @@ mod tests {
                     assert!(state.borrow().ptt.intent(2, Instant::now()).radio.is_none());
                     ui.invoke_disconnect_requested();
                     *step = 36;
+                }
+                35 if at.elapsed() >= Duration::from_millis(200) => {
+                    // TX may have ended (hold cap or post-stall quiet
+                    // window) between steps 34 and 35 under load;
+                    // retake the focused Space transmission like
+                    // step 34's retry instead of waiting on a single
+                    // shot forever. Spaced past the 150 ms freshness
+                    // window for the same reason.
+                    at = Instant::now();
+                    ui.invoke_focus_talk();
+                    ui.window()
+                        .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+                            text: " ".into(),
+                        });
                 }
                 36 if !ui.get_busy() => {
                     ui.invoke_navigate(6);
