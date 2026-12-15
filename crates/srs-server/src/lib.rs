@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
-//! Optional SRS-compatible server, phase A: the TCP control plane.
+//! Optional SRS-compatible server: TCP control plane plus the UDP
+//! voice relay (phases A/B).
 //!
 //! Behaviour mirrors upstream `ServerSync`/`SRSClientSession`
 //! (`Common/Network/Server` at pinned `d01f540c`): first-message
@@ -12,7 +13,7 @@
 //! verbatim, mutated field-wise like upstream) and re-broadcast in
 //! upstream's subset shapes.
 //!
-//! Deliberate phase-A limits (phase B adds UDP voice relay):
+//! Deliberate limits:
 //! gateway message types are ignored; a slow client's bounded
 //! outbox (256 frames) disconnects it instead of upstream's 50 MB
 //! pending-buffer rule; malformed frames are dropped like upstream
@@ -24,7 +25,8 @@
 
 use serde_json::{Map, Value, json};
 use srs_protocol::control::{ControlMessage, MAX_FRAME_BYTES, MessageType};
-use std::collections::BTreeMap;
+use srs_protocol::voice::{Frequency, VoicePacket};
+use std::collections::{BTreeMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -50,6 +52,26 @@ pub struct Config {
     pub blue_password: String,
     pub red_password: String,
     pub version: String,
+    /// Frequencies (Hz) looped back to the sender (upstream
+    /// `TEST_FREQUENCIES`).
+    pub test_frequencies_hz: Vec<f64>,
+    /// Frequencies (Hz) every voice endpoint may hear regardless
+    /// of tuning/coalition (upstream `GLOBAL_LOBBY_FREQUENCIES`).
+    pub global_frequencies_hz: Vec<f64>,
+    /// Maximum retransmission hop count; packets with a higher
+    /// relay count are dropped (upstream
+    /// `RETRANSMISSION_NODE_LIMIT`; 0 = originals only).
+    pub retransmission_node_limit: i64,
+    /// Coalition-mismatched audio is dropped when true (upstream
+    /// `COALITION_AUDIO_SECURITY`, default false).
+    pub coalition_audio_security: bool,
+    /// Only exact key matches count as decryptable for routing
+    /// preference (upstream `STRICT_RADIO_ENCRYPTION`); routing
+    /// still forwards undecryptable matches either way.
+    pub strict_radio_encryption: bool,
+    /// Spectator (coalition 0) transmissions are dropped when
+    /// true (upstream `SPECTATORS_AUDIO_DISABLED`, default false).
+    pub spectators_audio_disabled: bool,
 }
 
 impl Default for Config {
@@ -61,6 +83,12 @@ impl Default for Config {
             blue_password: String::new(),
             red_password: String::new(),
             version: DEFAULT_VERSION.into(),
+            test_frequencies_hz: vec![247.2e6, 120.3e6],
+            global_frequencies_hz: vec![248.22e6],
+            retransmission_node_limit: 0,
+            coalition_audio_security: false,
+            strict_radio_encryption: false,
+            spectators_audio_disabled: false,
         }
     }
 }
@@ -76,10 +104,14 @@ struct Shared {
     config: Config,
     bound_port: u16,
     clients: Mutex<BTreeMap<String, ClientState>>,
+    /// Voice endpoints by client guid (upstream `VoipPort`),
+    /// learned from identity/voice datagrams.
+    voice: Mutex<BTreeMap<String, SocketAddr>>,
 }
 
 pub struct Server {
     listener: TcpListener,
+    udp: Arc<tokio::net::UdpSocket>,
     shared: Arc<Shared>,
 }
 
@@ -87,13 +119,17 @@ impl Server {
     pub async fn bind(config: Config) -> std::io::Result<(Self, SocketAddr)> {
         let listener = TcpListener::bind((config.bind, config.port)).await?;
         let addr = listener.local_addr()?;
+        // SRS voice shares the control port number (UDP).
+        let udp = Arc::new(tokio::net::UdpSocket::bind(addr).await?);
         Ok((
             Self {
                 listener,
+                udp,
                 shared: Arc::new(Shared {
                     bound_port: addr.port(),
                     config,
                     clients: Mutex::new(BTreeMap::new()),
+                    voice: Mutex::new(BTreeMap::new()),
                 }),
             },
             addr,
@@ -101,6 +137,11 @@ impl Server {
     }
 
     pub async fn run(self) {
+        let shared = self.shared.clone();
+        let udp = self.udp.clone();
+        tokio::spawn(async move {
+            voice_loop(shared, udp).await;
+        });
         loop {
             let Ok((stream, _)) = self.listener.accept().await else {
                 continue;
@@ -174,6 +215,7 @@ async fn cleanup(shared: &Arc<Shared>, conn: &Conn) {
         let mut clients = shared.clients.lock().await;
         clients.remove(guid)
     };
+    shared.voice.lock().await.remove(guid);
     if let Some(state) = removed {
         let mut message = outgoing(shared, MessageType::CLIENT_DISCONNECT);
         message.client = Some(state.client);
@@ -502,7 +544,7 @@ fn empty_radio_info() -> Value {
             "enc": false,
             "encKey": 0,
             "freq": 1.0,
-            "modulation": 0,
+            "modulation": 3,
             "retransmit": false,
             "secFreq": 1.0,
             "IntercomUnitId": 0,
@@ -620,6 +662,198 @@ async fn handle_eam_disconnect(
     broadcast(shared, &update, conn.guid.as_deref()).await;
 }
 
+/// UDP voice router (upstream `UDPVoiceRouter`): 22-byte identity
+/// datagrams register the sender endpoint and are echoed back;
+/// voice packets are forwarded verbatim to every endpoint whose
+/// stored radios can hear any carried frequency segment (plus
+/// global/test-frequency and gateway rules).
+async fn voice_loop(shared: Arc<Shared>, socket: Arc<tokio::net::UdpSocket>) {
+    let mut buf = vec![0u8; 65536];
+    loop {
+        let Ok((n, from)) = socket.recv_from(&mut buf).await else {
+            continue;
+        };
+        let raw = &buf[..n];
+        if n == 22 {
+            let guid = String::from_utf8_lossy(raw).into_owned();
+            if shared.clients.lock().await.contains_key(&guid) {
+                shared.voice.lock().await.insert(guid, from);
+            }
+            let _ = socket.send_to(raw, from).await;
+        } else if n > 22 {
+            route_voice_packet(&shared, &socket, raw, from).await;
+        }
+    }
+}
+
+fn flag(client: &Map<String, Value>, key: &str) -> bool {
+    client.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn freq_close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 500.0
+}
+
+/// Upstream `PlayerRadioInfoBase.CanHearTransmission` (non-null
+/// result only; undecryptable matches still count as hearing —
+/// the receiving client renders those as noise).
+fn can_hear(info: &Value, segment: &Frequency, packet_unit_id: u32, strict: bool) -> bool {
+    let Some(radios) = info.get("radios").and_then(Value::as_array) else {
+        return false;
+    };
+    let own_unit = num(info.get("unitId")) as u32;
+    let mut best_match = false;
+    for radio in radios {
+        let recv_mod = num(radio.get("modulation")) as u8;
+        if segment.modulation == srs_protocol::voice::Modulation::DISABLED
+            || recv_mod == srs_protocol::voice::Modulation::DISABLED.0
+        {
+            continue;
+        }
+        if recv_mod == srs_protocol::voice::Modulation::INTERCOM.0
+            && segment.modulation == srs_protocol::voice::Modulation::INTERCOM
+        {
+            let intercom_unit = num(radio.get("IntercomUnitId")) as u32;
+            if packet_unit_id > 0 && (own_unit == packet_unit_id || intercom_unit == packet_unit_id)
+            {
+                return true;
+            }
+            continue;
+        }
+        let recv_freq = num(radio.get("freq"));
+        let recv_secondary = num(radio.get("secFreq"));
+        let decryptable = (if radio.get("enc").and_then(Value::as_bool).unwrap_or(false) {
+            num(radio.get("encKey"))
+        } else {
+            0.0
+        }) == f64::from(segment.encryption)
+            || (!strict && segment.encryption == 0);
+        if freq_close(recv_freq, segment.hz)
+            && recv_mod == segment.modulation.0
+            && recv_freq > 10_000.0
+        {
+            if decryptable {
+                return true;
+            }
+            best_match = true;
+        }
+        if freq_close(recv_secondary, segment.hz) && recv_secondary > 10_000.0 {
+            if decryptable {
+                return true;
+            }
+            best_match = true;
+        }
+    }
+    best_match
+}
+
+async fn route_voice_packet(
+    shared: &Arc<Shared>,
+    socket: &Arc<tokio::net::UdpSocket>,
+    raw: &[u8],
+    from: SocketAddr,
+) {
+    let guid = String::from_utf8_lossy(&raw[raw.len() - 22..]).into_owned();
+    let (sender_coalition, gateway_client, muted) = {
+        let clients = shared.clients.lock().await;
+        let Some(state) = clients.get(&guid) else {
+            return;
+        };
+        (
+            state
+                .client
+                .get("Coalition")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            flag(&state.client, "GatewayClient"),
+            flag(&state.client, "Muted"),
+        )
+    };
+    if !gateway_client {
+        shared.voice.lock().await.insert(guid.clone(), from);
+    }
+    if (sender_coalition == 0 && shared.config.spectators_audio_disabled) || muted {
+        return;
+    }
+    let Ok(packet) = VoicePacket::decode(raw) else {
+        return;
+    };
+    if i64::from(packet.retransmission_count) > shared.config.retransmission_node_limit {
+        return;
+    }
+    struct Peer {
+        guid: String,
+        coalition: i64,
+        gateway: bool,
+        radio_info: Option<Value>,
+    }
+    let peers: Vec<Peer> = {
+        let clients = shared.clients.lock().await;
+        clients
+            .iter()
+            .filter(|(peer_guid, _)| peer_guid.as_str() != guid)
+            .map(|(peer_guid, state)| Peer {
+                guid: peer_guid.clone(),
+                coalition: state
+                    .client
+                    .get("Coalition")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+                gateway: flag(&state.client, "Gateway"),
+                radio_info: state.client.get("RadioInfo").cloned(),
+            })
+            .collect()
+    };
+    let endpoints = shared.voice.lock().await.clone();
+    let mut targets: HashSet<SocketAddr> = HashSet::new();
+    // Test frequencies loop back to the sender.
+    if let Some(endpoint) = endpoints.get(&guid)
+        && packet.frequencies.iter().any(|segment| {
+            shared
+                .config
+                .test_frequencies_hz
+                .iter()
+                .any(|test| freq_close(*test, segment.hz))
+        })
+    {
+        targets.insert(*endpoint);
+    }
+    for peer in &peers {
+        let Some(endpoint) = endpoints.get(&peer.guid) else {
+            continue;
+        };
+        let global = packet.frequencies.iter().any(|segment| {
+            shared
+                .config
+                .global_frequencies_hz
+                .iter()
+                .any(|global| freq_close(*global, segment.hz))
+        });
+        if global || peer.gateway {
+            targets.insert(*endpoint);
+            continue;
+        }
+        if shared.config.coalition_audio_security && peer.coalition != sender_coalition {
+            continue;
+        }
+        if let Some(info) = &peer.radio_info
+            && packet.frequencies.iter().any(|segment| {
+                can_hear(
+                    info,
+                    segment,
+                    packet.unit_id,
+                    shared.config.strict_radio_encryption,
+                )
+            })
+        {
+            targets.insert(*endpoint);
+        }
+    }
+    for endpoint in targets {
+        let _ = socket.send_to(raw, endpoint).await;
+    }
+}
+
 /// Upstream `DefaultServerSettings.Defaults` with this server's
 /// overrides. Password values and the per-process HTTP API key are
 /// sent empty (see module docs); absent keys stay absent.
@@ -670,5 +904,35 @@ fn settings_dict(shared: &Arc<Shared>) -> BTreeMap<String, String> {
         .collect();
     dict.insert("SERVER_PORT".into(), port);
     dict.insert("EXTERNAL_AWACS_MODE".into(), eam);
+    let mhz_list = |hz: &[f64]| {
+        hz.iter()
+            .map(|f| format!("{}", f / 1e6))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    dict.insert(
+        "TEST_FREQUENCIES".into(),
+        mhz_list(&shared.config.test_frequencies_hz),
+    );
+    dict.insert(
+        "GLOBAL_LOBBY_FREQUENCIES".into(),
+        mhz_list(&shared.config.global_frequencies_hz),
+    );
+    dict.insert(
+        "RETRANSMISSION_NODE_LIMIT".into(),
+        shared.config.retransmission_node_limit.to_string(),
+    );
+    dict.insert(
+        "COALITION_AUDIO_SECURITY".into(),
+        shared.config.coalition_audio_security.to_string(),
+    );
+    dict.insert(
+        "STRICT_RADIO_ENCRYPTION".into(),
+        shared.config.strict_radio_encryption.to_string(),
+    );
+    dict.insert(
+        "SPECTATORS_AUDIO_DISABLED".into(),
+        shared.config.spectators_audio_disabled.to_string(),
+    );
     dict
 }
