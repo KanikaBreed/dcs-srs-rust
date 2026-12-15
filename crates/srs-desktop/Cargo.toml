@@ -22,6 +22,10 @@ serde.workspace = true
 serde_json.workspace = true
 zeroize.workspace = true
 directories = "6.0.0"
+# System-tray icon (upstream always-on NotifyIcon with Show/Quit).
+# KSNI backend on Linux avoids AppIndicator/GTK system dependencies;
+# creation is best-effort (headless/no-host desktops simply run without).
+tray-icon = { version = "=0.28.0", default-features = false, features = ["ksni"] }
 tempfile = "3.27.0"
 rfd = "=0.17.2"
 
