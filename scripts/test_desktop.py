@@ -62,10 +62,16 @@ def verify_desktop(address, test_binary):
                    WINIT_UNIX_BACKEND="x11", XDG_SESSION_TYPE="x11")
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("WAYLAND_SOCKET", None)
-        subprocess.run([
+        completed = subprocess.run([
             "xvfb-run", "-a", "-s", "-screen 0 1400x1000x24 -nolisten tcp",
             sys.executable, str(Path(__file__).resolve()), "--inside-private-display", str(test_binary),
-        ], cwd=ROOT, env=env, check=True, timeout=45)
+        ], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=45)
+        print(completed.stdout, end="", flush=True)
+        # xvfb-run can exit 1 from its own cleanup race ("kill: No
+        # such process") after the inner smoke already passed; judge
+        # by the inner test result instead of xvfb-run's exit code.
+        if completed.returncode != 0 and "test result: ok" not in completed.stdout:
+            raise subprocess.CalledProcessError(completed.returncode, "xvfb-run desktop smoke")
         print("PASS: desktop window/controller authenticated with stock SRS; disabled-radio start, "
               "generated stock-server RX/indicator, native null capture/TX, UI-stall release, stale-input rejection, pointer cancel, "
               "tune/guard/key/off, hold cap, saved server/preset reload, offline preparation, "

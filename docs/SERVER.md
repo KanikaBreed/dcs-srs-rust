@@ -2,7 +2,7 @@
 
 `srs-server` is an optional, wire-compatible SRS server written in Rust. It is **not** required by the desktop client (which speaks to any SRS 2.4.1.0-compatible server, stock or this one). This document tracks the phased implementation; upstream behaviour references are `ServerSync.cs` / `SRSClientSession.cs` at pinned `d01f540c` in [PROTOCOL.md](PROTOCOL.md).
 
-## Running (phase A: control plane)
+## Running
 
 ```sh
 cargo run -p srs-server -- [--bind <ip>] [--port <n>] [--eam|--no-eam]
@@ -11,7 +11,7 @@ cargo run -p srs-server -- [--bind <ip>] [--port <n>] [--eam|--no-eam]
 
 Defaults match upstream server-setting defaults: bind `0.0.0.0`, port `5002`, External AWACS Mode disabled, declared version `2.4.1.0`. SRS traffic is plaintext JSON/UDP — coalition passwords are join secrets, not transport encryption. Bind loopback (`--bind 127.0.0.1`) for tests.
 
-## Phase A behaviour (control plane)
+## Control-plane behaviour (phase A)
 
 - First-message registration with upstream's minimum-version gate (`1.9.0.0`): unversioned clients are disconnected; older versions receive `VERSION_MISMATCH` (flushed before close) and are disconnected. At most 1024 registered clients.
 - `SYNC` replies carry the full roster (stored client JSON verbatim-curated like upstream), the settings dictionary (upstream defaults with this server's port/EAM overrides), and the declared version; the joining client's state is rebroadcast to everyone.
@@ -22,6 +22,10 @@ Defaults match upstream server-setting defaults: bind `0.0.0.0`, port `5002`, Ex
 
 Deliberate divergences (documented in the crate docs): gateway message types are ignored; coalition passwords and the HTTP API key are sent empty in the settings dictionary rather than broadcast to every connecting client; duplicate-guid connections register only once (their meta/radio updates no-op, as upstream).
 
+## Voice relay (phase B)
+
+UDP shares the control port number. 22-byte identity datagrams register the sender's voice endpoint (for registered clients) and are always echoed; voice packets from registered clients are forwarded verbatim to endpoints whose stored radios can hear any carried segment, with upstream's rules: test frequencies loop back to the sender, global-lobby frequencies reach everyone, gateway-flagged clients receive everything, coalition security optionally restricts by coalition, spectator/muted senders can be dropped, and packets whose retransmission count exceeds the node limit are dropped. Eligibility ports upstream `CanHearTransmission` (500 Hz match, guard frequencies, intercom unit matching, decryptable-or-not matches both forward — receiving clients render undecryptable audio as noise). Extra CLI flags: `--test-frequencies/--global-frequencies <csv MHz>`, `--retransmission-node-limit <n>`, `--coalition-security`, `--strict-encryption`, `--spectators-audio-disabled`.
+
 ## Evidence
 
-`srs-server` integration tests drive the real `srs-client` Session against it on loopback: SYNC/version, wrong-password rejection with spectator retry, Blue/Red authentication, cross-client radio observation through SYNC and live updates (frequency/guard/key fields), EAM leave/reset, disconnect removal, old-version rejection, and disabled-EAM behaviour. UDP voice relay, routing/policy parity (coalition security, LOS/distance, encryption strictness), administration, and packaging are later phases (S01 in TASKS.md).
+`srs-server` integration tests drive the real `srs-client` Session/VoiceConnection against it on loopback: SYNC/version, wrong-password rejection with spectator retry, Blue/Red authentication, cross-client radio observation through SYNC and live updates (frequency/guard/key fields), EAM leave/reset, disconnect removal, old-version rejection, disabled-EAM behaviour, voice relay to a tuned peer (cross-coalition by default), test-frequency loopback, retransmission hop-limit drops, coalition-security blocking, and untuned-peer silence. `scripts/test_rust_server.py` additionally runs the full desktop session smoke (control, voice, DCS fake-Lua phase) against the built server binary. Remaining S01 phases: routing/policy parity beyond the above (LOS/distance/encryption-strictness effects are client-side already; server-side attenuation is not implemented upstream either), load tests, administration, and packaging.

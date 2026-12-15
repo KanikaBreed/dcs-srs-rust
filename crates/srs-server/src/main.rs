@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
-//! SRS-compatible control-plane server binary (phase A: TCP only,
-//! no UDP voice relay yet — see the `srs-server` library docs).
+//! SRS-compatible server binary (TCP control plane + UDP voice
+//! relay — see the `srs-server` library docs).
 
 use std::net::IpAddr;
 use std::str::FromStr;
@@ -8,12 +8,24 @@ use std::str::FromStr;
 const USAGE: &str = "\
 Usage: srs-server [--bind <ip>] [--port <n>] [--eam] [--no-eam]
                   [--blue-password <pw>] [--red-password <pw>]
-                  [--version <srs-version>] [--help]
+                  [--version <srs-version>]
+                  [--test-frequencies <csv-mhz>] [--global-frequencies <csv-mhz>]
+                  [--retransmission-node-limit <n>] [--coalition-security]
+                  [--strict-encryption] [--spectators-audio-disabled] [--help]
 
 Defaults match upstream server-setting defaults: bind 0.0.0.0,
 port 5002, External AWACS Mode disabled, declared version 2.4.1.0.
 Run on loopback for tests; coalition passwords are join secrets,
 not transport encryption (SRS traffic is plaintext).";
+
+fn parse_mhz_list(value: &str) -> Result<Vec<f64>, Box<dyn std::error::Error>> {
+    let mut out = Vec::new();
+    for part in value.split(',') {
+        let mhz: f64 = part.trim().parse()?;
+        out.push(mhz * 1e6);
+    }
+    Ok(out)
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut config = srs_server::Config::default();
@@ -43,6 +55,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--version" => {
                 config.version = args.next().ok_or("missing value for --version")?;
             }
+            "--test-frequencies" => {
+                let value = args.next().ok_or("missing value for --test-frequencies")?;
+                config.test_frequencies_hz = parse_mhz_list(&value)?;
+            }
+            "--global-frequencies" => {
+                let value = args
+                    .next()
+                    .ok_or("missing value for --global-frequencies")?;
+                config.global_frequencies_hz = parse_mhz_list(&value)?;
+            }
+            "--retransmission-node-limit" => {
+                let value = args
+                    .next()
+                    .ok_or("missing value for --retransmission-node-limit")?;
+                config.retransmission_node_limit = value.parse()?;
+            }
+            "--coalition-security" => config.coalition_audio_security = true,
+            "--strict-encryption" => config.strict_radio_encryption = true,
+            "--spectators-audio-disabled" => config.spectators_audio_disabled = true,
             other => {
                 eprintln!("unknown argument: {other}\n{USAGE}");
                 std::process::exit(2);
@@ -54,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
     runtime.block_on(async {
         let (server, addr) = srs_server::Server::bind(config).await?;
-        eprintln!("srs-server listening on {addr} (control plane, phase A)");
+        eprintln!("srs-server listening on {addr} (TCP control + UDP voice)");
         tokio::select! {
             () = server.run() => {}
             result = tokio::signal::ctrl_c() => {
