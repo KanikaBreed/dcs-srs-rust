@@ -3,7 +3,7 @@ import { Strings } from "strings.slint";
 export { Strings }
 export struct PeerRow { name: string, coalition: int }
 export struct PolicyRow { index: int, state: int }
-export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool, retransmit: bool, transmitter: string }
+export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool, retransmit: bool, transmitter: string, channel: string }
 export struct BindingRow { slot: int, value: string, capturing: bool }
 export global Theme {
     in-out property<bool> light: false;
@@ -889,6 +889,8 @@ export component OverlayWindow inherits Window {
     callback step-volume(int, bool);
     /// Slot volume slider (slot, percent 0..=100).
     callback volume-slot-changed(int, int);
+    /// Slot preset-channel step (slot, up).
+    callback channel-step(int, bool);
     /// Slot modulation toggle AM↔FM.
     callback toggle-modulation(int);
     /// Slot simul membership / receive-only toggles.
@@ -945,7 +947,7 @@ export component OverlayWindow inherits Window {
             background: idx + 1 == root.selected ? Theme.panel : transparent;
             HorizontalLayout {
                 padding-left: 6px; padding-right: 6px; spacing: 6px;
-                Label { text: (radio.name != "" ? radio.name + " " : "" + (idx + 1) + " ") + (radio.enabled ? radio.frequency + " " + radio.mode : Strings.overlay-off) + (radio.transmitter != "" ? " · " + radio.transmitter : ""); color: radio.enabled ? Theme.text : Theme.muted; vertical-alignment: center; }
+                Label { text: (radio.name != "" ? radio.name + " " : "" + (idx + 1) + " ") + (radio.enabled ? radio.frequency + " " + radio.mode : Strings.overlay-off) + (radio.channel != "" ? " · " + radio.channel : "") + (radio.transmitter != "" ? " · " + radio.transmitter : ""); color: radio.enabled ? Theme.text : Theme.muted; vertical-alignment: center; }
                 if idx + 1 == root.selected && root.phase == 3: Label { text: Strings.overlay-tx; color: Theme.tx; font-weight: 700; vertical-alignment: center; }
                 if radio.guard != "": Label { text: "G"; color: Theme.accent; font-weight: 700; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
@@ -962,6 +964,8 @@ export component OverlayWindow inherits Window {
                     Slider { minimum: 0; maximum: 100; step: 1; value: radio.volume; min-width: 56px; accessible-label: Strings.volume;
                         changed(value) => { root.volume-slot-changed(idx + 1, round(value)); }
                     }
+                    Button { text: "CH−"; min-width: 30px; clicked => { root.channel-step(idx + 1, false); } }
+                    Button { text: "CH+"; min-width: 30px; clicked => { root.channel-step(idx + 1, true); } }
                     Button { text: "M"; min-width: 22px; clicked => { root.toggle-mute(idx + 1); } }
                     Button { text: radio.simul ? "SIM" : "S"; min-width: 26px; clicked => { root.toggle-simul(idx + 1); } }
                     Button { text: radio.rx-only ? "RXO" : "R"; min-width: 26px; clicked => { root.toggle-rx-only(idx + 1); } }

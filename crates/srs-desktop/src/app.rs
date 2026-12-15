@@ -149,6 +149,7 @@ fn rows(
     monitor: &Monitor,
     rx: &[bool; RADIO_COUNT],
     transmitters: &[String; RADIO_COUNT],
+    channels: &[String; RADIO_COUNT],
 ) -> ModelRc<RadioRow> {
     Rc::new(VecModel::from(
         radios[1..]
@@ -187,6 +188,11 @@ fn rows(
                     transmitters[index + 1].clone().into()
                 } else {
                     SharedString::default()
+                },
+                channel: if channels[index + 1].is_empty() {
+                    SharedString::default()
+                } else {
+                    channels[index + 1].clone().into()
                 },
             })
             .collect::<Vec<_>>(),
@@ -1085,6 +1091,7 @@ impl App {
             &self.radios,
             &self.monitor,
             &self.rx_active,
+            &Default::default(),
             &Default::default(),
         ));
     }
@@ -2945,11 +2952,27 @@ impl App {
             } else {
                 &no_transmitters
             };
+            // Per-row current channel labels (matched by
+            // frequency against each radio's effective preset
+            // list, like the selected-radio dropdown index).
+            let mut channel_labels: [String; RADIO_COUNT] = Default::default();
+            for (slot, radio) in self.radios.iter().enumerate().skip(1) {
+                if matches!(radio.modulation, Modulation::AM | Modulation::FM) {
+                    let channels = self.effective_channels(&radio.name);
+                    if let Some(channel) = channels.iter().find(|channel| {
+                        crate::dcs::channel_frequency_hz(channel, radio.modulation)
+                            .is_some_and(|hz| (hz - radio.frequency_hz).abs() < 1.0)
+                    }) {
+                        channel_labels[slot] = channel.name.clone();
+                    }
+                }
+            }
             overlay.set_radios(rows(
                 &self.radios,
                 &self.monitor,
                 &self.rx_active,
                 transmitters,
+                &channel_labels,
             ));
             overlay.set_presets(names(self.profiles.presets.iter().map(|p| p.name.clone())));
             if ui.get_preset_index() != self.overlay_preset_synced {
@@ -3034,6 +3057,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         &radios,
         &DEFAULT_MONITOR,
         &[false; RADIO_COUNT],
+        &Default::default(),
         &Default::default(),
     ));
     let recording_base_dir = profile_path
@@ -3414,6 +3438,23 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                     && let Some(level) = state.monitor.get(slot).copied()
                 {
                     state.edit_monitor_slot(&main, slot, value.clamp(0, 100), level.muted());
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_channel_step(move |slot, up| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    state.radio_action_on(
+                        &main,
+                        slot,
+                        if up {
+                            keyboard::RadioAction::ChannelUp
+                        } else {
+                            keyboard::RadioAction::ChannelDown
+                        },
+                    );
                 }
             });
         }
