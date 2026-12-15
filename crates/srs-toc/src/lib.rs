@@ -107,6 +107,9 @@ pub struct Status {
     pub sent_frames: u64,
     pub mixed_frames: u64,
     pub last_speaker: Option<SpeakerInfo>,
+    /// Last decoded speaker per radio (across ticks, like
+    /// `last_speaker`); drives overlay transmitter names.
+    pub radio_speakers: [Option<SpeakerInfo>; srs_client::RADIO_COUNT],
     /// Slot currently transmitting (manual or VOX), if any.
     pub transmitting_radio: Option<u8>,
     /// Active recording directory (writer running), if any.
@@ -906,6 +909,15 @@ impl Worker<'_> {
                             radio: sp.radio as u8,
                             frequency_hz: sp.frequency_hz.round().max(0.0) as u64,
                         });
+                    }
+                    for (slot, speaker) in mix.radio_speakers.iter().enumerate() {
+                        if let Some(sp) = speaker {
+                            self.stats.radio_speakers[slot] = Some(SpeakerInfo {
+                                id: *sp.speaker.as_bytes(),
+                                radio: sp.radio as u8,
+                                frequency_hz: sp.frequency_hz.round().max(0.0) as u64,
+                            });
+                        }
                     }
                     // Recording tap: consent-filter segments into the
                     // bounded writer queue (drops counted, never block).

@@ -148,6 +148,7 @@ fn rows(
     radios: &[Radio; RADIO_COUNT],
     monitor: &Monitor,
     rx: &[bool; RADIO_COUNT],
+    transmitters: &[String; RADIO_COUNT],
 ) -> ModelRc<RadioRow> {
     Rc::new(VecModel::from(
         radios[1..]
@@ -180,6 +181,13 @@ fn rows(
                 simul: radio.simul,
                 rx_only: radio.rx_only,
                 retransmit: radio.retransmit,
+                transmitter: if rx[index + 1] && !transmitters[index + 1].is_empty() {
+                    // AWACS overlay TransmitterName role: who is
+                    // being heard on this radio right now.
+                    transmitters[index + 1].clone().into()
+                } else {
+                    SharedString::default()
+                },
             })
             .collect::<Vec<_>>(),
     ))
@@ -1073,7 +1081,12 @@ impl App {
     }
 
     fn refresh_rows(&self, ui: &MainWindow) {
-        ui.set_radios(rows(&self.radios, &self.monitor, &self.rx_active));
+        ui.set_radios(rows(
+            &self.radios,
+            &self.monitor,
+            &self.rx_active,
+            &Default::default(),
+        ));
     }
     fn edit_monitor(&mut self, ui: &MainWindow, volume: i32, muted: bool) {
         self.edit_monitor_slot(ui, ui.get_selected() as usize, volume, muted);
@@ -2914,7 +2927,18 @@ impl App {
                 }
             }
             overlay.set_selected(ui.get_selected());
-            overlay.set_radios(rows(&self.radios, &self.monitor, &self.rx_active));
+            let no_transmitters: [String; RADIO_COUNT] = Default::default();
+            let transmitters = if ui.get_show_transmitter_name() {
+                &snapshot.radio_transmitters
+            } else {
+                &no_transmitters
+            };
+            overlay.set_radios(rows(
+                &self.radios,
+                &self.monitor,
+                &self.rx_active,
+                transmitters,
+            ));
             overlay.set_presets(names(self.profiles.presets.iter().map(|p| p.name.clone())));
             if ui.get_preset_index() != self.overlay_preset_synced {
                 self.overlay_preset_synced = ui.get_preset_index();
@@ -2994,7 +3018,12 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     ui.set_inputs(device_model(&inputs, default_label.clone()));
     ui.set_outputs(device_model(&outputs, default_label));
     let radios = disabled_radios();
-    ui.set_radios(rows(&radios, &DEFAULT_MONITOR, &[false; RADIO_COUNT]));
+    ui.set_radios(rows(
+        &radios,
+        &DEFAULT_MONITOR,
+        &[false; RADIO_COUNT],
+        &Default::default(),
+    ));
     let recording_base_dir = profile_path
         .as_ref()
         .and_then(|path| path.parent())

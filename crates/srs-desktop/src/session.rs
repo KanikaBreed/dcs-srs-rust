@@ -193,6 +193,10 @@ pub struct Snapshot {
     /// unless the server policy allows transmitter names and the speaker
     /// is in the current roster.
     pub transmitter: String,
+    /// Resolved roster name of the last speaker per radio slot
+    /// (empty unless the server policy allows transmitter names);
+    /// drives the overlay's per-radio transmitter labels.
+    pub radio_transmitters: [String; RADIO_COUNT],
     /// A valid DCS Lua radio-state datagram arrived within the
     /// freshness window.
     pub dcs_linked: bool,
@@ -223,6 +227,7 @@ impl Default for Snapshot {
             retry_attempt: 0,
             monitor: DEFAULT_MONITOR,
             transmitter: String::new(),
+            radio_transmitters: Default::default(),
             dcs_linked: false,
             dcs_selected: None,
             dcs_suggestion: None,
@@ -235,6 +240,13 @@ impl Default for Snapshot {
 /// Join the last heard speaker to the roster, gated by the server's
 /// `SHOW_TRANSMITTER_NAME` policy (default false upstream). Names arrive
 /// pre-sanitized in `SessionDetails`; unknown speakers stay anonymous.
+fn transmitter_names_visible(details: &srs_toc::observation::SessionDetails) -> bool {
+    srs_toc::observation::POLICY_KEYS
+        .iter()
+        .position(|key| *key == "SHOW_TRANSMITTER_NAME")
+        .is_some_and(|index| details.policy[index] == Some(true))
+}
+
 fn resolve_transmitter(
     details: &srs_toc::observation::SessionDetails,
     status: &srs_toc::Status,
@@ -242,11 +254,7 @@ fn resolve_transmitter(
     let Some(speaker) = status.last_speaker else {
         return String::new();
     };
-    let show = srs_toc::observation::POLICY_KEYS
-        .iter()
-        .position(|key| *key == "SHOW_TRANSMITTER_NAME")
-        .is_some_and(|index| details.policy[index] == Some(true));
-    if !show {
+    if !transmitter_names_visible(details) {
         return String::new();
     }
     let id = String::from_utf8_lossy(&speaker.id).into_owned();
@@ -259,6 +267,28 @@ fn resolve_transmitter(
         speaker.radio,
         speaker.frequency_hz as f64 / 1e6
     )
+}
+
+/// Roster name of the last speaker on each radio (empty entries
+/// when the policy hides names, the slot never received, or the
+/// speaker left the roster).
+fn resolve_radio_transmitters(
+    details: &srs_toc::observation::SessionDetails,
+    status: &srs_toc::Status,
+) -> [String; RADIO_COUNT] {
+    let mut names: [String; RADIO_COUNT] = Default::default();
+    if !transmitter_names_visible(details) {
+        return names;
+    }
+    for (slot, speaker) in status.radio_speakers.iter().enumerate() {
+        if let Some(speaker) = speaker {
+            let id = String::from_utf8_lossy(&speaker.id).into_owned();
+            if let Some(peer) = details.clients.iter().find(|peer| peer.id == id) {
+                names[slot] = peer.name.clone();
+            }
+        }
+    }
+    names
 }
 
 pub struct Edit {
@@ -1050,6 +1080,8 @@ async fn connected(
                 snapshot.details = details.borrow().clone();
                 snapshot.radios = radios.borrow().clone();
                 snapshot.transmitter = resolve_transmitter(&snapshot.details, &snapshot.status);
+                snapshot.radio_transmitters =
+                    resolve_radio_transmitters(&snapshot.details, &snapshot.status);
                 snapshot.dcs_linked = current_dcs_linked;
                 snapshot.dcs_selected = current_dcs_selected;
                 snapshot.dcs_suggestion = current_dcs_suggestion.clone();
@@ -1432,6 +1464,26 @@ mod tests {
             resolve_transmitter(&details, &status),
             "Ground · radio 3 · 251.000 MHz"
         );
+        let mut per_radio = Status {
+            ..Status::default()
+        };
+        per_radio.radio_speakers[3] = Some(SpeakerInfo {
+            id: *b"GGGGGGGGGGGGGGGGGGGGGG",
+            radio: 3,
+            frequency_hz: 251_000_000,
+        });
+        let names = resolve_radio_transmitters(&details, &per_radio);
+        assert_eq!(names[3], "Ground", "per-radio roster name");
+        assert!(
+            names[0].is_empty() && names[2].is_empty(),
+            "silent slots empty"
+        );
+        details.policy[index] = Some(false);
+        assert!(
+            resolve_radio_transmitters(&details, &per_radio)[3].is_empty(),
+            "per-radio names follow the same policy gate"
+        );
+        details.policy[index] = Some(true);
         details.clients.clear();
         assert_eq!(
             resolve_transmitter(&details, &status),

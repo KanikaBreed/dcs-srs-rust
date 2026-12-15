@@ -350,6 +350,9 @@ pub struct Mix {
     pub last_secondary: u16,
     /// Last decoded speaker this tick, if any (concealed PLC frames excluded).
     pub last_speaker: Option<SpeakerTransmission>,
+    /// Last decoded speaker per radio this tick (upstream AWACS
+    /// overlay `TransmitterName` role); same exclusion as above.
+    pub radio_speakers: [Option<SpeakerTransmission>; RADIO_COUNT],
 }
 /// Locally generated band noise mixed under reception (upstream
 /// `RadioBackgroundNoiseEffect` role). Off by default here (upstream
@@ -1095,11 +1098,13 @@ impl VoiceConnection {
                             } else {
                                 radio.frequency_hz
                             };
-                            mix.last_speaker = Some(SpeakerTransmission {
+                            let transmission = SpeakerTransmission {
                                 speaker: stream.speaker,
                                 radio: route.radio,
                                 frequency_hz,
-                            });
+                            };
+                            mix.last_speaker = Some(transmission);
+                            mix.radio_speakers[route.radio] = Some(transmission);
                         }
                     }
                     let applied = smoothed[route.radio];
