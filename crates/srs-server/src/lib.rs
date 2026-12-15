@@ -107,12 +107,23 @@ struct ClientState {
 }
 
 struct Shared {
-    config: Config,
+    /// RwLock so the config watcher can swap settings live
+    /// (bind/port/version-of-listener are fixed at bind time;
+    /// reloaded values apply to auth/routing/settings only).
+    config: std::sync::RwLock<Config>,
     bound_port: u16,
     clients: Mutex<BTreeMap<String, ClientState>>,
     /// Voice endpoints by client guid (upstream `VoipPort`),
     /// learned from identity/voice datagrams.
     voice: Mutex<BTreeMap<String, SocketAddr>>,
+}
+
+fn config_snapshot(shared: &Arc<Shared>) -> Config {
+    shared
+        .config
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 pub struct Server {
@@ -133,13 +144,58 @@ impl Server {
                 udp,
                 shared: Arc::new(Shared {
                     bound_port: addr.port(),
-                    config,
+                    config: std::sync::RwLock::new(config),
                     clients: Mutex::new(BTreeMap::new()),
                     voice: Mutex::new(BTreeMap::new()),
                 }),
             },
             addr,
         ))
+    }
+
+    /// Watch a stock-format config file for changes (mtime+size
+    /// poles every 2 s): on change, re-parse onto the current
+    /// config, swap it in, and rebroadcast the settings dict
+    /// (upstream `HandleServerSettingsMessage` role). Parse
+    /// failures keep the previous config and are reported on
+    /// stderr. Bind/port of the live listeners never change.
+    pub fn watch_config(&self, path: std::path::PathBuf) {
+        let shared = self.shared.clone();
+        tokio::spawn(async move {
+            fn signature(path: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
+                let meta = std::fs::metadata(path).ok()?;
+                Some((meta.len(), meta.modified().ok()?))
+            }
+            let mut last = signature(&path);
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let Some(sig) = signature(&path) else {
+                    continue;
+                };
+                if Some(sig) == last {
+                    continue;
+                }
+                last = Some(sig);
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                match parse_config_str(&text, config_snapshot(&shared)) {
+                    Ok(new_config) => {
+                        *shared
+                            .config
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = new_config;
+                        eprintln!("srs-server: reloaded config from {}", path.display());
+                        let mut settings = outgoing(&shared, MessageType::SERVER_SETTINGS);
+                        settings.server_settings = Some(settings_dict(&shared));
+                        broadcast(&shared, &settings, None).await;
+                    }
+                    Err(error) => {
+                        eprintln!("srs-server: config reload ignored ({error})");
+                    }
+                }
+            }
+        });
     }
 
     pub async fn run(self) {
@@ -263,7 +319,13 @@ async fn broadcast(shared: &Arc<Shared>, message: &ControlMessage, except: Optio
 /// Fresh outgoing envelope with this server's declared version
 /// (upstream stamps `Version` on every encode).
 fn outgoing(shared: &Arc<Shared>, message_type: MessageType) -> ControlMessage {
-    ControlMessage::new(message_type, shared.config.version.clone())
+    let version = shared
+        .config
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .version
+        .clone();
+    ControlMessage::new(message_type, version)
 }
 
 fn send_conn(conn: &Conn, message: &ControlMessage) {
@@ -360,10 +422,7 @@ async fn register(
         return Ok(true);
     };
     if parts < version_parts(MINIMUM_VERSION).unwrap_or([0; 4]) {
-        send_conn(
-            conn,
-            &ControlMessage::new(MessageType::VERSION_MISMATCH, shared.config.version.clone()),
-        );
+        send_conn(conn, &outgoing(shared, MessageType::VERSION_MISMATCH));
         return Ok(false);
     }
     let mut clients = shared.clients.lock().await;
@@ -605,15 +664,15 @@ async fn handle_eam_password(
     msg_client: &Map<String, Value>,
     msg_guid: Option<&str>,
 ) {
+    let config = config_snapshot(shared);
     let mut coalition = 0;
-    if shared.config.eam_enabled
+    if config.eam_enabled
         && let Some(password) = &message.external_awacs_mode_password
         && !password.trim().is_empty()
     {
-        if password == &shared.config.blue_password && !shared.config.blue_password.is_empty() {
+        if password == &config.blue_password && !config.blue_password.is_empty() {
             coalition = 2;
-        } else if password == &shared.config.red_password && !shared.config.red_password.is_empty()
-        {
+        } else if password == &config.red_password && !config.red_password.is_empty() {
             coalition = 1;
         }
     }
@@ -778,13 +837,14 @@ async fn route_voice_packet(
     if !gateway_client {
         shared.voice.lock().await.insert(guid.clone(), from);
     }
-    if (sender_coalition == 0 && shared.config.spectators_audio_disabled) || muted {
+    let config = config_snapshot(shared);
+    if (sender_coalition == 0 && config.spectators_audio_disabled) || muted {
         return;
     }
     let Ok(packet) = VoicePacket::decode(raw) else {
         return;
     };
-    if i64::from(packet.retransmission_count) > shared.config.retransmission_node_limit {
+    if i64::from(packet.retransmission_count) > config.retransmission_node_limit {
         return;
     }
     struct Peer {
@@ -815,8 +875,7 @@ async fn route_voice_packet(
     // Test frequencies loop back to the sender.
     if let Some(endpoint) = endpoints.get(&guid)
         && packet.frequencies.iter().any(|segment| {
-            shared
-                .config
+            config
                 .test_frequencies_hz
                 .iter()
                 .any(|test| freq_close(*test, segment.hz))
@@ -829,8 +888,7 @@ async fn route_voice_packet(
             continue;
         };
         let global = packet.frequencies.iter().any(|segment| {
-            shared
-                .config
+            config
                 .global_frequencies_hz
                 .iter()
                 .any(|global| freq_close(*global, segment.hz))
@@ -839,7 +897,7 @@ async fn route_voice_packet(
             targets.insert(*endpoint);
             continue;
         }
-        if shared.config.coalition_audio_security && peer.coalition != sender_coalition {
+        if config.coalition_audio_security && peer.coalition != sender_coalition {
             continue;
         }
         if let Some(info) = &peer.radio_info
@@ -848,7 +906,7 @@ async fn route_voice_packet(
                     info,
                     segment,
                     packet.unit_id,
-                    shared.config.strict_radio_encryption,
+                    config.strict_radio_encryption,
                 )
             })
         {
@@ -952,8 +1010,9 @@ pub fn parse_config_str(text: &str, base: Config) -> Result<Config, String> {
 /// overrides. Password values and the per-process HTTP API key are
 /// sent empty (see module docs); absent keys stay absent.
 fn settings_dict(shared: &Arc<Shared>) -> BTreeMap<String, String> {
+    let config = config_snapshot(shared);
     let port = shared.bound_port.to_string();
-    let eam = shared.config.eam_enabled.to_string();
+    let eam = config.eam_enabled.to_string();
     let defaults: [(&str, &str); 36] = [
         ("CLIENT_EXPORT_ENABLED", "false"),
         ("COALITION_AUDIO_SECURITY", "false"),
@@ -998,7 +1057,7 @@ fn settings_dict(shared: &Arc<Shared>) -> BTreeMap<String, String> {
         .collect();
     // Config-file extras first (secret keys never leave the
     // server); typed fields below win over same-named entries.
-    for (key, value) in &shared.config.settings_overrides {
+    for (key, value) in &config.settings_overrides {
         if !matches!(
             key.as_str(),
             "EXTERNAL_AWACS_MODE_BLUE_PASSWORD"
@@ -1018,27 +1077,27 @@ fn settings_dict(shared: &Arc<Shared>) -> BTreeMap<String, String> {
     };
     dict.insert(
         "TEST_FREQUENCIES".into(),
-        mhz_list(&shared.config.test_frequencies_hz),
+        mhz_list(&config.test_frequencies_hz),
     );
     dict.insert(
         "GLOBAL_LOBBY_FREQUENCIES".into(),
-        mhz_list(&shared.config.global_frequencies_hz),
+        mhz_list(&config.global_frequencies_hz),
     );
     dict.insert(
         "RETRANSMISSION_NODE_LIMIT".into(),
-        shared.config.retransmission_node_limit.to_string(),
+        config.retransmission_node_limit.to_string(),
     );
     dict.insert(
         "COALITION_AUDIO_SECURITY".into(),
-        shared.config.coalition_audio_security.to_string(),
+        config.coalition_audio_security.to_string(),
     );
     dict.insert(
         "STRICT_RADIO_ENCRYPTION".into(),
-        shared.config.strict_radio_encryption.to_string(),
+        config.strict_radio_encryption.to_string(),
     );
     dict.insert(
         "SPECTATORS_AUDIO_DISABLED".into(),
-        shared.config.spectators_audio_disabled.to_string(),
+        config.spectators_audio_disabled.to_string(),
     );
     dict
 }

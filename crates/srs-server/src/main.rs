@@ -32,8 +32,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut config = srs_server::Config::default();
     // Config file first (stock server.cfg format); CLI flags then
     // override it, mirroring flag-over-file precedence.
+    let mut config_path: Option<std::path::PathBuf> = None;
     if let Some(pos) = argv.iter().position(|arg| arg == "--config") {
         let path = argv.get(pos + 1).ok_or("missing value for --config")?;
+        config_path = Some(std::path::PathBuf::from(path));
         let text = std::fs::read_to_string(path)?;
         config = srs_server::parse_config_str(&text, config)
             .map_err(|error| format!("{path}: {error}"))?;
@@ -97,6 +99,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
     runtime.block_on(async {
         let (server, addr) = srs_server::Server::bind(config).await?;
+        if let Some(path) = &config_path {
+            server.watch_config(path.clone());
+        }
         eprintln!("srs-server listening on {addr} (TCP control + UDP voice)");
         tokio::select! {
             () = server.run() => {}
