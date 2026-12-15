@@ -898,6 +898,8 @@ export component OverlayWindow inherits Window {
     in-out property<string> guard-text;
     callback apply-guard(string);
     in-out property<float> pan-value;
+    in-out property<float> volume-value;
+    callback volume-changed(int);
     callback pan-changed(int);
     in-out property<string> preset-name;
     callback save-preset(string);
@@ -987,6 +989,28 @@ export component OverlayWindow inherits Window {
                 Button { text: Strings.enc-dec; clicked => { root.tune(4); } }
                 Label { text: root.radios[root.selected - 1].key == "" ? Strings.overlay-key-off : root.radios[root.selected - 1].key; color: Theme.text; vertical-alignment: center; }
                 Button { text: Strings.enc-inc; clicked => { root.tune(5); } }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                Button { text: "−10M"; min-width: 34px; clicked => { root.tune(6); } }
+                Button { text: "−1M"; min-width: 30px; clicked => { root.tune(0); } }
+                Button { text: "−100k"; min-width: 36px; clicked => { root.tune(8); } }
+                Button { text: "−10k"; min-width: 34px; clicked => { root.tune(10); } }
+                Button { text: "−1k"; min-width: 30px; clicked => { root.tune(12); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "+1k"; min-width: 30px; clicked => { root.tune(13); } }
+                Button { text: "+10k"; min-width: 34px; clicked => { root.tune(11); } }
+                Button { text: "+100k"; min-width: 36px; clicked => { root.tune(9); } }
+                Button { text: "+1M"; min-width: 30px; clicked => { root.tune(1); } }
+                Button { text: "+10M"; min-width: 34px; clicked => { root.tune(7); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Label { text: Strings.volume; vertical-alignment: center; }
+                Slider { minimum: 0; maximum: 100; step: 1; value <=> root.volume-value; accessible-label: Strings.volume; horizontal-stretch: 1;
+                    changed(value) => { root.volume-changed(round(value)); }
+                }
+                Label { text: Strings.percent(round(root.volume-value)); vertical-alignment: center; }
             }
             HorizontalLayout {
                 spacing: 6px;
