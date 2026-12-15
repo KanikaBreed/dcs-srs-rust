@@ -343,6 +343,14 @@ async fn received_speakers_mix_and_policy_revocation_flushes_partial_playback() 
     );
     assert_eq!(speaker.radio, 1);
     assert_eq!(speaker.frequency_hz, 251_000_000);
+    let per_radio = h.status.borrow().radio_speakers[1].expect("per-radio speaker recorded");
+    assert_eq!(per_radio.id, speaker.id);
+    assert_eq!(per_radio.radio, 1);
+    assert_eq!(per_radio.frequency_hz, 251_000_000);
+    assert!(
+        h.status.borrow().radio_speakers[2].is_none(),
+        "silent radios stay empty"
+    );
     let mut pcm = [0f32; 480];
     h.output.process(&mut pcm, Instant::now().into_std());
     assert!(pcm.iter().any(|n| n.abs() > 0.05));

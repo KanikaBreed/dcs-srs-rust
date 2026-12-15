@@ -3,7 +3,7 @@ import { Strings } from "strings.slint";
 export { Strings }
 export struct PeerRow { name: string, coalition: int }
 export struct PolicyRow { index: int, state: int }
-export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool, retransmit: bool }
+export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool, retransmit: bool, transmitter: string }
 export struct BindingRow { slot: int, value: string, capturing: bool }
 export global Theme {
     in-out property<bool> light: false;
@@ -941,7 +941,7 @@ export component OverlayWindow inherits Window {
             background: idx + 1 == root.selected ? Theme.panel : transparent;
             HorizontalLayout {
                 padding-left: 6px; padding-right: 6px; spacing: 6px;
-                Label { text: (radio.name != "" ? radio.name + " " : "" + (idx + 1) + " ") + (radio.enabled ? radio.frequency + " " + radio.mode : Strings.overlay-off); color: radio.enabled ? Theme.text : Theme.muted; vertical-alignment: center; }
+                Label { text: (radio.name != "" ? radio.name + " " : "" + (idx + 1) + " ") + (radio.enabled ? radio.frequency + " " + radio.mode : Strings.overlay-off) + (radio.transmitter != "" ? " · " + radio.transmitter : ""); color: radio.enabled ? Theme.text : Theme.muted; vertical-alignment: center; }
                 if idx + 1 == root.selected && root.phase == 3: Label { text: Strings.overlay-tx; color: Theme.tx; font-weight: 700; vertical-alignment: center; }
                 if radio.guard != "": Label { text: "G"; color: Theme.accent; font-weight: 700; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
