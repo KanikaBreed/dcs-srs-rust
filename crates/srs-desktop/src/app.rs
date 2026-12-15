@@ -59,6 +59,9 @@ struct App {
     dcs_control: i32,
     always_transponder_overlay: bool,
     start_minimised_applied: bool,
+    /// System-tray icon (upstream always-on `NotifyIcon`); `None`
+    /// when the desktop has no tray host. Events are polled in tick.
+    tray: Option<crate::tray::Tray>,
     control_forces_sent: (bool, bool, bool, bool, bool),
     /// Latest server preset channels mirrored from session
     /// details, plus the overlay channel-combo sync guards
@@ -715,6 +718,7 @@ impl App {
             havequick_tone_volume: Self::gain_percent(ui.get_tone_havequick_volume()),
             play_connection_sounds: ui.get_play_connection_sounds(),
             start_minimised: ui.get_start_minimised(),
+            minimise_to_tray: ui.get_minimise_to_tray(),
             instructor_mode_enabled: ui.get_instructor_mode_enabled(),
             bindings: self.bindings,
             tone_effects: self.tones(ui).bits(),
@@ -1563,6 +1567,48 @@ impl App {
         ui.set_ready(false);
         ui.set_phase(5);
     }
+    /// Shared quit path for the window close button and the tray
+    /// Quit item (upstream tray Quit closes the main window).
+    /// Returns false only while a profile transfer is running.
+    fn request_quit(&mut self, ui: &MainWindow) -> bool {
+        self.stop_diagnostic();
+        self.stop_background(ui);
+        self.disconnect(ui);
+        if self.transfer != 0 {
+            ui.set_storage_status(9);
+            return false;
+        }
+        true
+    }
+    /// Tray Show (upstream: Show + WindowState Normal).
+    fn show_main_window(&self, ui: &MainWindow) {
+        ui.window().set_minimized(false);
+        let _ = ui.show();
+    }
+    /// Drains pending tray/menu events (bounded) into window
+    /// actions. Quit leaves the event loop after the shared
+    /// close-path cleanup succeeds.
+    fn poll_tray(&mut self, ui: &MainWindow) {
+        let Some(tray) = &self.tray else { return };
+        let mut actions = Vec::new();
+        for _ in 0..16 {
+            match tray.poll() {
+                Some(action) => actions.push(action),
+                None => break,
+            }
+        }
+        for action in actions {
+            match action {
+                crate::tray::TrayAction::Show => self.show_main_window(ui),
+                crate::tray::TrayAction::Quit => {
+                    if self.request_quit(ui) {
+                        let _ = slint::quit_event_loop();
+                    }
+                    break;
+                }
+            }
+        }
+    }
     /// DCS auto-connect suggestion edge (upstream
     /// `DCSAutoConnectHandler` → `MainWindowViewModel` semantics):
     /// disconnected fills the server field and connects when
@@ -2371,6 +2417,7 @@ impl App {
                     ui.set_tone_havequick_volume(f32::from(prefs.havequick_tone_volume));
                     ui.set_play_connection_sounds(prefs.play_connection_sounds);
                     ui.set_start_minimised(prefs.start_minimised);
+                    ui.set_minimise_to_tray(prefs.minimise_to_tray);
                     if prefs.start_minimised && !self.start_minimised_applied {
                         self.start_minimised_applied = true;
                         ui.window().set_minimized(true);
@@ -2480,6 +2527,13 @@ impl App {
         self.main_position = Some((position.x, position.y));
         let size = ui.window().size();
         self.main_size = Some((size.width, size.height));
+        self.poll_tray(ui);
+        // Minimise-to-tray (upstream OnStateChanged Hide): with the
+        // preference on, a minimised main window hides instead of
+        // leaving a taskbar button; the tray icon restores it.
+        if ui.get_minimise_to_tray() && ui.window().is_visible() && ui.window().is_minimized() {
+            let _ = ui.hide();
+        }
         let now = Instant::now();
         self.ptt.tick(now);
         let background = self.poll_background(ui);
@@ -2881,6 +2935,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         dcs_control: 0,
         always_transponder_overlay: false,
         start_minimised_applied: false,
+        tray: crate::tray::Tray::new(),
         control_forces_sent: (false, false, true, false, false),
         server_presets: Vec::new(),
         preset_selection: 2,
@@ -3485,18 +3540,17 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     let state = app.clone();
     let weak = ui.as_weak();
     ui.window().on_close_requested(move || {
+        let mut quit = true;
         if let Some(window) = weak.upgrade()
             && let Ok(mut state) = state.try_borrow_mut()
         {
-            state.stop_diagnostic();
-            state.stop_background(&window);
-            state.disconnect(&window);
-            if state.transfer != 0 {
-                window.set_storage_status(9);
-                return slint::CloseRequestResponse::KeepWindowShown;
-            }
+            quit = state.request_quit(&window);
         }
-        slint::CloseRequestResponse::HideWindow
+        if quit {
+            slint::CloseRequestResponse::HideWindow
+        } else {
+            slint::CloseRequestResponse::KeepWindowShown
+        }
     });
     let timer = Timer::default();
     let state = app.clone();
