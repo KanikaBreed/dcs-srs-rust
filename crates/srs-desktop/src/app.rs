@@ -1886,7 +1886,8 @@ impl App {
     /// (replacing any profile with the same name).
     fn save_binding_profile(&mut self, ui: &MainWindow) -> Result<(), Problem> {
         let name = ui.get_input_profile_name().to_string();
-        let profile = profiles::BindingProfile::new(&name, &self.controls(ui))?;
+        let mut profile = profiles::BindingProfile::new(&name, &self.controls(ui))?;
+        profile.capture_radios(&self.radios, &self.monitor)?;
         let mut data = self.profiles.clone();
         match data
             .binding_profiles
@@ -1959,6 +1960,23 @@ impl App {
         ui.set_bindings(binding_model(&self.bindings, self.capturing));
         if profile.settings.is_some() {
             self.apply_profile_settings(ui, &prefs);
+        }
+        if let Some(radios) = profile.profile_radios() {
+            // Radios (and receive levels) ride the preset path
+            // with its policy validation; the selection stays.
+            // A policy rejection leaves radios unchanged but does
+            // not undo the binding/settings apply above.
+            if self
+                .apply_edit(
+                    ui,
+                    RadioEdit::Replace(Box::new(radios)),
+                    None,
+                    profile.profile_monitor(),
+                )
+                .is_err()
+            {
+                ui.set_problem(Problem::Profile as i32);
+            }
         }
         ui.set_controls_saved(self.controls(ui) == self.profiles.preferences);
     }
