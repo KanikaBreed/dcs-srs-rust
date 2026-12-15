@@ -4569,6 +4569,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "srs-server"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "srs-client",
+ "srs-protocol",
+ "tokio",
+]
+
+[[package]]
 name = "srs-toc"
 version = "0.1.0"
 dependencies = [
