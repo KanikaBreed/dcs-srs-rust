@@ -4244,6 +4244,13 @@ mod tests {
                     // window for the same reason.
                     at = Instant::now();
                     ui.invoke_focus_talk();
+                    // Release first, like step 34: a bare press after
+                    // the step-34 press reads as a key repeat and is
+                    // ignored, which would never retake TX.
+                    ui.window()
+                        .dispatch_event(slint::platform::WindowEvent::KeyReleased {
+                            text: " ".into(),
+                        });
                     ui.window()
                         .dispatch_event(slint::platform::WindowEvent::KeyPressed {
                             text: " ".into(),
