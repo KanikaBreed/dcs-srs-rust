@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use std::str::FromStr;
 
 const USAGE: &str = "\
-Usage: srs-server [--bind <ip>] [--port <n>] [--eam] [--no-eam]
+Usage: srs-server [--config <server.cfg>] [--bind <ip>] [--port <n>] [--eam] [--no-eam]
                   [--blue-password <pw>] [--red-password <pw>]
                   [--version <srs-version>]
                   [--test-frequencies <csv-mhz>] [--global-frequencies <csv-mhz>]
@@ -28,10 +28,22 @@ fn parse_mhz_list(value: &str) -> Result<Vec<f64>, Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
     let mut config = srs_server::Config::default();
-    let mut args = std::env::args().skip(1).peekable();
+    // Config file first (stock server.cfg format); CLI flags then
+    // override it, mirroring flag-over-file precedence.
+    if let Some(pos) = argv.iter().position(|arg| arg == "--config") {
+        let path = argv.get(pos + 1).ok_or("missing value for --config")?;
+        let text = std::fs::read_to_string(path)?;
+        config = srs_server::parse_config_str(&text, config)
+            .map_err(|error| format!("{path}: {error}"))?;
+    }
+    let mut args = argv.into_iter().peekable();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--config" => {
+                args.next();
+            }
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return Ok(());
