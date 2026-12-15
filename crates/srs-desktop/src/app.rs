@@ -150,6 +150,7 @@ fn rows(
     rx: &[bool; RADIO_COUNT],
     transmitters: &[String; RADIO_COUNT],
     channels: &[String; RADIO_COUNT],
+    instructor_slot: i32,
 ) -> ModelRc<RadioRow> {
     Rc::new(VecModel::from(
         radios[1..]
@@ -194,6 +195,7 @@ fn rows(
                 } else {
                     channels[index + 1].clone().into()
                 },
+                instructor: instructor_slot == (index + 1) as i32,
             })
             .collect::<Vec<_>>(),
     ))
@@ -1093,6 +1095,9 @@ impl App {
             &self.rx_active,
             &Default::default(),
             &Default::default(),
+            self.instructor_active
+                .as_ref()
+                .map_or(-1, |(slot, _)| *slot as i32),
         ));
     }
     fn edit_monitor(&mut self, ui: &MainWindow, volume: i32, muted: bool) {
@@ -2973,6 +2978,9 @@ impl App {
                 &self.rx_active,
                 transmitters,
                 &channel_labels,
+                self.instructor_active
+                    .as_ref()
+                    .map_or(-1, |(slot, _)| *slot as i32),
             ));
             overlay.set_presets(names(self.profiles.presets.iter().map(|p| p.name.clone())));
             if ui.get_preset_index() != self.overlay_preset_synced {
@@ -3059,6 +3067,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         &[false; RADIO_COUNT],
         &Default::default(),
         &Default::default(),
+        -1,
     ));
     let recording_base_dir = profile_path
         .as_ref()
