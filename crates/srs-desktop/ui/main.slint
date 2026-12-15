@@ -90,6 +90,7 @@ export component MainWindow inherits Window {
     in property<int> ptt-key: 8;
     in-out property<int> ptt-start-delay: 0;
     in-out property<int> ptt-release-delay: 0;
+    in-out property<int> idle-timeout-index: 4;
     in property<bool> controls-saved: true;
     in-out property<int> background-mode;
     in-out property<int> background-key: 7;
@@ -669,6 +670,10 @@ export component MainWindow inherits Window {
                 CheckBox { text: Strings.play-connection-sounds; checked <=> root.play-connection-sounds; toggled => { root.tone-action(); } }
                 CheckBox { text: Strings.start-minimised; checked <=> root.start-minimised; enabled: !root.busy; }
                 CheckBox { text: Strings.minimise-to-tray; checked <=> root.minimise-to-tray; enabled: !root.busy; }
+                HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.idle-timeout; vertical-alignment: center; }
+                    ComboBox { model: [Strings.idle-30s, Strings.idle-1m, Strings.idle-2m, Strings.idle-5m, Strings.idle-10m, Strings.idle-30m, Strings.idle-1h]; current-index <=> root.idle-timeout-index; accessible-label: Strings.idle-timeout; enabled: !root.busy; }
+                }
                 if root.tone-nato: HorizontalLayout { spacing: 12px;
                     Label { text: Strings.tone-nato-volume; vertical-alignment: center; }
                     Slider { minimum: 0; maximum: 200; step: 1; value <=> root.tone-nato-volume; accessible-label: Strings.tone-nato-volume;

@@ -1028,3 +1028,32 @@ async fn rejected_complete_presets_leave_every_radio_and_tcp_stream_unchanged() 
     }
     assert_eq!(session.state(), State::Authenticated(Coalition::Blue));
 }
+
+#[tokio::test]
+async fn idle_timeout_disconnects_when_sends_stall() {
+    // Upstream IdleTimeOut: no control send within the timeout
+    // disconnects. The fake server syncs then stays silent with the
+    // socket held open, so the client's only send stamp is SYNC;
+    // a 250 ms timeout must fire in the drive loop long before the
+    // 60 s refresh.
+    let (listener, address) = listener().await;
+    let server = tokio::spawn(async move {
+        let mut peer = accept(listener).await;
+        let mut line = String::new();
+        let _ = timeout(Duration::from_secs(3), peer.read_line(&mut line)).await;
+    });
+    let mut client = Session::connect(
+        address,
+        identity(),
+        Options {
+            idle_timeout: Duration::from_millis(250),
+            ..options()
+        },
+    )
+    .await
+    .unwrap();
+    let result = timeout(Duration::from_secs(3), client.next_event()).await;
+    assert_eq!(result.unwrap(), Err(Error::Disconnected));
+    assert_eq!(client.state(), State::Disconnected);
+    server.await.unwrap();
+}

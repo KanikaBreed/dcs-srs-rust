@@ -1,4 +1,7 @@
-use std::{net::SocketAddr, time::Duration};
+use std::{
+    net::SocketAddr,
+    time::{Duration, Instant},
+};
 
 use srs_protocol::control::{ControlDecoder, ControlMessage};
 use tokio::{
@@ -17,6 +20,9 @@ pub(crate) struct Transport {
     start: usize,
     end: usize,
     write_timeout: Duration,
+    /// Last outbound-write stamp (upstream `_lastSent`, stamped
+    /// before every write attempt, including failed ones).
+    last_sent: Instant,
     alive: watch::Sender<bool>,
 }
 
@@ -55,6 +61,7 @@ impl Transport {
             start: 0,
             end: 0,
             write_timeout: deadline,
+            last_sent: Instant::now(),
             alive: watch::channel(true).0,
         })
     }
@@ -63,7 +70,17 @@ impl Transport {
         self.alive.subscribe()
     }
 
+    /// When the last outbound control message was stamped
+    /// (upstream `_lastSent`).
+    pub fn last_sent(&self) -> Instant {
+        self.last_sent
+    }
+
     pub async fn send(&mut self, message: &ControlMessage) -> Result<(), Error> {
+        // Stamp before the write attempt, like upstream: a failed
+        // write still counts as activity for the idle deadline
+        // (the write error itself drives teardown anyway).
+        self.last_sent = Instant::now();
         // Zeroizing so an encoded coalition password does not linger in a
         // freed heap buffer after the write completes.
         let bytes = zeroize::Zeroizing::new(message.encode()?);

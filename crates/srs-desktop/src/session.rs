@@ -67,6 +67,10 @@ pub struct Config {
     pub recording_base_dir: String,
     /// Apply the server's EAM radio preset at login when offered.
     pub allow_server_preset: bool,
+    /// Disconnect after this many seconds without a control send
+    /// (upstream `IdleTimeOut`, default 600; the 60 s refresh send
+    /// normally keeps resetting the deadline).
+    pub idle_timeout_secs: u32,
     pub retry: bool,
     /// Listen on loopback UDP for DCS Lua Export cockpit radio state.
     pub dcs_enabled: bool,
@@ -133,6 +137,7 @@ impl Config {
             record_allow_me: false,
             recording_base_dir: String::new(),
             allow_server_preset: true,
+            idle_timeout_secs: 600,
             retry: false,
             dcs_enabled: false,
             dcs_port: srs_dcs::DCS_INCOMING_PORT,
@@ -701,7 +706,10 @@ async fn connected(
         let result = Session::connect(
             address,
             identity(config.callsign.clone(), config.record_allow_me)?,
-            Options::default(),
+            Options {
+                idle_timeout: Duration::from_secs(u64::from(config.idle_timeout_secs).min(86_400)),
+                ..Options::default()
+            },
         )
         .await;
         match result {
