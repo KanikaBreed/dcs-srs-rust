@@ -1448,6 +1448,15 @@ impl App {
             3 => Action::ToggleEncryption,
             4 => Action::EncKeyDown,
             5 => Action::EncKeyUp,
+            // AWACS-style multi-magnitude steppers (overlay).
+            6 => Action::FreqDown(10e6),
+            7 => Action::FreqUp(10e6),
+            8 => Action::FreqDown(100e3),
+            9 => Action::FreqUp(100e3),
+            10 => Action::FreqDown(10e3),
+            11 => Action::FreqUp(10e3),
+            12 => Action::FreqDown(1e3),
+            13 => Action::FreqUp(1e3),
             _ => return,
         };
         self.radio_action_on(ui, slot, action);
@@ -2927,6 +2936,9 @@ impl App {
                 }
             }
             overlay.set_selected(ui.get_selected());
+            if let Some(level) = self.monitor.get(ui.get_selected() as usize) {
+                overlay.set_volume_value(f32::from(level.percent()));
+            }
             let no_transmitters: [String; RADIO_COUNT] = Default::default();
             let transmitters = if ui.get_show_transmitter_name() {
                 &snapshot.radio_transmitters
@@ -3326,6 +3338,18 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
             overlay.on_tune_slot(move |slot, code| {
                 if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
                     state.radio_button_on(&main, slot, code);
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_volume_changed(move |value| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    let slot = main.get_selected() as usize;
+                    if let Some(level) = state.monitor.get(slot).copied() {
+                        state.edit_monitor_slot(&main, slot, value.clamp(0, 100), level.muted());
+                    }
                 }
             });
         }
