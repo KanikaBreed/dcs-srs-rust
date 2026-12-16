@@ -51,15 +51,36 @@ def main() -> None:
                        if item.get("reason") == "compiler-artifact" and item.get("executable")
                        and item["target"]["name"] == "srs_desktop")
     port = free_port()
+    http_port = free_port()
     log = ROOT / ".scratch" / "srs-server.log"
     with open(log, "wb") as log_file:
         server = subprocess.Popen(
             [str(binary), "--bind", "127.0.0.1", "--port", str(port), "--eam",
              "--blue-password", "fixture-blue", "--red-password", "fixture-red",
-             "--coalition-security"],
+             "--coalition-security",
+             "--http", "--http-bind", "127.0.0.1", "--http-port", str(http_port),
+             "--http-api-key", "fixture-admin-key",
+             "--banned-file", str(ROOT / ".scratch" / "banned.txt")],
             cwd=ROOT, stdout=log_file, stderr=subprocess.STDOUT)
         try:
             wait_connectable(port, server, log)
+            wait_connectable(http_port, server, log)
+            # HTTP administration CLI path: unauthenticated is 401,
+            # the fixture key exports the (still empty) roster.
+            def http_get(key):
+                with socket.create_connection(("127.0.0.1", http_port), timeout=5) as conn:
+                    headers = "".join(
+                        f"X-API-KEY: {value}\r\n" for value in [key] if value)
+                    conn.sendall(
+                        f"GET /clients HTTP/1.1\r\nHost: 127.0.0.1\r\n{headers}\r\n".encode())
+                    response = b""
+                    while chunk := conn.recv(4096):
+                        response += chunk
+                head, _, body = response.partition(b"\r\n\r\n")
+                return int(head.split()[1]), body.decode()
+            assert http_get(None)[0] == 401, "unauthenticated /clients must be 401"
+            status, body = http_get("fixture-admin-key")
+            assert status == 200 and '"Clients":[]' in body, body
             verify_desktop(f"127.0.0.1:{port}", test_binary)
             print("PASS: desktop smoke against Rust srs-server (control + voice relay).")
         finally:

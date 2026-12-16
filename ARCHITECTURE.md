@@ -68,7 +68,7 @@ DCS cockpit/terrain state belongs to a later adapter. A phone in TOC mode does n
 - `crates/srs-toc/`: integrated session/audio worker, input ownership, live radio commands, timed/foreground keyboard console and synthetic stock-server probe.
 - `crates/srs-input/`: owned native desktop keyboard/joystick adapters and independent freshness gate.
 - `crates/srs-desktop/`: desktop UI, localization strings, session/profile worker ownership, bounded configuration persistence and synthetic preview.
-- `crates/srs-server/`: optional SRS-compatible server (phase A: TCP control plane; see [server](docs/SERVER.md)).
+- `crates/srs-server/`: optional SRS-compatible server (control plane, UDP voice relay, stock-format config with live reload, opt-in HTTP administration; see [server](docs/SERVER.md)).
 - `scripts/test_desktop.py`: private-display/native-null GUI-session integration check.
 - `scripts/test_keyboard.py`: simulated terminal key/focus/stall/restore checks inside the stock-server namespace.
 - `scripts/test_toc_console.py`: actual console/native null-PCM check inside the stock-server namespace.

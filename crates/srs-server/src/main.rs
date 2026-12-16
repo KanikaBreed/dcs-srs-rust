@@ -11,12 +11,15 @@ Usage: srs-server [--config <server.cfg>] [--bind <ip>] [--port <n>] [--eam] [--
                   [--version <srs-version>]
                   [--test-frequencies <csv-mhz>] [--global-frequencies <csv-mhz>]
                   [--retransmission-node-limit <n>] [--coalition-security]
-                  [--strict-encryption] [--spectators-audio-disabled] [--help]
+                  [--strict-encryption] [--spectators-audio-disabled]
+                  [--http] [--http-bind <ip|localhost>] [--http-port <n>]
+                  [--http-api-key <key>] [--banned-file <path>] [--help]
 
 Defaults match upstream server-setting defaults: bind 0.0.0.0,
 port 5002, External AWACS Mode disabled, declared version 2.4.1.0.
 Run on loopback for tests; coalition passwords are join secrets,
-not transport encryption (SRS traffic is plaintext).";
+not transport encryption (SRS traffic is plaintext). The HTTP
+administration API (--http) requires --http-api-key.";
 
 fn parse_mhz_list(value: &str) -> Result<Vec<f64>, Box<dyn std::error::Error>> {
     let mut out = Vec::new();
@@ -88,6 +91,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--coalition-security" => config.coalition_audio_security = true,
             "--strict-encryption" => config.strict_radio_encryption = true,
             "--spectators-audio-disabled" => config.spectators_audio_disabled = true,
+            "--http" => config.http_enabled = true,
+            "--http-bind" => {
+                config.http_address = args.next().ok_or("missing value for --http-bind")?;
+            }
+            "--http-port" => {
+                config.http_port = args
+                    .next()
+                    .ok_or("missing value for --http-port")?
+                    .parse()?;
+            }
+            "--http-api-key" => {
+                config.http_api_key = args.next().ok_or("missing value for --http-api-key")?;
+            }
+            "--banned-file" => {
+                config.banned_file =
+                    std::path::PathBuf::from(args.next().ok_or("missing value for --banned-file")?);
+            }
             other => {
                 eprintln!("unknown argument: {other}\n{USAGE}");
                 std::process::exit(2);
@@ -103,6 +123,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             server.watch_config(path.clone());
         }
         eprintln!("srs-server listening on {addr} (TCP control + UDP voice)");
+        if let Some(http_addr) = server.http_addr() {
+            eprintln!("srs-server HTTP administration on {http_addr}");
+        }
         tokio::select! {
             () = server.run() => {}
             result = tokio::signal::ctrl_c() => {

@@ -13,6 +13,18 @@
 //! verbatim, mutated field-wise like upstream) and re-broadcast in
 //! upstream's subset shapes.
 //!
+//! Optional HTTP administration (upstream `HttpServer` at the same
+//! revision), off by default: `X-API-KEY`-authenticated
+//! `GET /clients` (the `ClientListExport` JSON shape), plus
+//! `POST /client/kick/guid|name/...` and `POST /client/ban/guid|name/...`
+//! with upstream's status codes. Bans persist as IPs in a
+//! `banned.txt` file (loaded at startup, appended on ban) and are
+//! refused at connect. Enabling HTTP requires an explicit non-empty
+//! API key (upstream auto-generates one and logs it; we refuse to
+//! invent or print a secret instead). The HTTP listener binds once
+//! at bind time (config reloads rotate the effective API key but
+//! never rebind), matching the live-reload listener rule.
+//!
 //! Deliberate limits:
 //! gateway message types are ignored; a slow client's bounded
 //! outbox (256 frames) disconnects it instead of upstream's 50 MB
@@ -20,8 +32,8 @@
 //! but an oversized (>1 MiB) frame disconnects (fail-closed here,
 //! upstream has no cap); coalition passwords are never sent in the
 //! settings dict (upstream's `ToDictionary` includes them — we send
-//! empty strings instead); no administration, persistence, UPnP,
-//! HTTP, or transmission logging.
+//! empty strings instead); no UPnP, client-export file, LotATC
+//! export, or transmission logging.
 
 use serde_json::{Map, Value, json};
 use srs_protocol::control::{ControlMessage, MAX_FRAME_BYTES, MessageType};
@@ -30,9 +42,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, watch};
 
 /// Compatibility version declared to clients (separate from the
 /// Rust package version, like upstream's `UpdaterChecker.VERSION`).
@@ -77,6 +89,25 @@ pub struct Config {
     /// clients verbatim. Secret keys (coalition passwords, HTTP
     /// API key) are never included.
     pub settings_overrides: BTreeMap<String, String>,
+    /// HTTP administration listener enabled (upstream
+    /// `HTTP_SERVER_ENABLED`, default false). Bound once at bind;
+    /// reloads never rebind it.
+    pub http_enabled: bool,
+    /// HTTP bind address as configured (upstream
+    /// `HTTP_SERVER_ADDRESS`, default `localhost` → 127.0.0.1;
+    /// other hostnames are refused at bind, IPs accepted).
+    pub http_address: String,
+    /// HTTP port (upstream `HTTP_SERVER_PORT`, default 8080;
+    /// 0 = ephemeral, see `Server::http_addr`).
+    pub http_port: u16,
+    /// HTTP `X-API-KEY` value (upstream `HTTP_SERVER_API_KEY`).
+    /// Must be non-empty when `http_enabled` (bind fails otherwise)
+    /// and is never sent in the settings dict or logged.
+    pub http_api_key: String,
+    /// Ban-list file (upstream `banned.txt` beside the server
+    /// executable; ours is this path, default `banned.txt` in the
+    /// working directory). Loaded at bind, appended on ban.
+    pub banned_file: std::path::PathBuf,
 }
 
 impl Default for Config {
@@ -95,6 +126,11 @@ impl Default for Config {
             strict_radio_encryption: false,
             spectators_audio_disabled: false,
             settings_overrides: BTreeMap::new(),
+            http_enabled: false,
+            http_address: "localhost".into(),
+            http_port: 8080,
+            http_api_key: String::new(),
+            banned_file: std::path::PathBuf::from("banned.txt"),
         }
     }
 }
@@ -102,6 +138,11 @@ impl Default for Config {
 struct ClientState {
     client: Map<String, Value>,
     outbox: mpsc::Sender<Vec<u8>>,
+    /// TCP peer address (upstream ban-by-IP source).
+    remote: SocketAddr,
+    /// Kick signal (upstream `KickClient`): setting it closes the
+    /// session's read loop, whose cleanup broadcasts the disconnect.
+    kick_tx: watch::Sender<bool>,
     last_full: Instant,
     last_meta: Instant,
 }
@@ -116,6 +157,37 @@ struct Shared {
     /// Voice endpoints by client guid (upstream `VoipPort`),
     /// learned from identity/voice datagrams.
     voice: Mutex<BTreeMap<String, SocketAddr>>,
+    /// Banned peer IPs (upstream `_bannedIps`, loaded from
+    /// `banned.txt` at bind and appended on HTTP ban).
+    banned: Mutex<HashSet<IpAddr>>,
+}
+
+/// Load the ban list (upstream `PopulateBanList`): each trimmed
+/// line that parses as an IP is banned; unparsable lines are
+/// skipped. A missing/unreadable file yields an empty list.
+fn load_bans(path: &std::path::Path) -> HashSet<IpAddr> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return HashSet::new();
+    };
+    text.lines()
+        .filter_map(|line| line.trim().parse::<IpAddr>().ok())
+        .collect()
+}
+
+/// Resolve the configured HTTP address for binding: `localhost`
+/// (upstream's default) maps to 127.0.0.1; IPs bind directly;
+/// other hostnames are refused (no DNS in the server).
+fn resolve_http_bind(address: &str) -> std::io::Result<IpAddr> {
+    let address = address.trim();
+    if address.eq_ignore_ascii_case("localhost") {
+        return Ok(IpAddr::from([127, 0, 0, 1]));
+    }
+    address.parse::<IpAddr>().map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("HTTP_SERVER_ADDRESS {address:?} is not an IP or localhost"),
+        )
+    })
 }
 
 fn config_snapshot(shared: &Arc<Shared>) -> Config {
@@ -129,6 +201,7 @@ fn config_snapshot(shared: &Arc<Shared>) -> Config {
 pub struct Server {
     listener: TcpListener,
     udp: Arc<tokio::net::UdpSocket>,
+    http_listener: Option<TcpListener>,
     shared: Arc<Shared>,
 }
 
@@ -138,19 +211,42 @@ impl Server {
         let addr = listener.local_addr()?;
         // SRS voice shares the control port number (UDP).
         let udp = Arc::new(tokio::net::UdpSocket::bind(addr).await?);
+        let http_listener = if config.http_enabled {
+            if config.http_api_key.trim().is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "HTTP administration is enabled but the API key is empty \
+                     (set HTTP_SERVER_API_KEY / --http-api-key)",
+                ));
+            }
+            let ip = resolve_http_bind(&config.http_address)?;
+            Some(TcpListener::bind((ip, config.http_port)).await?)
+        } else {
+            None
+        };
+        let banned = Mutex::new(load_bans(&config.banned_file));
         Ok((
             Self {
                 listener,
                 udp,
+                http_listener,
                 shared: Arc::new(Shared {
                     bound_port: addr.port(),
                     config: std::sync::RwLock::new(config),
                     clients: Mutex::new(BTreeMap::new()),
                     voice: Mutex::new(BTreeMap::new()),
+                    banned,
                 }),
             },
             addr,
         ))
+    }
+
+    /// Bound HTTP administration address, when HTTP is enabled.
+    pub fn http_addr(&self) -> Option<SocketAddr> {
+        self.http_listener
+            .as_ref()
+            .and_then(|listener| listener.local_addr().ok())
     }
 
     /// Watch a stock-format config file for changes (mtime+size
@@ -204,13 +300,27 @@ impl Server {
         tokio::spawn(async move {
             voice_loop(shared, udp).await;
         });
+        if let Some(http) = self.http_listener {
+            let shared = self.shared.clone();
+            tokio::spawn(async move {
+                loop {
+                    let Ok((stream, _)) = http.accept().await else {
+                        continue;
+                    };
+                    let shared = shared.clone();
+                    tokio::spawn(async move {
+                        handle_http_connection(shared, stream).await;
+                    });
+                }
+            });
+        }
         loop {
-            let Ok((stream, _)) = self.listener.accept().await else {
+            let Ok((stream, peer)) = self.listener.accept().await else {
                 continue;
             };
             let shared = self.shared.clone();
             tokio::spawn(async move {
-                let _ = handle_connection(shared, stream).await;
+                let _ = handle_connection(shared, stream, peer).await;
             });
         }
     }
@@ -222,9 +332,21 @@ struct Conn {
     /// connections, mirroring upstream's session state).
     guid: Option<String>,
     outbox: mpsc::Sender<Vec<u8>>,
+    remote: SocketAddr,
+    kick_tx: watch::Sender<bool>,
+    kick_rx: watch::Receiver<bool>,
 }
 
-async fn handle_connection(shared: Arc<Shared>, stream: TcpStream) -> std::io::Result<()> {
+async fn handle_connection(
+    shared: Arc<Shared>,
+    stream: TcpStream,
+    peer: SocketAddr,
+) -> std::io::Result<()> {
+    // Banned peers are refused before any registration traffic
+    // (upstream disconnects banned IPs at session start).
+    if shared.banned.lock().await.contains(&peer.ip()) {
+        return Ok(());
+    }
     let (mut read_half, mut write_half) = stream.into_split();
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(OUTBOX_FRAMES);
     let writer = tokio::spawn(async move {
@@ -234,24 +356,53 @@ async fn handle_connection(shared: Arc<Shared>, stream: TcpStream) -> std::io::R
             }
         }
     });
+    let (kick_tx, kick_rx) = watch::channel(false);
     let mut conn = Conn {
         guid: None,
         outbox: tx,
+        remote: peer,
+        kick_tx,
+        kick_rx,
     };
-    let mut reader = BufReader::new(&mut read_half);
-    let mut line: Vec<u8> = Vec::new();
+    // Reader task feeds complete lines over a bounded channel so the
+    // dispatch loop can also react to an administrative kick
+    // (upstream `KickClient`) while blocked waiting for input.
+    let (line_tx, mut line_rx) = mpsc::channel::<Vec<u8>>(4);
+    let reader_task = tokio::spawn(async move {
+        let mut reader = BufReader::new(&mut read_half);
+        let mut line: Vec<u8> = Vec::new();
+        loop {
+            line.clear();
+            match reader.read_until(b'\n', &mut line).await {
+                Ok(0) => break,
+                Ok(_) => {
+                    if line.len() > MAX_FRAME_BYTES + 2 {
+                        break;
+                    }
+                    if line_tx.send(line.clone()).await.is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
     loop {
-        line.clear();
-        let n = match reader.read_until(b'\n', &mut line).await {
-            Ok(n) => n,
-            Err(_) => break,
+        let line = tokio::select! {
+            biased;
+            kicked = conn.kick_rx.wait_for(|kicked| *kicked) => {
+                if kicked.is_ok() {
+                    break;
+                }
+                // Sender dropped (unreachable while this Conn holds
+                // one clone): treat as a plain disconnect.
+                break;
+            }
+            next = line_rx.recv() => match next {
+                Some(line) => line,
+                None => break,
+            },
         };
-        if n == 0 {
-            break;
-        }
-        if line.len() > MAX_FRAME_BYTES + 2 {
-            break;
-        }
         let Ok(message) = ControlMessage::decode_json(&line) else {
             // Upstream drops unparseable lines and keeps the session.
             continue;
@@ -260,6 +411,7 @@ async fn handle_connection(shared: Arc<Shared>, stream: TcpStream) -> std::io::R
             break;
         }
     }
+    reader_task.abort();
     cleanup(&shared, &conn).await;
     drop(conn);
     // Flush queued frames (e.g. VERSION_MISMATCH sent just before
@@ -283,6 +435,209 @@ async fn cleanup(shared: &Arc<Shared>, conn: &Conn) {
         message.client = Some(state.client);
         broadcast(shared, &message, None).await;
     }
+}
+
+/// Kick a registered client (upstream `KickClient`): signals its
+/// dispatch loop, whose cleanup removes it and broadcasts the
+/// disconnect. Returns false when the guid is not connected.
+async fn kick_client(shared: &Arc<Shared>, guid: &str) -> bool {
+    let clients = shared.clients.lock().await;
+    match clients.get(guid) {
+        Some(state) => {
+            let _ = state.kick_tx.send(true);
+            true
+        }
+        None => false,
+    }
+}
+
+/// First connected guid whose stored client name matches
+/// (trimmed, case-insensitive — upstream's name lookup).
+async fn find_guid_by_name(shared: &Arc<Shared>, name: &str) -> Option<String> {
+    let wanted = name.trim().to_lowercase();
+    let clients = shared.clients.lock().await;
+    clients
+        .iter()
+        .find(|(_, state)| {
+            state
+                .client
+                .get("Name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.trim().to_lowercase() == wanted)
+        })
+        .map(|(guid, _)| guid.clone())
+}
+
+/// Ban a connected client's peer IP and kick it (upstream
+/// `WriteBanIP`): the IP joins the in-memory ban set, is appended
+/// to the ban file, and the session is kicked. Unlike upstream —
+/// where a failed append skips the kick — persistence here is
+/// best-effort (logged) so the in-memory ban and kick still apply.
+/// Returns false when the guid is not connected.
+async fn ban_client(shared: &Arc<Shared>, guid: &str) -> bool {
+    let ip = {
+        let clients = shared.clients.lock().await;
+        clients.get(guid).map(|state| state.remote.ip())
+    };
+    let Some(ip) = ip else {
+        return false;
+    };
+    shared.banned.lock().await.insert(ip);
+    let path = config_snapshot(shared).banned_file;
+    let append = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| {
+            use std::io::Write as _;
+            writeln!(file, "{ip}\r")
+        });
+    if let Err(error) = append {
+        eprintln!(
+            "srs-server: could not append banned IP to {}: {error}",
+            path.display()
+        );
+    }
+    kick_client(shared, guid).await
+}
+
+const MAX_HTTP_HEAD_BYTES: usize = 16 * 1024;
+const HTTP_CLIENTS: &str = "/clients";
+const HTTP_BAN_GUID: &str = "/client/ban/guid";
+const HTTP_BAN_NAME: &str = "/client/ban/name";
+const HTTP_KICK_GUID: &str = "/client/kick/guid";
+const HTTP_KICK_NAME: &str = "/client/kick/name";
+
+fn http_reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        _ => "Internal Server Error",
+    }
+}
+
+async fn write_http_response(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: Option<&str>,
+    body: &[u8],
+) {
+    let mut head = format!(
+        "HTTP/1.1 {status} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        http_reason(status),
+        body.len()
+    );
+    if let Some(content_type) = content_type {
+        head.push_str(&format!("Content-Type: {content_type}\r\n"));
+    }
+    head.push_str("\r\n");
+    let _ = stream.write_all(head.as_bytes()).await;
+    let _ = stream.write_all(body).await;
+    let _ = stream.shutdown().await;
+}
+
+/// One bounded HTTP admin request (upstream `HttpServer`): the
+/// `X-API-KEY` header is verified before routing (401), then
+/// `GET /clients` exports the roster and the POST kick/ban routes
+/// act by guid or name (200, or 404 when nothing matches).
+async fn handle_http_connection(shared: Arc<Shared>, mut stream: TcpStream) {
+    // Read the request head (request line + headers) with a hard
+    // bound and deadline; request bodies carry no meaning on these
+    // routes and are ignored (the connection closes after reply).
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let complete = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if buf.windows(4).any(|window| window == b"\r\n\r\n") {
+                return true;
+            }
+            if buf.len() > MAX_HTTP_HEAD_BYTES {
+                return false;
+            }
+            match stream.read(&mut chunk).await {
+                Ok(0) | Err(_) => return false,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    if !complete {
+        write_http_response(&mut stream, 400, None, &[]).await;
+        return;
+    }
+    let head = String::from_utf8_lossy(&buf).into_owned();
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next().unwrap_or_default();
+    let mut parts = request_line.split_whitespace();
+    let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
+        write_http_response(&mut stream, 400, None, &[]).await;
+        return;
+    };
+    let path = target.split('?').next().unwrap_or_default();
+    let api_key = lines
+        .filter_map(|line| line.split_once(':'))
+        .find_map(|(name, value)| {
+            name.trim()
+                .eq_ignore_ascii_case("X-API-KEY")
+                .then(|| value.trim().to_owned())
+        });
+    let expected = config_snapshot(&shared).http_api_key.trim().to_owned();
+    if api_key.as_deref() != Some(expected.as_str()) {
+        write_http_response(&mut stream, 401, None, &[]).await;
+        return;
+    }
+    let (status, body, content_type) = match (method, path) {
+        ("GET", HTTP_CLIENTS) => {
+            let config = config_snapshot(&shared);
+            let clients: Vec<Value> = {
+                let clients = shared.clients.lock().await;
+                clients
+                    .values()
+                    .map(|state| Value::Object(subset_client(&state.client, true)))
+                    .collect()
+            };
+            let export = json!({
+                "Clients": clients,
+                "ServerVersion": config.version,
+            });
+            let mut body = serde_json::to_string(&export)
+                .unwrap_or_default()
+                .into_bytes();
+            body.push(b'\n');
+            (200, body, Some("application/json"))
+        }
+        ("POST", path) if path.starts_with(HTTP_BAN_GUID) => {
+            let guid = &path[HTTP_BAN_GUID.len()..];
+            let found = ban_client(&shared, guid).await;
+            (if found { 200 } else { 404 }, Vec::new(), None)
+        }
+        ("POST", path) if path.starts_with(HTTP_BAN_NAME) => {
+            let name = &path[HTTP_BAN_NAME.len()..];
+            let found = match find_guid_by_name(&shared, name).await {
+                Some(guid) => ban_client(&shared, &guid).await,
+                None => false,
+            };
+            (if found { 200 } else { 404 }, Vec::new(), None)
+        }
+        ("POST", path) if path.starts_with(HTTP_KICK_GUID) => {
+            let guid = &path[HTTP_KICK_GUID.len()..];
+            let found = kick_client(&shared, guid).await;
+            (if found { 200 } else { 404 }, Vec::new(), None)
+        }
+        ("POST", path) if path.starts_with(HTTP_KICK_NAME) => {
+            let name = &path[HTTP_KICK_NAME.len()..];
+            let found = match find_guid_by_name(&shared, name).await {
+                Some(guid) => kick_client(&shared, &guid).await,
+                None => false,
+            };
+            (if found { 200 } else { 404 }, Vec::new(), None)
+        }
+        _ => (404, Vec::new(), None),
+    };
+    write_http_response(&mut stream, status, content_type, &body).await;
 }
 
 /// Snapshot outboxes (minus `except`), then queue the encoded frame
@@ -437,6 +792,8 @@ async fn register(
         ClientState {
             client: client.clone(),
             outbox: conn.outbox.clone(),
+            remote: conn.remote,
+            kick_tx: conn.kick_tx.clone(),
             last_full: stale,
             last_meta: stale,
         },
@@ -996,6 +1353,20 @@ pub fn parse_config_str(text: &str, base: Config) -> Result<Config, String> {
             "SPECTATORS_AUDIO_DISABLED" => {
                 config.spectators_audio_disabled = parse_bool(key, value, line_no)?;
             }
+            "HTTP_SERVER_ENABLED" => {
+                config.http_enabled = parse_bool(key, value, line_no)?;
+            }
+            "HTTP_SERVER_PORT" => {
+                config.http_port = value.parse().map_err(|_| {
+                    format!("line {line_no}: HTTP_SERVER_PORT is not a port: {value:?}")
+                })?;
+            }
+            "HTTP_SERVER_ADDRESS" => {
+                config.http_address = value.to_owned();
+            }
+            "HTTP_SERVER_API_KEY" => {
+                config.http_api_key = value.to_owned();
+            }
             _ => {
                 config
                     .settings_overrides
@@ -1099,5 +1470,11 @@ fn settings_dict(shared: &Arc<Shared>) -> BTreeMap<String, String> {
         "SPECTATORS_AUDIO_DISABLED".into(),
         config.spectators_audio_disabled.to_string(),
     );
+    dict.insert(
+        "HTTP_SERVER_ENABLED".into(),
+        config.http_enabled.to_string(),
+    );
+    dict.insert("HTTP_SERVER_PORT".into(), config.http_port.to_string());
+    dict.insert("HTTP_SERVER_ADDRESS".into(), config.http_address.clone());
     dict
 }
