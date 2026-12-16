@@ -16,6 +16,9 @@ srs-device = { path = "../srs-device" }
 srs-protocol = { path = "../srs-protocol" }
 serde_json.workspace = true
 zeroize.workspace = true
+# RNNoise-based microphone denoise (BSD-3-Clause; library only, no
+# bin/train features). Runs on the worker thread at 48 kHz internally.
+nnnoiseless = { version = "0.5.2", default-features = false }
 tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
 
 [dev-dependencies]
