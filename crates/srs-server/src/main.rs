@@ -57,6 +57,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("{USAGE}");
                 return Ok(());
             }
+            "-V" => {
+                // Binary version (distinct from --version's declared
+                // SRS compatibility version).
+                println!("srs-server {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
             "--bind" => {
                 let value = args.next().ok_or("missing value for --bind")?;
                 config.bind = IpAddr::from_str(&value)?;
