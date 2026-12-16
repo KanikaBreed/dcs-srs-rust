@@ -1,6 +1,15 @@
 # Release and update policy
 
-There are no application releases or updater yet. Repository initialization is not a release. Publish releases or submit to an app store only when requested by a maintainer.
+There is no updater yet, and no application release has been published. Repository initialization is not a release. Publish releases or submit to an app store only when requested by a maintainer.
+
+## Release artifacts workflow
+
+`.github/workflows/release.yml` builds unsigned release archives from the committed lockfile on macOS, Windows, and Linux:
+
+- **Manual dispatch** (`workflow_dispatch`): builds `srs-server` + `srs-desktop` (`cargo build --locked --release`), packages them with `LICENSE`, `NOTICE.md`, and the `licenses/` texts via `scripts/package_release.py` into deterministic `dcs-srs-rust-<version>-<target>.tar.gz` (zip on Windows) archives with `.sha256` sidecars (`sha256sum -c` compatible), and uploads them as workflow artifacts. The version is the workspace version with a `-dev.<short-sha>` suffix.
+- **Tag push** (`v*`): same archives (plain version), additionally attached to a GitHub release created for the tag with generated notes. Tagging is the maintainer's publish decision; deleting a tag does not delete a published release.
+
+Artifacts are unsigned and there is no installer, auto-update, or store pipeline yet (see the future checklist below). Verify a download with `sha256sum -c <archive>.sha256` before running it. Archive contents are deterministic (pinned entry timestamps), so identical inputs produce identical archives.
 
 ## Future release checklist
 
@@ -12,7 +21,7 @@ There are no application releases or updater yet. Repository initialization is n
 6. Check artifact hashes, executable version reporting, installation, rollback, and configuration preservation.
 7. Publish accurate notes and source references; update README and tasks.
 
-Use semantic versions for application releases. Keep prereleases clearly labeled. Platform packages, update signatures, a release workflow, a store pipeline, and a task-archive script are future work, not assumed infrastructure.
+Use semantic versions for application releases. Keep prereleases clearly labeled. Update signatures, installers, a store pipeline, and a task-archive script are future work, not assumed infrastructure.
 
 ## Platform distribution
 
