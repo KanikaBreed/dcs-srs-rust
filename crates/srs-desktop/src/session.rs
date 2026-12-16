@@ -59,6 +59,9 @@ pub struct Config {
     pub recording_disallowed_tone: bool,
     pub recording_mixdown: bool,
     pub recording_opus: bool,
+    /// MP3 recording format (schema v55); wins over `recording_opus`
+    /// if a hand-edited profile sets both.
+    pub recording_mp3: bool,
     pub recording_bitrate_kbps: u16,
     pub recording_per_speaker: bool,
     /// Advertise recording consent for our own transmissions.
@@ -132,6 +135,7 @@ impl Config {
             recording_disallowed_tone: false,
             recording_mixdown: false,
             recording_opus: false,
+            recording_mp3: false,
             recording_bitrate_kbps: srs_toc::RECORDING_BITRATE_DEFAULT_KBPS,
             recording_per_speaker: false,
             record_allow_me: false,
@@ -339,7 +343,9 @@ impl Handle {
             enabled: config.recording_enabled,
             disallowed_tone: config.recording_disallowed_tone,
             mixdown: config.recording_mixdown,
-            format: if config.recording_opus {
+            format: if config.recording_mp3 {
+                srs_toc::RecordingFormat::Mp3
+            } else if config.recording_opus {
                 srs_toc::RecordingFormat::Opus
             } else {
                 srs_toc::RecordingFormat::Wav

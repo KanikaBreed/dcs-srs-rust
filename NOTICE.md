@@ -22,6 +22,8 @@ Source revision: `d01f540ce5e363e9ac841775c8f7e2253138cd81`. Relevant source fil
 
 Microphone spectral denoise in `crates/srs-toc` uses `nnnoiseless` 0.5.2 (BSD-3-Clause), a pure-Rust port of Xiph's RNNoise, with the library-only feature set (no bin/train components); see its crate distribution for the full license text. The 16 kHz-to-48 kHz upsample/decimate glue around it is original code in `srs-toc`.
 
+MP3 recording in `crates/srs-toc` uses `sori-mp3-enc` 0.3.0 (GPL-3.0-only — the same license as this project; its `sori-mp3-core` 0.1.1 dependency is MIT OR Apache-2.0), a pure-Rust MPEG Layer III encoder selected after qualification against `shine-rs` (LGPL-2.0; rejected on measured quality) and `rump3` (MIT; measured equal quality but first published 2026-12-15 and not adopted sight-unseen). The streaming push/drain glue, bitrate snapping, and gapless-tag overwrite in the recording writer are original code. See each crate's distribution for its full license text; preserve these notices in distributions.
+
 Per-radio receive volume/mute, RX telemetry and preset-v2 migration are new code. Upstream `Common/Audio/Utility/VolumeConversionHelper.cs`, `Common/Audio/Providers/RadioMixingProvider.cs` and desktop `UDPClientAudioProcessor.cs` at the pinned revision were inspected for local gain/routing behavior. Their effects, stereo mixer and receive-priority sorter are not copied. The intentional exact-zero mute and existing first-match receive order are described in `docs/RECEIVE.md`.
 
 For future source-derived additions, retain original copyright/license notices and record exact files/revisions and modifications here and near the code. Review separately licensed assets before copying them.

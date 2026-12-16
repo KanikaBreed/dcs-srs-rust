@@ -344,6 +344,10 @@ pub struct Preferences {
     pub recording_mixdown: bool,
     /// Container format: false = WAV, true = Ogg/Opus recordings.
     pub recording_opus: bool,
+    /// MP3 recording format selected (schema v55; mutually
+    /// exclusive with `recording_opus` in the UI, MP3 wins if a
+    /// hand-edited file sets both).
+    pub recording_mp3: bool,
     /// Opus recording bitrate in kbit/s (16..=256).
     pub recording_bitrate_kbps: u16,
     /// Separate recording file per speaker (ignored in mixdown).
@@ -686,6 +690,7 @@ impl Default for Preferences {
             ambient_volume: 100,
             recording_mixdown: false,
             recording_opus: false,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -703,7 +708,7 @@ pub struct Data {
 impl Default for Data {
     fn default() -> Self {
         Self {
-            version: 54,
+            version: 55,
             servers: vec![],
             presets: vec![],
             preferences: Preferences::default(),
@@ -849,7 +854,7 @@ impl Data {
             let mut seen = std::collections::HashSet::new();
             names.into_iter().all(|name| seen.insert(name))
         }
-        self.version == 54
+        self.version == 55
             && self.preferences.ambient_volume <= 100
             && self.preferences.effects_amount <= 100
             && self.preferences.ptt_key <= 12
@@ -1796,6 +1801,7 @@ impl From<LegacyV12Preferences> for Preferences {
             ambient_volume: 100,
             recording_mixdown: false,
             recording_opus: false,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -1905,6 +1911,7 @@ impl From<LegacyV13Preferences> for Preferences {
             ambient_volume: 100,
             recording_mixdown: false,
             recording_opus: false,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -2015,6 +2022,7 @@ impl From<LegacyV14Preferences> for Preferences {
             ambient_volume: 100,
             recording_mixdown: false,
             recording_opus: false,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -2128,6 +2136,7 @@ impl From<LegacyV15Preferences> for Preferences {
             ambient_volume: 100,
             recording_mixdown: false,
             recording_opus: false,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -2243,6 +2252,7 @@ impl From<LegacyV16Preferences> for Preferences {
             ambient_volume: 100,
             recording_mixdown: false,
             recording_opus: false,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -2361,6 +2371,7 @@ impl From<LegacyV17Preferences> for Preferences {
             ambient_volume: 100,
             recording_mixdown: false,
             recording_opus: false,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -2482,6 +2493,7 @@ impl From<LegacyV18Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: false,
             recording_opus: false,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -2604,6 +2616,7 @@ impl From<LegacyV19Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: false,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -2727,6 +2740,7 @@ impl From<LegacyV20Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -2850,6 +2864,7 @@ impl From<LegacyV21Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -2973,6 +2988,7 @@ impl From<LegacyV22Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: 64,
             recording_per_speaker: false,
         }
@@ -3097,6 +3113,7 @@ impl From<LegacyV23Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: false,
         }
@@ -3222,6 +3239,7 @@ impl From<LegacyV24Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -3348,6 +3366,7 @@ impl From<LegacyV25Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -3475,6 +3494,7 @@ impl From<LegacyV26Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -3603,6 +3623,7 @@ impl From<LegacyV27Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -3732,6 +3753,7 @@ impl From<LegacyV28Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -3863,6 +3885,7 @@ impl From<LegacyV29Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -3996,6 +4019,7 @@ impl From<LegacyV30Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -4131,6 +4155,7 @@ impl From<LegacyV31Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -4270,6 +4295,7 @@ impl From<LegacyV32Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -4410,6 +4436,7 @@ impl From<LegacyV33Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -4550,6 +4577,7 @@ impl From<LegacyV34Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -4691,6 +4719,7 @@ impl From<LegacyV35Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -4834,6 +4863,7 @@ impl From<LegacyV36Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -4978,6 +5008,7 @@ impl From<LegacyV37Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -5124,6 +5155,7 @@ impl From<LegacyV38Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -5271,6 +5303,7 @@ impl From<LegacyV39Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -5419,6 +5452,7 @@ impl From<LegacyV40Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -5569,6 +5603,7 @@ impl From<LegacyV41Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -5722,6 +5757,7 @@ impl From<LegacyV42Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -5876,6 +5912,7 @@ impl From<LegacyV43Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -6032,6 +6069,7 @@ impl From<LegacyV44Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -6189,6 +6227,7 @@ impl From<LegacyV45Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -6347,6 +6386,7 @@ impl From<LegacyV46Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -6506,6 +6546,7 @@ impl From<LegacyV47Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -6666,6 +6707,7 @@ impl From<LegacyV48Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -6827,6 +6869,7 @@ impl From<LegacyV49Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -6989,6 +7032,7 @@ impl From<LegacyV50Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -7152,6 +7196,7 @@ impl From<LegacyV51Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -7316,6 +7361,7 @@ impl From<LegacyV52Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -7518,6 +7564,273 @@ impl From<LegacyV53Preferences> for Preferences {
             ambient_volume: old.ambient_volume,
             recording_mixdown: old.recording_mixdown,
             recording_opus: old.recording_opus,
+            recording_mp3: false,
+            recording_bitrate_kbps: old.recording_bitrate_kbps,
+            recording_per_speaker: old.recording_per_speaker,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV54 {
+    version: u32,
+    servers: Vec<Server>,
+    presets: Vec<Preset>,
+    binding_profiles: Vec<BindingProfile>,
+    preferences: LegacyV54Preferences,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyV54Preferences {
+    ptt_key: u8,
+    background_mode: u8,
+    background_key: u8,
+    background_modifiers: u8,
+    /// Optional background intercom chord key (0 = none, else
+    /// 1..=12 F-key) routing holds to the intercom radio.
+    background_intercom_key: u8,
+    background_intercom_modifiers: u8,
+    joystick_guid: String,
+    joystick_button: u8,
+    /// Optional joystick modifier button (255 = none): held with
+    /// the PTT button it routes transmission to the intercom.
+    joystick_modifier_button: u8,
+    /// Optional joystick axis PTT trigger (255 = none): held
+    /// while the axis exceeds +0.5, ORed with the button.
+    joystick_axis: u8,
+    /// Optional joystick POV center-switch PTT trigger
+    /// (255 = none): otherwise `hat * 8 + direction`, where
+    /// direction indexes [Up, Right, Down, Left, UpRight,
+    /// DownRight, DownLeft, UpLeft] (SDL hat bitmask order).
+    /// Held while the hat reports that direction, ORed with the
+    /// button/axis.
+    joystick_pov: u8,
+    /// Preset-channel source selection (upstream
+    /// `ServerPresetConfiguration` ordinals): 0 = server only if
+    /// set, 1 = client only, 2 = both client-first (default).
+    server_preset_selection: u8,
+    /// PTT start-delay inhibit in milliseconds (0/500/1000,
+    /// upstream `PTTStartDelay` choices).
+    ptt_start_delay_ms: u16,
+    /// PTT release-delay hang in milliseconds (0/500/1000,
+    /// upstream `PTTReleaseDelay` choices).
+    ptt_release_delay_ms: u16,
+    /// Show the last transmitter's name in the footer when the
+    /// server allows it (upstream `ShowTransmitterName`, default
+    /// on; the server `SHOW_TRANSMITTER_NAME` gate still applies).
+    show_transmitter_name: bool,
+    /// Auto-connect to DCS-suggested servers while disconnected
+    /// (upstream `AutoConnect`, default on).
+    auto_connect: bool,
+    /// Prompt before switching servers on a DCS suggestion while
+    /// connected elsewhere (upstream
+    /// `AutoConnectMismatchPrompt`, default on).
+    auto_connect_mismatch_prompt: bool,
+    /// Light UI theme (default dark).
+    light_theme: bool,
+    /// Last connected server address (upstream `LastServer`;
+    /// empty = none recorded yet).
+    last_server: String,
+    /// Always treat the cockpit radio-switch control as HOTAS
+    /// (upstream `AlwaysAllowHotasControls`, default off).
+    always_allow_hotas_controls: bool,
+    /// Always allow overlay transponder control unless disabled
+    /// (upstream `AlwaysAllowTransponderOverlay`, default off).
+    always_allow_transponder_overlay: bool,
+    /// Allow cockpit-PTT transmission (upstream `AllowDCSPTT`,
+    /// default on).
+    allow_dcs_ptt: bool,
+    /// Rotary-style frequency increments: steps up to 1 MHz roll
+    /// the stepped digit over instead of carrying (upstream
+    /// `RotaryStyleIncrement`, default off).
+    rotary_style_increment: bool,
+    /// NATO hum volume percent (0..=200, upstream
+    /// `NATOToneVolume` role; 100 = measured level).
+    nato_tone_volume: u16,
+    /// HAVEQUICK click volume percent (0..=200, upstream
+    /// `HQToneVolume` role; 100 = measured level).
+    havequick_tone_volume: u16,
+    /// Enable instructor linking locally (upstream profile
+    /// `InstructorMode`, default off; the server
+    /// `ALLOW_INSTRUCTOR_MODE` policy must also allow it).
+    instructor_mode_enabled: bool,
+    /// Last intercom seat channel (upstream `IntercomChannel`
+    /// profile setting; 0 = none selected yet).
+    intercom_channel: u32,
+    /// Disable expansion radios even when the server allows them
+    /// (upstream `DisableExpansionRadios`, default off).
+    disable_expansion_radios: bool,
+    /// Overlay window opacity percent (10..=100, upstream
+    /// `RadioOpacity` window setting; 100 = opaque).
+    radio_opacity: u16,
+    /// Play connection/disconnection cue sounds (upstream
+    /// `PlayConnectionSounds`, default on).
+    play_connection_sounds: bool,
+    /// Start the main window minimized (upstream
+    /// `StartMinimised`, default off).
+    start_minimised: bool,
+    /// Minimise to tray instead of the taskbar when minimised
+    /// (upstream `MinimiseToTray`, default off).
+    minimise_to_tray: bool,
+    /// Disconnect after this many seconds without a control
+    /// send (upstream `IdleTimeOut`, default 600).
+    idle_timeout_secs: u32,
+    /// Show the compact always-on-top radio overlay window.
+    overlay_enabled: bool,
+    /// Overlay window position in physical pixels (None = default placement).
+    overlay_x: Option<i32>,
+    overlay_y: Option<i32>,
+    /// Overlay window size in physical pixels (None = default size).
+    overlay_w: Option<u32>,
+    overlay_h: Option<u32>,
+    /// Main window position/size in physical pixels (None = default).
+    main_x: Option<i32>,
+    main_y: Option<i32>,
+    main_w: Option<u32>,
+    main_h: Option<u32>,
+    /// Recording destination override (empty = profile-adjacent
+    /// `recordings/` default).
+    recording_dir: String,
+    /// Master microphone gain percent (100 = unity, max 200).
+    mic_gain: u16,
+    /// Master output gain percent (100 = unity, max 200).
+    output_gain: u16,
+    /// Master stereo balance (-100 = full left .. 100 = full right).
+    balance: i16,
+    /// Voice-activated transmission enabled.
+    vox_enabled: bool,
+    /// VOX RMS threshold in dBFS (-60..=-10).
+    vox_threshold_db: i8,
+    /// VOX hold time in milliseconds after the last loud frame (0..=3000).
+    vox_hold_ms: u16,
+    /// Receive automatic gain control enabled.
+    rx_agc_enabled: bool,
+    /// AGC target RMS level in dBFS (-24..=-3).
+    agc_target_db: i8,
+    /// Microphone noise gate enabled.
+    denoise_enabled: bool,
+    /// Gate attenuation in dB (-60..=0).
+    denoise_attenuation_db: i8,
+    /// Apply the server's EAM radio preset at login when offered
+    /// (upstream profile default is true).
+    allow_server_eam_preset: bool,
+    /// Foreground keyboard bindings for selection/adjustment actions
+    /// (index order in `default_bindings`); `None` = unbound.
+    bindings: [Option<KeyBinding>; BINDING_COUNT],
+    /// Local cue-tone toggles as a bitfield (see
+    /// `srs_toc::ToneSettings::from_bits`); 0 = all tones off.
+    tone_effects: u8,
+    /// Listen on loopback UDP for DCS Lua Export cockpit radio state
+    /// (applied on connect; requires the DCS Export script).
+    dcs_enabled: bool,
+    /// Synthesized background noise under reception.
+    background_noise_enabled: bool,
+    /// V/UHF background-noise gain offset in dB (-40..=20).
+    noise_gain_db: i8,
+    /// HF background-noise gain offset in dB (-40..=20).
+    hf_noise_gain_db: i8,
+    /// Per-model radio effects wet amount percent (0 = bypass).
+    effects_amount: u8,
+    /// Encrypted receptions use the CVSD effects chain.
+    effects_encryption: bool,
+    /// Record received mixdown segments to per-radio WAV files.
+    recording_enabled: bool,
+    /// Advertise consent for others to record our transmissions.
+    recording_allow_me: bool,
+    /// Substitute a tone for non-consenting speakers in recordings.
+    recording_disallowed_tone: bool,
+    /// Synthesized cockpit ambient noise under reception.
+    ambient_enabled: bool,
+    /// Ambient noise also on intercom receptions.
+    ambient_intercom_enabled: bool,
+    /// Ambient volume percent (0..=100).
+    ambient_volume: u8,
+    /// Single-file mixdown instead of per-radio recording files.
+    recording_mixdown: bool,
+    /// Container format: false = WAV, true = Ogg/Opus recordings.
+    recording_opus: bool,
+    /// Opus recording bitrate in kbit/s (16..=256).
+    recording_bitrate_kbps: u16,
+    /// Separate recording file per speaker (ignored in mixdown).
+    recording_per_speaker: bool,
+}
+
+impl From<LegacyV54Preferences> for Preferences {
+    fn from(old: LegacyV54Preferences) -> Self {
+        Self {
+            ptt_key: old.ptt_key,
+            background_mode: old.background_mode,
+            background_key: old.background_key,
+            background_modifiers: old.background_modifiers,
+            background_intercom_key: old.background_intercom_key,
+            background_intercom_modifiers: old.background_intercom_modifiers,
+            joystick_guid: old.joystick_guid,
+            joystick_button: old.joystick_button,
+            joystick_modifier_button: old.joystick_modifier_button,
+            joystick_axis: old.joystick_axis,
+            joystick_pov: old.joystick_pov,
+            server_preset_selection: old.server_preset_selection,
+            ptt_start_delay_ms: old.ptt_start_delay_ms,
+            ptt_release_delay_ms: old.ptt_release_delay_ms,
+            show_transmitter_name: old.show_transmitter_name,
+            auto_connect: old.auto_connect,
+            auto_connect_mismatch_prompt: old.auto_connect_mismatch_prompt,
+            light_theme: old.light_theme,
+            last_server: old.last_server,
+            always_allow_hotas_controls: old.always_allow_hotas_controls,
+            always_allow_transponder_overlay: old.always_allow_transponder_overlay,
+            allow_dcs_ptt: old.allow_dcs_ptt,
+            rotary_style_increment: old.rotary_style_increment,
+            nato_tone_volume: old.nato_tone_volume,
+            havequick_tone_volume: old.havequick_tone_volume,
+            instructor_mode_enabled: old.instructor_mode_enabled,
+            intercom_channel: old.intercom_channel,
+            disable_expansion_radios: old.disable_expansion_radios,
+            radio_opacity: old.radio_opacity,
+            play_connection_sounds: old.play_connection_sounds,
+            start_minimised: old.start_minimised,
+            minimise_to_tray: old.minimise_to_tray,
+            idle_timeout_secs: old.idle_timeout_secs,
+            overlay_enabled: old.overlay_enabled,
+            overlay_x: old.overlay_x,
+            overlay_y: old.overlay_y,
+            overlay_w: old.overlay_w,
+            overlay_h: old.overlay_h,
+            main_x: old.main_x,
+            main_y: old.main_y,
+            main_w: old.main_w,
+            main_h: old.main_h,
+            recording_dir: old.recording_dir,
+            mic_gain: old.mic_gain,
+            output_gain: old.output_gain,
+            balance: old.balance,
+            vox_enabled: old.vox_enabled,
+            vox_threshold_db: old.vox_threshold_db,
+            vox_hold_ms: old.vox_hold_ms,
+            rx_agc_enabled: old.rx_agc_enabled,
+            agc_target_db: old.agc_target_db,
+            denoise_enabled: old.denoise_enabled,
+            denoise_attenuation_db: old.denoise_attenuation_db,
+            allow_server_eam_preset: old.allow_server_eam_preset,
+            bindings: old.bindings,
+            tone_effects: old.tone_effects,
+            dcs_enabled: old.dcs_enabled,
+            background_noise_enabled: old.background_noise_enabled,
+            noise_gain_db: old.noise_gain_db,
+            hf_noise_gain_db: old.hf_noise_gain_db,
+            effects_amount: old.effects_amount,
+            effects_encryption: old.effects_encryption,
+            recording_enabled: old.recording_enabled,
+            recording_allow_me: old.recording_allow_me,
+            recording_disallowed_tone: old.recording_disallowed_tone,
+            ambient_enabled: old.ambient_enabled,
+            ambient_intercom_enabled: old.ambient_intercom_enabled,
+            ambient_volume: old.ambient_volume,
+            recording_mixdown: old.recording_mixdown,
+            recording_opus: old.recording_opus,
+            recording_mp3: false,
             recording_bitrate_kbps: old.recording_bitrate_kbps,
             recording_per_speaker: old.recording_per_speaker,
         }
@@ -7584,7 +7897,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 preferences: Preferences::default(),
                 servers: old.servers,
                 presets: old
@@ -7616,7 +7929,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -7629,7 +7942,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -7642,7 +7955,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -7655,7 +7968,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -7668,7 +7981,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -7681,7 +7994,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -7694,7 +8007,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -7707,7 +8020,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets.into_iter().map(Into::into).collect(),
                 binding_profiles: Vec::new(),
@@ -7720,7 +8033,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7733,7 +8046,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7746,7 +8059,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7759,7 +8072,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7772,7 +8085,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7785,7 +8098,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7798,7 +8111,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7811,7 +8124,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7824,7 +8137,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7837,7 +8150,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7850,7 +8163,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7863,7 +8176,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7876,7 +8189,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7889,7 +8202,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7902,7 +8215,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7915,7 +8228,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7928,7 +8241,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7941,7 +8254,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7954,7 +8267,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7967,7 +8280,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7980,7 +8293,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -7993,7 +8306,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -8006,7 +8319,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -8019,7 +8332,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -8032,7 +8345,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -8045,7 +8358,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -8058,7 +8371,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -8071,7 +8384,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -8084,7 +8397,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -8097,7 +8410,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -8110,7 +8423,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: Vec::new(),
@@ -8123,7 +8436,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles,
@@ -8136,7 +8449,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles,
@@ -8149,7 +8462,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles,
@@ -8162,7 +8475,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles,
@@ -8175,7 +8488,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles,
@@ -8188,7 +8501,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles,
@@ -8201,7 +8514,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles,
@@ -8214,7 +8527,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles,
@@ -8227,7 +8540,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles,
@@ -8240,7 +8553,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles,
@@ -8253,7 +8566,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles,
@@ -8266,7 +8579,7 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles.into_iter().map(Into::into).collect(),
@@ -8279,14 +8592,27 @@ fn decode(bytes: &[u8]) -> Result<Data, StoreError> {
                 return Err(StoreError::Invalid);
             }
             Data {
-                version: 54,
+                version: 55,
                 servers: old.servers,
                 presets: old.presets,
                 binding_profiles: old.binding_profiles.into_iter().map(Into::into).collect(),
                 preferences: old.preferences.into(),
             }
         }
-        54 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
+        54 => {
+            let old: LegacyV54 = serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?;
+            if old.version != 54 {
+                return Err(StoreError::Invalid);
+            }
+            Data {
+                version: 55,
+                servers: old.servers,
+                presets: old.presets,
+                binding_profiles: old.binding_profiles,
+                preferences: old.preferences.into(),
+            }
+        }
+        55 => serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?,
         _ => return Err(StoreError::Invalid),
     };
     if !data.valid() {
@@ -8345,12 +8671,13 @@ impl Store {
         if read(&self.path)? != self.expected {
             return Err(StoreError::Conflict);
         }
-        // One-time backup of a legacy file before its first v54 rewrite, so a
+        // One-time backup of a legacy file before its first rewrite by
+        // the current schema, so a
         // future migration mis-decode can be recovered from the original
         // bytes. Written create-new: never overwrites an earlier backup.
         if let Some(old) = &self.expected
             && let Some(version) = file_version(old)
-            && version < 54
+            && version < 55
         {
             let backup = self.path.with_extension(format!("json.v{version}.bak"));
             let mut options = OpenOptions::new();
@@ -8698,6 +9025,10 @@ mod tests {
     fn v2_migration_preserves_radios_and_adds_explicit_saved_ptt_binding() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 2.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         for radio in old["presets"]
             .as_array_mut()
@@ -9000,6 +9331,10 @@ mod tests {
         let path = dir.path().join("profiles.json");
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 1.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         for radio in old["presets"]
             .as_array_mut()
@@ -9035,7 +9370,7 @@ mod tests {
             .unwrap();
         s.save(data).unwrap();
         let data = store(path.clone()).load().unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -9077,6 +9412,10 @@ mod tests {
     fn v5_migrates_to_v6_with_default_master_gains() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 5.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         for radio in old["presets"]
             .as_array_mut()
@@ -9160,7 +9499,7 @@ mod tests {
         prefs.remove("background_intercom_key");
         prefs.remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(
             (
                 data.preferences.mic_gain,
@@ -9176,6 +9515,10 @@ mod tests {
     fn v6_migrates_to_v7_with_default_vox_and_preserved_gains() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 6.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         for radio in old["presets"]
             .as_array_mut()
@@ -9258,7 +9601,7 @@ mod tests {
         prefs.insert("mic_gain".into(), 150.into());
         prefs.insert("balance".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(
             (
                 data.preferences.vox_enabled,
@@ -9277,6 +9620,10 @@ mod tests {
     fn v7_migrates_to_v8_with_default_dsp_and_preserved_vox() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 7.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         for radio in old["presets"]
             .as_array_mut()
@@ -9356,7 +9703,7 @@ mod tests {
         prefs.insert("vox_enabled".into(), true.into());
         prefs.insert("vox_threshold_db".into(), (-30).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(
             (
                 data.preferences.rx_agc_enabled,
@@ -9380,6 +9727,10 @@ mod tests {
     fn v8_migrates_to_v9_with_preset_allowed_and_preserved_dsp() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 8.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         for radio in old["presets"]
             .as_array_mut()
@@ -9455,7 +9806,7 @@ mod tests {
         prefs.insert("denoise_enabled".into(), true.into());
         prefs.insert("agc_target_db".into(), (-12).into());
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(
             data.preferences.allow_server_eam_preset,
             "upstream default true"
@@ -9479,6 +9830,10 @@ mod tests {
     fn v9_migrates_to_v10_mapping_routing_to_pan() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 9.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         for radio in old["presets"]
             .as_array_mut()
@@ -9709,7 +10064,7 @@ mod tests {
         old["presets"][0]["radios"][0]["routing"] = "left".into();
         old["presets"][0]["radios"][1]["routing"] = "right".into();
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         let monitor = data.presets[0].monitor().unwrap();
         assert_eq!(monitor[1].pan(), -100);
         assert_eq!(monitor[2].pan(), 100);
@@ -9720,6 +10075,10 @@ mod tests {
     fn v10_migrates_to_v11_with_default_bindings_and_preserved_prefs() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 10.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
@@ -9933,7 +10292,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.bindings, default_bindings());
         assert_eq!(data.preferences.tone_effects, 0);
         assert!(data.preferences.allow_server_eam_preset);
@@ -9954,6 +10313,10 @@ mod tests {
         custom.preferences.bindings[13] = None;
         let mut old = serde_json::to_value(&custom).unwrap();
         old["version"] = 11.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
@@ -10163,7 +10526,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.bindings, custom.preferences.bindings);
         assert_eq!(data.preferences.tone_effects, 0, "tones default off");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -10183,6 +10546,10 @@ mod tests {
     fn v12_migrates_to_v13_preserving_tone_bits() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 12.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
@@ -10389,7 +10756,7 @@ mod tests {
             .remove("background_intercom_modifiers");
         old["preferences"]["tone_effects"] = 0b1100_0101.into();
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.tone_effects, 0b1100_0101);
         assert!(!data.preferences.dcs_enabled);
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -10398,6 +10765,10 @@ mod tests {
     fn v13_migrates_to_v14_with_link_off_and_flag_roundtrips() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 13.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
@@ -10603,7 +10974,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(!data.preferences.dcs_enabled, "v13 files link off");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
         // The flag itself roundtrips at v14.
@@ -10618,6 +10989,10 @@ mod tests {
     fn v14_migrates_to_v15_with_background_noise_off_and_preserved_dcs() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 14.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
@@ -10680,7 +11055,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(data.preferences.dcs_enabled, "v14 flag preserved");
         assert!(!data.preferences.background_noise_enabled);
         assert_eq!(data.preferences.noise_gain_db, 0);
@@ -10702,6 +11077,10 @@ mod tests {
     fn v15_migrates_to_v16_with_effects_off_and_preserved_background() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 15.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
@@ -10762,7 +11141,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(data.preferences.background_noise_enabled);
         assert_eq!(data.preferences.noise_gain_db, -12);
         assert_eq!(data.preferences.effects_amount, 0, "effects default off");
@@ -10787,6 +11166,10 @@ mod tests {
     fn v16_migrates_to_v17_with_recording_off_and_preserved_effects() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 16.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
@@ -10844,7 +11227,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.effects_amount, 55);
         assert!(
             !data.preferences.recording_enabled,
@@ -10865,6 +11248,10 @@ mod tests {
     fn v17_migrates_to_v18_with_ambient_off_and_preserved_recording() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 17.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
@@ -10919,7 +11306,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(data.preferences.recording_enabled, "v17 flag preserved");
         assert!(!data.preferences.ambient_enabled, "ambient defaults off");
         assert_eq!(data.preferences.ambient_volume, 100);
@@ -10943,6 +11330,10 @@ mod tests {
     fn v18_migrates_to_v19_with_mixdown_off_and_preserved_ambient() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 18.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
@@ -11102,7 +11493,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(data.preferences.ambient_enabled, "v18 flag preserved");
         assert_eq!(data.preferences.ambient_volume, 40);
         assert!(
@@ -11118,6 +11509,10 @@ mod tests {
     fn v19_migrates_to_v20_with_wav_default_and_preserved_mixdown() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 19.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         if let Some(bindings) = old["preferences"]["bindings"].as_array_mut() {
             bindings.truncate(16);
@@ -11272,7 +11667,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(data.preferences.recording_mixdown, "v19 flag preserved");
         assert!(
             !data.preferences.recording_opus,
@@ -11287,6 +11682,10 @@ mod tests {
     fn v20_migrates_to_v21_with_padded_bindings_and_preserved_format() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 20.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -11437,7 +11836,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.bindings.len(), BINDING_COUNT);
         assert_eq!(
             &data.preferences.bindings[..16],
@@ -11463,6 +11862,10 @@ mod tests {
     fn v21_migrates_to_v22_with_padded_bindings_and_preserved_volume() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 21.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -11613,7 +12016,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.bindings.len(), BINDING_COUNT);
         assert_eq!(&data.preferences.bindings[..18], &default_bindings()[..18]);
         assert_eq!(
@@ -11627,6 +12030,10 @@ mod tests {
     fn v22_migrates_to_v23_with_default_bitrate_and_preserved_format() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 22.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -11778,7 +12185,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(data.preferences.recording_opus, "v22 flag preserved");
         assert_eq!(
             data.preferences.recording_bitrate_kbps, 64,
@@ -11793,6 +12200,10 @@ mod tests {
     fn v23_migrates_to_v24_with_per_speaker_off_and_preserved_bitrate() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 23.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -11940,7 +12351,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.recording_bitrate_kbps, 192);
         assert!(
             !data.preferences.recording_per_speaker,
@@ -11955,6 +12366,10 @@ mod tests {
     fn v24_migrates_to_v25_with_no_joystick_modifier_and_preserved_per_speaker() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 24.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -12098,7 +12513,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(data.preferences.recording_per_speaker, "v24 flag preserved");
         assert_eq!(
             data.preferences.joystick_modifier_button, 255,
@@ -12123,6 +12538,10 @@ mod tests {
     fn v25_migrates_to_v26_with_no_joystick_axis_and_preserved_modifier() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 25.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -12262,7 +12681,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(
             data.preferences.joystick_modifier_button, 4,
             "v25 modifier preserved"
@@ -12284,6 +12703,10 @@ mod tests {
     fn v26_migrates_to_v27_with_overlay_off_and_preserved_axis() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 26.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -12419,7 +12842,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.joystick_axis, 2, "v26 axis preserved");
         assert!(
             !data.preferences.overlay_enabled,
@@ -12434,6 +12857,10 @@ mod tests {
     fn v27_migrates_to_v28_with_default_recording_dir_and_preserved_overlay() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 27.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -12565,7 +12992,7 @@ mod tests {
             .unwrap()
             .remove("background_intercom_modifiers");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(data.preferences.overlay_enabled, "v27 flag preserved");
         assert!(
             data.preferences.recording_dir.is_empty(),
@@ -12583,6 +13010,10 @@ mod tests {
     fn v28_migrates_to_v29_with_no_keyboard_intercom_and_preserved_dir() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 28.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -12710,7 +13141,7 @@ mod tests {
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.recording_dir, "/tmp/rec");
         assert_eq!(
             data.preferences.overlay_x, None,
@@ -12738,6 +13169,10 @@ mod tests {
     fn v29_migrates_to_v30_with_no_overlay_position_and_preserved_intercom() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 29.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -12857,7 +13292,7 @@ mod tests {
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(
             data.preferences.background_intercom_key, 11,
             "v29 chord preserved"
@@ -12879,6 +13314,10 @@ mod tests {
     fn v30_migrates_to_v31_with_no_overlay_size_and_preserved_position() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 30.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -12991,7 +13430,7 @@ mod tests {
         old["preferences"].as_object_mut().unwrap().remove("main_w");
         old["preferences"].as_object_mut().unwrap().remove("main_h");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(
             data.preferences.overlay_x,
             Some(400),
@@ -13008,6 +13447,10 @@ mod tests {
     fn v31_migrates_to_v32_with_no_main_geometry_and_preserved_overlay_size() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 31.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -13047,7 +13490,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.overlay_w, Some(440), "v31 size preserved");
         assert_eq!(data.preferences.main_x, None, "geometry defaults to none");
         assert_eq!(data.preferences.main_w, None);
@@ -13066,6 +13509,10 @@ mod tests {
     fn v32_migrates_to_v35_with_no_pov_and_preserved_axis() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 32.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["bindings"]
             .as_array_mut()
@@ -13166,7 +13613,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.joystick_axis, 3, "v32 axis preserved");
         assert_eq!(data.preferences.joystick_pov, 255, "pov defaults to none");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -13188,6 +13635,10 @@ mod tests {
     fn v33_migrates_to_v35_with_unbound_channel_bindings() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 33.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["joystick_pov"] = 13.into();
         old["preferences"]
@@ -13283,7 +13734,7 @@ mod tests {
             .unwrap()
             .truncate(19);
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.joystick_pov, 13, "v33 pov preserved");
         assert_eq!(
             data.preferences.server_preset_selection, 2,
@@ -13298,6 +13749,10 @@ mod tests {
     fn v34_migrates_to_v36_with_default_selection_and_preserved_pov() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 34.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["joystick_pov"] = 13.into();
         old["preferences"]
@@ -13389,7 +13844,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.joystick_pov, 13, "v34 pov preserved");
         assert_eq!(
             data.preferences.server_preset_selection, 2,
@@ -13413,6 +13868,10 @@ mod tests {
     fn v35_migrates_to_v37_with_zero_delays_and_preserved_selection() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 35.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["server_preset_selection"] = 1.into();
         old["preferences"]["ptt_start_delay_ms"] = 500.into();
@@ -13502,7 +13961,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(
             data.preferences.server_preset_selection, 1,
             "v35 selection preserved"
@@ -13528,6 +13987,10 @@ mod tests {
     fn v36_migrates_to_v38_with_transmitter_names_shown_and_preserved_delays() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 36.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["ptt_start_delay_ms"] = 500.into();
         old["preferences"]
@@ -13607,7 +14070,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(
             data.preferences.show_transmitter_name,
             "names shown by default (upstream default)"
@@ -13625,6 +14088,10 @@ mod tests {
     fn v37_migrates_to_v39_with_autoconnect_on_and_preserved_transmitter_choice() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 37.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["show_transmitter_name"] = false.into();
         old["preferences"]
@@ -13700,7 +14167,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(data.preferences.auto_connect, "auto-connect defaults on");
         assert!(
             data.preferences.auto_connect_mismatch_prompt,
@@ -13716,6 +14183,10 @@ mod tests {
     fn v38_migrates_to_v40_with_dark_theme_and_preserved_autoconnect() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 38.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["auto_connect"] = false.into();
         old["preferences"]
@@ -13783,7 +14254,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(!data.preferences.light_theme, "dark by default");
         assert!(
             !data.preferences.auto_connect,
@@ -13854,6 +14325,10 @@ mod tests {
     fn v39_migrates_to_v42_with_empty_last_server_and_preserved_theme() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 39.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["light_theme"] = true.into();
         old["preferences"]
@@ -13917,7 +14392,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.last_server, "", "no last server yet");
         assert!(data.preferences.light_theme, "v39 theme preserved");
         assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
@@ -13939,6 +14414,10 @@ mod tests {
     fn v41_migrates_to_v43_with_control_forces_defaulted() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 41.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["last_server"] = "example.org:5002".into();
         for field in [
@@ -13960,7 +14439,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(!data.preferences.always_allow_hotas_controls);
         assert!(!data.preferences.always_allow_transponder_overlay);
         assert!(
@@ -13977,6 +14456,10 @@ mod tests {
     fn v42_migrates_to_v44_with_plain_increments_and_preserved_forces() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 42.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["always_allow_hotas_controls"] = true.into();
         old["preferences"]
@@ -14024,7 +14507,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(
             !data.preferences.rotary_style_increment,
             "plain increments by default"
@@ -14045,6 +14528,10 @@ mod tests {
     fn v43_migrates_to_v45_with_unity_tone_volumes_and_preserved_rotary() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 43.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["rotary_style_increment"] = true.into();
         for field in [
@@ -14062,7 +14549,7 @@ mod tests {
             old["preferences"].as_object_mut().unwrap().remove(field);
         }
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.nato_tone_volume, 100, "unity by default");
         assert_eq!(data.preferences.havequick_tone_volume, 100);
         assert!(
@@ -14087,6 +14574,10 @@ mod tests {
     fn v44_migrates_to_v46_with_instructor_off_and_preserved_tone_volumes() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 44.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["nato_tone_volume"] = 150.into();
         old["preferences"]
@@ -14122,7 +14613,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(
             !data.preferences.instructor_mode_enabled,
             "instructor mode off by default"
@@ -14137,6 +14628,10 @@ mod tests {
     fn v45_migrates_to_v47_with_no_seat_and_preserved_instructor() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 45.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["instructor_mode_enabled"] = true.into();
         old["preferences"]
@@ -14168,7 +14663,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.intercom_channel, 0, "no seat recorded yet");
         assert!(
             data.preferences.instructor_mode_enabled,
@@ -14186,6 +14681,10 @@ mod tests {
     fn v46_migrates_to_v48_with_expansion_allowed_and_preserved_seat() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 46.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["intercom_channel"] = 7.into();
         old["preferences"]
@@ -14213,7 +14712,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(
             !data.preferences.disable_expansion_radios,
             "expansion allowed by default"
@@ -14225,6 +14724,10 @@ mod tests {
     fn v47_migrates_to_v49_with_opaque_overlay_and_preserved_expansion_choice() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 47.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["disable_expansion_radios"] = true.into();
         old["preferences"]
@@ -14248,7 +14751,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.radio_opacity, 100, "opaque by default");
         assert!(
             data.preferences.disable_expansion_radios,
@@ -14273,6 +14776,10 @@ mod tests {
     fn v48_migrates_to_v50_with_connection_sounds_on_and_preserved_opacity() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 48.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["radio_opacity"] = 55.into();
         old["preferences"]
@@ -14292,7 +14799,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(
             data.preferences.play_connection_sounds,
             "connection sounds on by default"
@@ -14304,6 +14811,10 @@ mod tests {
     fn v49_migrates_to_v51_with_window_shown_and_preserved_connection_sounds() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 49.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["play_connection_sounds"] = false.into();
         old["preferences"]
@@ -14319,7 +14830,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(!data.preferences.start_minimised, "window shown by default");
         assert!(
             !data.preferences.play_connection_sounds,
@@ -14331,6 +14842,10 @@ mod tests {
     fn v50_migrates_to_v52_with_taskbar_minimise_and_preserved_start_choice() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 50.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["start_minimised"] = true.into();
         old["preferences"]
@@ -14342,7 +14857,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert!(
             !data.preferences.minimise_to_tray,
             "taskbar minimise by default"
@@ -14357,6 +14872,10 @@ mod tests {
     fn v51_migrates_to_v53_with_default_idle_timeout_and_preserved_tray_choice() {
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 51.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old.as_object_mut().unwrap().remove("binding_profiles");
         old["preferences"]["minimise_to_tray"] = true.into();
         old["preferences"]
@@ -14364,7 +14883,7 @@ mod tests {
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.preferences.idle_timeout_secs, 600, "upstream default");
         assert!(
             data.preferences.minimise_to_tray,
@@ -14380,9 +14899,13 @@ mod tests {
         profile_value.as_object_mut().unwrap().remove("radios");
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 52.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old["binding_profiles"] = serde_json::Value::Array(vec![profile_value.clone()]);
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.binding_profiles.len(), 1);
         assert_eq!(data.binding_profiles[0].name, "Legacy");
         assert!(
@@ -14410,13 +14933,17 @@ mod tests {
         profile_value.as_object_mut().unwrap().remove("radios");
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 51.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old["binding_profiles"] = serde_json::Value::Array(vec![profile_value]);
         old["preferences"]
             .as_object_mut()
             .unwrap()
             .remove("idle_timeout_secs");
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.binding_profiles.len(), 1);
         assert_eq!(data.binding_profiles[0].name, "Kept");
         assert_eq!(data.preferences.idle_timeout_secs, 600);
@@ -14458,9 +14985,13 @@ mod tests {
         profile_value.as_object_mut().unwrap().remove("radios");
         let mut old = serde_json::to_value(example()).unwrap();
         old["version"] = 53.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
         old["binding_profiles"] = serde_json::Value::Array(vec![profile_value.clone()]);
         let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(data.version, 54);
+        assert_eq!(data.version, 55);
         assert_eq!(data.binding_profiles.len(), 1);
         assert!(
             data.binding_profiles[0].settings.is_some(),
@@ -14478,6 +15009,24 @@ mod tests {
             .unwrap()
             .insert("radios".into(), serde_json::Value::Null);
         old["binding_profiles"] = serde_json::Value::Array(vec![tampered]);
+        assert!(decode(&serde_json::to_vec(&old).unwrap()).is_err());
+    }
+    #[test]
+    fn v54_migrates_to_v55_with_mp3_off_and_preserved_opus() {
+        let mut old = serde_json::to_value(example()).unwrap();
+        old["version"] = 54.into();
+        old["preferences"]["recording_opus"] = true.into();
+        old["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mp3");
+        let data = decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(data.version, 55);
+        assert!(data.preferences.recording_opus, "opus choice preserved");
+        assert!(!data.preferences.recording_mp3, "mp3 defaults off");
+        assert_eq!(decode(&serde_json::to_vec(&data).unwrap()).unwrap(), data);
+        // Strictness: a v54 file smuggling the v55 field is rejected.
+        old["preferences"]["recording_mp3"] = false.into();
         assert!(decode(&serde_json::to_vec(&old).unwrap()).is_err());
     }
     #[test]
