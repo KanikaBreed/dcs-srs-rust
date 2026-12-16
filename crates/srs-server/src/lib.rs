@@ -32,8 +32,7 @@
 //! but an oversized (>1 MiB) frame disconnects (fail-closed here,
 //! upstream has no cap); coalition passwords are never sent in the
 //! settings dict (upstream's `ToDictionary` includes them — we send
-//! empty strings instead); no UPnP, LotATC export, or
-//! transmission logging.
+//! empty strings instead); no UPnP or transmission logging.
 
 use serde_json::{Map, Value, json};
 use srs_protocol::control::{ControlMessage, MAX_FRAME_BYTES, MessageType};
@@ -113,6 +112,17 @@ pub struct Config {
     /// roster export JSON is rewritten to `client_export_path`
     /// every 5 s (upstream `StartExport` cadence).
     pub client_export_enabled: bool,
+    /// LotATC export enabled (upstream `LOTATC_EXPORT_ENABLED`,
+    /// default false): every 2 s the IFF-bearing roster is sent as
+    /// one UDP datagram to `lotatc_export_ip:lotatc_export_port`
+    /// (upstream `StartExport` second task).
+    pub lotatc_export_enabled: bool,
+    /// LotATC export destination IP (upstream
+    /// `LOTATC_EXPORT_IP`, default 127.0.0.1).
+    pub lotatc_export_ip: IpAddr,
+    /// LotATC export destination port (upstream
+    /// `LOTATC_EXPORT_PORT`, default 10712).
+    pub lotatc_export_port: u16,
     /// Client-export file path (upstream
     /// `CLIENT_EXPORT_FILE_PATH`, default `clients-list.json`;
     /// upstream resolves bare names beside the executable, ours is
@@ -143,6 +153,9 @@ impl Default for Config {
             http_api_key: String::new(),
             banned_file: std::path::PathBuf::from("banned.txt"),
             client_export_enabled: false,
+            lotatc_export_enabled: false,
+            lotatc_export_ip: IpAddr::from([127, 0, 0, 1]),
+            lotatc_export_port: 10712,
             client_export_path: std::path::PathBuf::from("clients-list.json"),
         }
     }
@@ -314,6 +327,7 @@ impl Server {
             voice_loop(shared, udp).await;
         });
         spawn_client_export(self.shared.clone());
+        spawn_lotatc_export(self.shared.clone());
         if let Some(http) = self.http_listener {
             let shared = self.shared.clone();
             tokio::spawn(async move {
@@ -574,6 +588,189 @@ async fn clients_export_json(shared: &Arc<Shared>) -> Vec<u8> {
         .into_bytes();
     body.push(b'\n');
     body
+}
+
+/// Default upstream `Transponder` JSON (`new Transponder()`).
+fn default_iff_json() -> Value {
+    json!({
+        "control": 2,
+        "mic": -1,
+        "mode1": -1,
+        "mode2": -1,
+        "mode3": -1,
+        "mode4": false,
+        "status": 0,
+    })
+}
+
+/// Upstream `Transponder.Copy()` for export: copies mic/modes/status
+/// but not `control` (resets to DISABLED = 2) or `expansion`
+/// (not serialized). An OFF transponder is then replaced wholesale
+/// by a default one (`StartExport`'s hide-off rule).
+fn exported_iff(stored: &Value) -> Value {
+    let num = |field: &str, default: i64| {
+        stored
+            .get(field)
+            .and_then(|value| value.as_i64().or_else(|| value.as_f64().map(|v| v as i64)))
+            .unwrap_or(default)
+    };
+    let status = num("status", 0);
+    if status == 0 {
+        return default_iff_json();
+    }
+    json!({
+        "control": 2,
+        "mic": num("mic", -1),
+        "mode1": num("mode1", -1),
+        "mode2": num("mode2", -1),
+        "mode3": num("mode3", -1),
+        "mode4": stored.get("mode4").and_then(Value::as_bool).unwrap_or(false),
+        "status": status,
+    })
+}
+
+/// Build the LotATC export datagram payload (upstream `StartExport`
+/// second task): only clients whose stored `RadioInfo.iff` exists,
+/// projected to the export client shape (radios nulled), with the
+/// two-seat merge (same unitId: F-14 first seat takes the second
+/// seat's iff, everyone else's second seat takes the first's).
+async fn lotatc_export_json(shared: &Arc<Shared>) -> Vec<u8> {
+    let config = config_snapshot(shared);
+    let stored: Vec<Map<String, Value>> = {
+        let clients = shared.clients.lock().await;
+        clients
+            .values()
+            .filter_map(|state| {
+                let info = state.client.get("RadioInfo")?;
+                info.get("iff")?;
+                Some(state.client.clone())
+            })
+            .collect()
+    };
+    #[derive(Clone)]
+    struct Entry {
+        client: Map<String, Value>,
+        unit: String,
+    }
+    let mut first_seat: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut second_seat: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut entries: Vec<Entry> = Vec::new();
+    for client in stored {
+        let info = client
+            .get("RadioInfo")
+            .cloned()
+            .unwrap_or_else(empty_radio_info);
+        let unit = info
+            .get("unit")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let unit_id = info
+            .get("unitId")
+            .and_then(Value::as_u64)
+            .unwrap_or_default();
+        let export_info = json!({
+            "ambient": info.get("ambient").cloned().unwrap_or_else(|| json!({ "vol": 0.0, "abType": "" })),
+            "iff": exported_iff(info.get("iff").unwrap_or(&Value::Null)),
+            "radios": Value::Null,
+            "unit": unit.clone(),
+            "unitId": unit_id,
+        });
+        let mut export = Map::new();
+        for field in [
+            "ClientGuid",
+            "Name",
+            "Coalition",
+            "Seat",
+            "AllowRecord",
+            "Gateway",
+            "GatewayClient",
+            "DISEntityId",
+            "LatLngPosition",
+        ] {
+            export.insert(
+                field.to_string(),
+                client.get(field).cloned().unwrap_or(Value::Null),
+            );
+        }
+        export.insert("RadioInfo".into(), export_info);
+        let index = entries.len();
+        let seat = client.get("Seat").and_then(Value::as_i64).unwrap_or(0);
+        if seat == 0 {
+            first_seat.insert(unit_id, index);
+        } else {
+            second_seat.insert(unit_id, index);
+        }
+        entries.push(Entry {
+            client: export,
+            unit,
+        });
+    }
+    for (unit_id, second_index) in &second_seat {
+        let Some(first_index) = first_seat.get(unit_id) else {
+            continue;
+        };
+        let (first, second) = if first_index < second_index {
+            let (a, b) = entries.split_at_mut(*second_index);
+            (&mut a[*first_index], &mut b[0])
+        } else {
+            let (a, b) = entries.split_at_mut(*first_index);
+            (&mut b[0], &mut a[*second_index])
+        };
+        let first_iff = first.client["RadioInfo"]["iff"].clone();
+        let second_iff = second.client["RadioInfo"]["iff"].clone();
+        if first.unit.starts_with("F-14") {
+            if let Some(info) = first
+                .client
+                .get_mut("RadioInfo")
+                .and_then(Value::as_object_mut)
+            {
+                info.insert("iff".into(), second_iff);
+            }
+        } else if let Some(info) = second
+            .client
+            .get_mut("RadioInfo")
+            .and_then(Value::as_object_mut)
+        {
+            info.insert("iff".into(), first_iff);
+        }
+    }
+    let export = json!({
+        "Clients": entries.into_iter().map(|entry| entry.client).collect::<Vec<_>>(),
+        "ServerVersion": config.version,
+    });
+    let mut body = serde_json::to_string(&export)
+        .unwrap_or_default()
+        .into_bytes();
+    body.push(b'\n');
+    body
+}
+
+/// LotATC export sender (upstream `StartExport` second task):
+/// every 2 s, while the live config enables it, send the IFF
+/// roster as one UDP datagram. Send failures are logged and the
+/// loop continues.
+fn spawn_lotatc_export(shared: Arc<Shared>) {
+    tokio::spawn(async move {
+        let socket = match tokio::net::UdpSocket::bind("0.0.0.0:0").await {
+            Ok(socket) => socket,
+            Err(error) => {
+                eprintln!("srs-server: LotATC export socket failed: {error}");
+                return;
+            }
+        };
+        loop {
+            let config = config_snapshot(&shared);
+            if config.lotatc_export_enabled {
+                let body = lotatc_export_json(&shared).await;
+                let dest = (config.lotatc_export_ip, config.lotatc_export_port);
+                if let Err(error) = socket.send_to(&body, dest).await {
+                    eprintln!("srs-server: LotATC export send failed: {error}");
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    });
 }
 
 /// Periodic client-export writer (upstream `StartExport`): every
@@ -1428,6 +1625,19 @@ pub fn parse_config_str(text: &str, base: Config) -> Result<Config, String> {
             "CLIENT_EXPORT_FILE_PATH" => {
                 config.client_export_path = std::path::PathBuf::from(value);
             }
+            "LOTATC_EXPORT_ENABLED" => {
+                config.lotatc_export_enabled = parse_bool(key, value, line_no)?;
+            }
+            "LOTATC_EXPORT_IP" => {
+                config.lotatc_export_ip = value.parse().map_err(|_| {
+                    format!("line {line_no}: LOTATC_EXPORT_IP is not an IP: {value:?}")
+                })?;
+            }
+            "LOTATC_EXPORT_PORT" => {
+                config.lotatc_export_port = value.parse().map_err(|_| {
+                    format!("line {line_no}: LOTATC_EXPORT_PORT is not a port: {value:?}")
+                })?;
+            }
             _ => {
                 config
                     .settings_overrides
@@ -1544,6 +1754,18 @@ fn settings_dict(shared: &Arc<Shared>) -> BTreeMap<String, String> {
     dict.insert(
         "CLIENT_EXPORT_FILE_PATH".into(),
         config.client_export_path.to_string_lossy().into_owned(),
+    );
+    dict.insert(
+        "LOTATC_EXPORT_ENABLED".into(),
+        config.lotatc_export_enabled.to_string(),
+    );
+    dict.insert(
+        "LOTATC_EXPORT_IP".into(),
+        config.lotatc_export_ip.to_string(),
+    );
+    dict.insert(
+        "LOTATC_EXPORT_PORT".into(),
+        config.lotatc_export_port.to_string(),
     );
     dict
 }
