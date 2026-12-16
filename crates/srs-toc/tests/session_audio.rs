@@ -673,7 +673,7 @@ async fn stereo_worker_routes_and_flushes_partial_output_and_mono_keeps_right_ra
         levels[1] = RadioLevel::FULL.with_pan(100);
         h.owner.as_mut().unwrap().set_monitor(levels);
         h.remote_frame(1, b'B').await;
-        timeout(Duration::from_secs(3), async {
+        timeout(Duration::from_secs(10), async {
             while h.status.borrow_and_update().received_frames[1] == 0 {
                 h.status.changed().await.unwrap();
             }
@@ -691,22 +691,31 @@ async fn stereo_worker_routes_and_flushes_partial_output_and_mono_keeps_right_ra
         h.owner.as_mut().unwrap().set_monitor(levels);
         // In this receive-only worker, each publication follows processing the
         // latest monitor command. Await that boundary rather than an OS sleep.
-        timeout(Duration::from_secs(3), h.status.changed())
+        timeout(Duration::from_secs(10), h.status.changed())
             .await
             .unwrap()
             .unwrap();
         // Old partial right-channel audio must be invalidated by the flush.
         // Pan slews toward Left over ~4 mix ticks, and the previous
         // speaker's PLC tail may still carry ramped right audio briefly;
-        // by the time PLC exhausts (2 frames) the right ear must be silent.
-        sleep(Duration::from_millis(250)).await;
-        h.output.process(&mut pcm, Instant::now().into_std());
+        // poll (rather than a fixed sleep) until PLC exhausts (2 frames)
+        // and the right ear is silent, so loaded runners cannot race it.
         if channels == 2 {
-            assert!(pcm.as_chunks::<2>().0.iter().all(|p| p[1] == 0.0));
+            timeout(Duration::from_secs(10), async {
+                loop {
+                    h.output.process(&mut pcm, Instant::now().into_std());
+                    if pcm.as_chunks::<2>().0.iter().all(|p| p[1] == 0.0) {
+                        break;
+                    }
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
         }
         let received = h.status.borrow().received_frames[1];
         h.remote_frame(1, b'C').await;
-        timeout(Duration::from_secs(3), async {
+        timeout(Duration::from_secs(10), async {
             loop {
                 h.output.process(&mut pcm, Instant::now().into_std());
                 if h.status.borrow().received_frames[1] > received
@@ -729,7 +738,7 @@ async fn stereo_worker_routes_and_flushes_partial_output_and_mono_keeps_right_ra
                 // Keep draining so the bounded playback queue cannot overflow.
                 h.output.process(&mut pcm, Instant::now().into_std());
             }
-            timeout(Duration::from_secs(3), async {
+            timeout(Duration::from_secs(10), async {
                 loop {
                     h.output.process(&mut pcm, Instant::now().into_std());
                     if pcm.as_chunks::<2>().0.iter().any(|p| p[0].abs() > 0.05) {

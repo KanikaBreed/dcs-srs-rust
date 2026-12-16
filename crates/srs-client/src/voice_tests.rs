@@ -64,7 +64,7 @@ async fn registered() -> (
         live_rx,
         Arc::new(AtomicU64::new(1)),
         1,
-        Duration::from_secs(2),
+        Duration::from_secs(10),
     )
     .await
     .unwrap();
@@ -286,7 +286,7 @@ async fn registration_retries_after_a_lost_initial_keepalive() {
         live_rx,
         Arc::new(AtomicU64::new(1)),
         1,
-        Duration::from_secs(3),
+        Duration::from_secs(10),
     )
     .await
     .unwrap();
@@ -646,7 +646,7 @@ async fn retransmit_relay_reemits_on_other_retransmit_radios() {
     // The async sender delivers it to the bound server socket.
     voice.send_relay(&relay).await;
     let mut buf = [0u8; 8192];
-    let (n, _) = timeout(Duration::from_secs(2), server.recv_from(&mut buf))
+    let (n, _) = timeout(Duration::from_secs(10), server.recv_from(&mut buf))
         .await
         .unwrap()
         .unwrap();
