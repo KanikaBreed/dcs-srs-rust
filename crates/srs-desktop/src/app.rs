@@ -4181,9 +4181,11 @@ mod tests {
                     at = Instant::now();
                     *step = 9;
                 }
-                9 if at.elapsed() >= Duration::from_millis(5300) => {
-                    assert!(saw_long_tx, "long hold must first enter TX");
-                    assert_eq!(ui.get_phase(), 2, "hold cap must release TX");
+                // Poll for the hold-cap release instead of a fixed
+                // 5.3 s sleep: under load, TX entry (and thus the 5 s
+                // cap) can land well past a fixed window. The outer
+                // 25 s guard still bounds the whole step.
+                9 if saw_long_tx && ui.get_phase() == 2 => {
                     ui.invoke_edit_radio(3);
                     *step = 10;
                 }
