@@ -943,8 +943,14 @@ fn send_conn(conn: &Conn, message: &ControlMessage) {
 
 /// Returns false when the connection must close.
 async fn handle_message(shared: &Arc<Shared>, conn: &mut Conn, message: ControlMessage) -> bool {
-    if conn.guid.is_none() && !register(shared, conn, &message).await.unwrap_or(true) {
-        return false;
+    if conn.guid.is_none() {
+        match register(shared, conn, &message).await {
+            Ok(Register::Close) => return false,
+            // Malformed version string: upstream's Version.Parse
+            // throws and the message is dropped, session retained.
+            Ok(Register::Drop) => return true,
+            _ => {}
+        }
     }
     let msg_client = message.client.clone().unwrap_or_default();
     let msg_guid = msg_client
@@ -1000,18 +1006,29 @@ async fn handle_message(shared: &Arc<Shared>, conn: &mut Conn, message: ControlM
     true
 }
 
-/// Mirrors upstream `HandleConnectedClient`. Returns Ok(false) when
-/// the connection must close (unversioned or below minimum).
+enum Register {
+    /// Registration resolved (or already registered/duplicate):
+    /// handle the message.
+    Proceed,
+    /// Close after any queued mismatch frame (unversioned, below
+    /// minimum, or the client cap).
+    Close,
+    /// Drop only this message, keep the session (malformed
+    /// version string — upstream `Version.Parse` throws).
+    Drop,
+}
+
+/// Mirrors upstream `HandleConnectedClient`.
 async fn register(
     shared: &Arc<Shared>,
     conn: &mut Conn,
     message: &ControlMessage,
-) -> std::io::Result<bool> {
+) -> std::io::Result<Register> {
     let Some(client) = &message.client else {
-        return Ok(true);
+        return Ok(Register::Proceed);
     };
     let Some(guid) = client.get("ClientGuid").and_then(Value::as_str) else {
-        return Ok(true);
+        return Ok(Register::Proceed);
     };
     {
         let clients = shared.clients.lock().await;
@@ -1019,22 +1036,22 @@ async fn register(
             // Duplicate-guid connection: upstream leaves its session
             // guid unset; messages still flow (SYNC/EAM by message
             // guid) but meta/radio handlers no-op.
-            return Ok(true);
+            return Ok(Register::Proceed);
         }
     }
     let Some(version) = &message.version else {
-        return Ok(false);
+        return Ok(Register::Close);
     };
     let Some(parts) = version_parts(version) else {
-        return Ok(true);
+        return Ok(Register::Drop);
     };
     if parts < version_parts(MINIMUM_VERSION).unwrap_or([0; 4]) {
         send_conn(conn, &outgoing(shared, MessageType::VERSION_MISMATCH));
-        return Ok(false);
+        return Ok(Register::Close);
     }
     let mut clients = shared.clients.lock().await;
     if clients.len() >= MAX_CLIENTS {
-        return Ok(false);
+        return Ok(Register::Close);
     }
     let stale = Instant::now()
         .checked_sub(Duration::from_secs(400))
@@ -1051,7 +1068,7 @@ async fn register(
         },
     );
     conn.guid = Some(guid.to_owned());
-    Ok(true)
+    Ok(Register::Proceed)
 }
 
 fn version_parts(value: &str) -> Option<[i32; 4]> {
@@ -1239,12 +1256,34 @@ fn num(value: Option<&Value>) -> f64 {
     value.and_then(Value::as_f64).unwrap_or(0.0)
 }
 
+/// Upstream `PlayerRadioInfoBase.Equals` semantics (d01f540c),
+/// which decide when a RADIO_UPDATE is rebroadcast: unit/unitId,
+/// iff by Transponder.Equals (mode1/2/3/4 + status only — mic and
+/// control changes alone do not count), ambient by vol + abType,
+/// and per-radio `RadioBase.Equals` (freq/secFreq within 500 Hz,
+/// modulation, enc, encKey, Model, IntercomUnitId — notably not
+/// Name or retransmit, so toggling only those rebroadcasts only
+/// at the 175 s forced refresh). A missing iff on either side is
+/// never equal (upstream returns false when either is null).
 fn radio_info_equal(a: &Value, b: &Value) -> bool {
     let close = |x: Option<&Value>, y: Option<&Value>| (num(x) - num(y)).abs() < 500.0;
     if a.get("unit") != b.get("unit") || num(a.get("unitId")) != num(b.get("unitId")) {
         return false;
     }
-    if a.get("iff") != b.get("iff") || a.get("ambient") != b.get("ambient") {
+    let (Some(iff_a), Some(iff_b)) = (a.get("iff"), b.get("iff")) else {
+        return false;
+    };
+    let iff_equal = ["mode1", "mode2", "mode3", "mode4", "status"]
+        .iter()
+        .all(|field| iff_a.get(*field) == iff_b.get(*field));
+    if !iff_equal {
+        return false;
+    }
+    let ambient_equal = |x: Option<&Value>, y: Option<&Value>| {
+        num(x.and_then(|v| v.get("vol"))) == num(y.and_then(|v| v.get("vol")))
+            && x.and_then(|v| v.get("abType")) == y.and_then(|v| v.get("abType"))
+    };
+    if !ambient_equal(a.get("ambient"), b.get("ambient")) {
         return false;
     }
     let (Some(radios_a), Some(radios_b)) = (
@@ -1253,6 +1292,9 @@ fn radio_info_equal(a: &Value, b: &Value) -> bool {
     ) else {
         return a.get("radios") == b.get("radios");
     };
+    fn model(radio: &Value) -> &str {
+        radio.get("Model").and_then(Value::as_str).unwrap_or("")
+    }
     radios_a.len() == radios_b.len()
         && radios_a.iter().zip(radios_b).all(|(x, y)| {
             close(x.get("freq"), y.get("freq"))
@@ -1260,8 +1302,7 @@ fn radio_info_equal(a: &Value, b: &Value) -> bool {
                 && x.get("modulation") == y.get("modulation")
                 && x.get("enc") == y.get("enc")
                 && num(x.get("encKey")) == num(y.get("encKey"))
-                && x.get("retransmit") == y.get("retransmit")
-                && x.get("Model") == y.get("Model")
+                && model(x) == model(y)
                 && num(x.get("IntercomUnitId")) == num(y.get("IntercomUnitId"))
         })
 }
@@ -1285,7 +1326,6 @@ async fn handle_eam_password(
             coalition = 1;
         }
     }
-    let mut stored_subset: Option<Map<String, Value>> = None;
     if let Some(guid) = msg_guid {
         let mut clients = shared.clients.lock().await;
         if let Some(state) = clients.get_mut(guid) {
@@ -1295,7 +1335,6 @@ async fn handle_eam_password(
             if let Some(name) = msg_client.get("Name") {
                 state.client.insert("Name".into(), name.clone());
             }
-            stored_subset = Some(subset_client(&state.client, false));
         }
     }
     let mut reply_client = Map::new();
@@ -1303,11 +1342,13 @@ async fn handle_eam_password(
     let mut reply = outgoing(shared, MessageType::EXTERNAL_AWACS_MODE_PASSWORD);
     reply.client = Some(reply_client);
     send_conn(conn, &reply);
-    if let Some(client) = stored_subset {
-        let mut update = outgoing(shared, MessageType::UPDATE);
-        update.client = Some(client);
-        broadcast(shared, &update, None).await;
-    }
+    // Upstream broadcasts the UPDATE subset built from the
+    // *message* client (with the computed coalition), to everyone.
+    let mut subset = subset_client(msg_client, false);
+    subset.insert("Coalition".into(), Value::from(coalition));
+    let mut update = outgoing(shared, MessageType::UPDATE);
+    update.client = Some(subset);
+    broadcast(shared, &update, None).await;
 }
 
 async fn handle_eam_disconnect(
@@ -1460,6 +1501,7 @@ async fn route_voice_packet(
         guid: String,
         coalition: i64,
         gateway: bool,
+        gateway_client: bool,
         radio_info: Option<Value>,
     }
     let peers: Vec<Peer> = {
@@ -1475,6 +1517,7 @@ async fn route_voice_packet(
                     .and_then(Value::as_i64)
                     .unwrap_or(0),
                 gateway: flag(&state.client, "Gateway"),
+                gateway_client: flag(&state.client, "GatewayClient"),
                 radio_info: state.client.get("RadioInfo").cloned(),
             })
             .collect()
@@ -1493,6 +1536,11 @@ async fn route_voice_packet(
         targets.insert(*endpoint);
     }
     for peer in &peers {
+        // Upstream skips gateway-proxied clients as recipients
+        // entirely (their audio arrives via the gateway session).
+        if peer.gateway_client {
+            continue;
+        }
         let Some(endpoint) = endpoints.get(&peer.guid) else {
             continue;
         };
