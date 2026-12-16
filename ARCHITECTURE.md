@@ -77,6 +77,7 @@ DCS cockpit/terrain state belongs to a later adapter. A phone in TOC mode does n
 - `scripts/test_reference_codec.py`: bidirectional Rust/C# codec verification.
 - `scripts/test_stock_server.py`: checksum-pinned official server verification in an isolated Linux network.
 - `tools/reference-fixtures/`: .NET harness linking unchanged external upstream sources.
+- `tools/stock-client-probe/`: .NET probe linking upstream client TCP/UDP handlers unchanged; driven by `scripts/test_stock_client.py` against the Rust server.
 - `scripts/reference_fixtures.py`: pinned-source and independent-fixture verification.
 - `fuzz/`: isolated voice/control libFuzzer targets.
 - `scripts/check.py`: standard-library Python driver for documentation and Cargo checks.

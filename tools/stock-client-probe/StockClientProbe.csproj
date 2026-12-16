@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <!-- The stock SRS 2.4.1.0 compatibility declaration, not this tool's release version. -->
+    <AssemblyVersion>2.4.1.0</AssemblyVersion>
+  </PropertyGroup>
+  <Target Name="RequireReference" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(SrsReferenceRoot)' == ''" Text="Provide -p:SrsReferenceRoot=/path/to/pinned/upstream" />
+  </Target>
+  <!-- Linked unchanged from the pinned upstream checkout (d01f540c, see docs/PROTOCOL.md):
+       the stock client's actual TCP/UDP networking handlers and every wire-shaped
+       model they use. Shims.cs replaces only logging, the Caliburn event bus
+       plumbing, the idle-timeout settings store and updater version plumbing. -->
+  <ItemGroup>
+    <Compile Include="$(SrsReferenceRoot)/Common/Network/Client/TCPClientHandler.cs" Link="Upstream/Common/Network/Client/TCPClientHandler.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Network/Client/UDPVoiceHandler.cs" Link="Upstream/Common/Network/Client/UDPVoiceHandler.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Network/Singletons/EventBus.cs" Link="Upstream/Common/Network/Singletons/EventBus.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Network/Singletons/SyncedServerSettings.cs" Link="Upstream/Common/Network/Singletons/SyncedServerSettings.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Network/Singletons/ConnectedClientsSingleton.cs" Link="Upstream/Common/Network/Singletons/ConnectedClientsSingleton.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Settings/Setting/ServerSettingsKeys.cs" Link="Upstream/Common/Settings/Setting/ServerSettingsKeys.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/NetworkMessage.cs" Link="Upstream/Common/Models/NetworkMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/UDPVoicePacket.cs" Link="Upstream/Common/Models/UDPVoicePacket.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/RadioReceivingState.cs" Link="Upstream/Common/Models/RadioReceivingState.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/ShortGuid.cs" Link="Upstream/Common/Models/ShortGuid.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Constants.cs" Link="Upstream/Common/Constants.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/Player/SRClientBase.cs" Link="Upstream/Common/Models/Player/SRClientBase.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/Player/PlayerRadioInfoBase.cs" Link="Upstream/Common/Models/Player/PlayerRadioInfoBase.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/Player/RadioBase.cs" Link="Upstream/Common/Models/Player/RadioBase.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/Player/Modulation.cs" Link="Upstream/Common/Models/Player/Modulation.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/Player/LatLngPosition.cs" Link="Upstream/Common/Models/Player/LatLngPosition.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/Player/Ambient.cs" Link="Upstream/Common/Models/Player/Ambient.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/Player/Transponder.cs" Link="Upstream/Common/Models/Player/Transponder.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/Player/TransponderBase.cs" Link="Upstream/Common/Models/Player/TransponderBase.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/Player/DCSRadioCustom.cs" Link="Upstream/Common/Models/Player/DCSRadioCustom.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/Player/PresetChannel.cs" Link="Upstream/Common/Models/Player/PresetChannel.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/DisconnectRequestMessage.cs" Link="Upstream/Common/Models/EventMessages/DisconnectRequestMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/EAMConnectRequestMessage.cs" Link="Upstream/Common/Models/EventMessages/EAMConnectRequestMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/EAMConnectedMessage.cs" Link="Upstream/Common/Models/EventMessages/EAMConnectedMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/EAMDisconnectMessage.cs" Link="Upstream/Common/Models/EventMessages/EAMDisconnectMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/GatewayUnitDisconnectedMessage.cs" Link="Upstream/Common/Models/EventMessages/GatewayUnitDisconnectedMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/GatewayUnitUpdateMessage.cs" Link="Upstream/Common/Models/EventMessages/GatewayUnitUpdateMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/InvalidServerVersionMessage.cs" Link="Upstream/Common/Models/EventMessages/InvalidServerVersionMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/SRClientUpdateMessage.cs" Link="Upstream/Common/Models/EventMessages/SRClientUpdateMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/ServerSettingsUpdatedMessage.cs" Link="Upstream/Common/Models/EventMessages/ServerSettingsUpdatedMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/TCPClientStatusMessage.cs" Link="Upstream/Common/Models/EventMessages/TCPClientStatusMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/UnitUpdateMessage.cs" Link="Upstream/Common/Models/EventMessages/UnitUpdateMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Models/EventMessages/VOIPStatusMessage.cs" Link="Upstream/Common/Models/EventMessages/VOIPStatusMessage.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Helpers/JsonNetworkPropertiesResolver.cs" Link="Upstream/Common/Helpers/JsonNetworkPropertiesResolver.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Helpers/JsonNetworkIgnoreSerializationAttribute.cs" Link="Upstream/Common/Helpers/JsonNetworkIgnoreSerializationAttribute.cs" />
+    <Compile Include="$(SrsReferenceRoot)/Common/Helpers/PropertyChangedBaseClass.cs" Link="Upstream/Common/Helpers/PropertyChangedBaseClass.cs" />
+  </ItemGroup>
+</Project>
