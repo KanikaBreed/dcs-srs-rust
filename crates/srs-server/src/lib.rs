@@ -32,8 +32,8 @@
 //! but an oversized (>1 MiB) frame disconnects (fail-closed here,
 //! upstream has no cap); coalition passwords are never sent in the
 //! settings dict (upstream's `ToDictionary` includes them — we send
-//! empty strings instead); no UPnP, client-export file, LotATC
-//! export, or transmission logging.
+//! empty strings instead); no UPnP, LotATC export, or
+//! transmission logging.
 
 use serde_json::{Map, Value, json};
 use srs_protocol::control::{ControlMessage, MAX_FRAME_BYTES, MessageType};
@@ -108,6 +108,17 @@ pub struct Config {
     /// executable; ours is this path, default `banned.txt` in the
     /// working directory). Loaded at bind, appended on ban.
     pub banned_file: std::path::PathBuf,
+    /// Periodic client-list export enabled (upstream
+    /// `CLIENT_EXPORT_ENABLED`, default false): while enabled, the
+    /// roster export JSON is rewritten to `client_export_path`
+    /// every 5 s (upstream `StartExport` cadence).
+    pub client_export_enabled: bool,
+    /// Client-export file path (upstream
+    /// `CLIENT_EXPORT_FILE_PATH`, default `clients-list.json`;
+    /// upstream resolves bare names beside the executable, ours is
+    /// used as given relative to the working directory). Parent
+    /// directories are created as needed.
+    pub client_export_path: std::path::PathBuf,
 }
 
 impl Default for Config {
@@ -131,6 +142,8 @@ impl Default for Config {
             http_port: 8080,
             http_api_key: String::new(),
             banned_file: std::path::PathBuf::from("banned.txt"),
+            client_export_enabled: false,
+            client_export_path: std::path::PathBuf::from("clients-list.json"),
         }
     }
 }
@@ -300,6 +313,7 @@ impl Server {
         tokio::spawn(async move {
             voice_loop(shared, udp).await;
         });
+        spawn_client_export(self.shared.clone());
         if let Some(http) = self.http_listener {
             let shared = self.shared.clone();
             tokio::spawn(async move {
@@ -538,6 +552,62 @@ async fn write_http_response(
     let _ = stream.shutdown().await;
 }
 
+/// Serialize the current roster as upstream's `ClientListExport`
+/// JSON (plus trailing newline), in this server's rebroadcast
+/// client-subset form. Shared by `GET /clients` and the periodic
+/// client-export file.
+async fn clients_export_json(shared: &Arc<Shared>) -> Vec<u8> {
+    let config = config_snapshot(shared);
+    let clients: Vec<Value> = {
+        let clients = shared.clients.lock().await;
+        clients
+            .values()
+            .map(|state| Value::Object(subset_client(&state.client, true)))
+            .collect()
+    };
+    let export = json!({
+        "Clients": clients,
+        "ServerVersion": config.version,
+    });
+    let mut body = serde_json::to_string(&export)
+        .unwrap_or_default()
+        .into_bytes();
+    body.push(b'\n');
+    body
+}
+
+/// Periodic client-export writer (upstream `StartExport`): every
+/// 5 s, while the live config enables it, rewrite the roster
+/// export to the configured path (creating parent directories).
+/// Runs unconditionally so a config reload can toggle it; write
+/// failures are logged and the loop continues.
+fn spawn_client_export(shared: Arc<Shared>) {
+    tokio::spawn(async move {
+        loop {
+            let config = config_snapshot(&shared);
+            if config.client_export_enabled {
+                let body = clients_export_json(&shared).await;
+                let path = &config.client_export_path;
+                if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
+                    && let Err(error) = std::fs::create_dir_all(parent)
+                {
+                    eprintln!(
+                        "srs-server: could not create client-export directory {}: {error}",
+                        parent.display()
+                    );
+                }
+                if let Err(error) = std::fs::write(path, &body) {
+                    eprintln!(
+                        "srs-server: could not write client export {}: {error}",
+                        path.display()
+                    );
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+}
+
 /// One bounded HTTP admin request (upstream `HttpServer`): the
 /// `X-API-KEY` header is verified before routing (401), then
 /// `GET /clients` exports the roster and the POST kick/ban routes
@@ -591,22 +661,7 @@ async fn handle_http_connection(shared: Arc<Shared>, mut stream: TcpStream) {
     }
     let (status, body, content_type) = match (method, path) {
         ("GET", HTTP_CLIENTS) => {
-            let config = config_snapshot(&shared);
-            let clients: Vec<Value> = {
-                let clients = shared.clients.lock().await;
-                clients
-                    .values()
-                    .map(|state| Value::Object(subset_client(&state.client, true)))
-                    .collect()
-            };
-            let export = json!({
-                "Clients": clients,
-                "ServerVersion": config.version,
-            });
-            let mut body = serde_json::to_string(&export)
-                .unwrap_or_default()
-                .into_bytes();
-            body.push(b'\n');
+            let body = clients_export_json(&shared).await;
             (200, body, Some("application/json"))
         }
         ("POST", path) if path.starts_with(HTTP_BAN_GUID) => {
@@ -1367,6 +1422,12 @@ pub fn parse_config_str(text: &str, base: Config) -> Result<Config, String> {
             "HTTP_SERVER_API_KEY" => {
                 config.http_api_key = value.to_owned();
             }
+            "CLIENT_EXPORT_ENABLED" => {
+                config.client_export_enabled = parse_bool(key, value, line_no)?;
+            }
+            "CLIENT_EXPORT_FILE_PATH" => {
+                config.client_export_path = std::path::PathBuf::from(value);
+            }
             _ => {
                 config
                     .settings_overrides
@@ -1476,5 +1537,13 @@ fn settings_dict(shared: &Arc<Shared>) -> BTreeMap<String, String> {
     );
     dict.insert("HTTP_SERVER_PORT".into(), config.http_port.to_string());
     dict.insert("HTTP_SERVER_ADDRESS".into(), config.http_address.clone());
+    dict.insert(
+        "CLIENT_EXPORT_ENABLED".into(),
+        config.client_export_enabled.to_string(),
+    );
+    dict.insert(
+        "CLIENT_EXPORT_FILE_PATH".into(),
+        config.client_export_path.to_string_lossy().into_owned(),
+    );
     dict
 }
