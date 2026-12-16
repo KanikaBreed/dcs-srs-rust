@@ -25,8 +25,20 @@
 //! at bind time (config reloads rotate the effective API key but
 //! never rebind), matching the live-reload listener rule.
 //!
+//! Gateway-proxied clients (`GATEWAY_CLIENT_*` updates from a
+//! gateway session, upstream `HandleGatewayClientUpdate`): a
+//! proxied client is registered into the roster on first sight,
+//! metadata/full updates rebroadcast in upstream's subset shapes
+//! (including upstream's quirk that a full update for an already
+//! known proxied client rebroadcasts the *stored* state rather
+//! than the message's radios), explicit gateway disconnects and
+//! the gateway session's own disconnect cascade remove them.
+//! Proxied entries share the gateway connection's outbox (deduped
+//! per connection in broadcasts, like upstream's per-session
+//! multicast) and are skipped as voice recipients.
+//!
 //! Deliberate limits:
-//! gateway message types are ignored; a slow client's bounded
+//! a slow client's bounded
 //! outbox (256 frames) disconnects it instead of upstream's 50 MB
 //! pending-buffer rule; malformed frames are dropped like upstream
 //! but an oversized (>1 MiB) frame disconnects (fail-closed here,
@@ -161,9 +173,14 @@ impl Default for Config {
     }
 }
 
+/// One physical connection's outbox plus the roster guids on it.
+type OutboxGroup = (Arc<mpsc::Sender<Vec<u8>>>, Vec<String>);
+
 struct ClientState {
     client: Map<String, Value>,
-    outbox: mpsc::Sender<Vec<u8>>,
+    /// Session outbox; Arc-shared so a gateway session and its
+    /// proxied entries dedupe to one physical connection.
+    outbox: Arc<mpsc::Sender<Vec<u8>>>,
     /// TCP peer address (upstream ban-by-IP source).
     remote: SocketAddr,
     /// Kick signal (upstream `KickClient`): setting it closes the
@@ -359,10 +376,13 @@ struct Conn {
     /// successful registration, and forever for duplicate-guid
     /// connections, mirroring upstream's session state).
     guid: Option<String>,
-    outbox: mpsc::Sender<Vec<u8>>,
+    outbox: Arc<mpsc::Sender<Vec<u8>>>,
     remote: SocketAddr,
     kick_tx: watch::Sender<bool>,
     kick_rx: watch::Receiver<bool>,
+    /// Proxied client guids announced through this gateway session
+    /// (upstream session `GatewayClients`), cascaded on disconnect.
+    gateway_clients: HashSet<String>,
 }
 
 async fn handle_connection(
@@ -387,10 +407,11 @@ async fn handle_connection(
     let (kick_tx, kick_rx) = watch::channel(false);
     let mut conn = Conn {
         guid: None,
-        outbox: tx,
+        outbox: Arc::new(tx),
         remote: peer,
         kick_tx,
         kick_rx,
+        gateway_clients: HashSet::new(),
     };
     // Reader task feeds complete lines over a bounded channel so the
     // dispatch loop can also react to an administrative kick
@@ -462,6 +483,20 @@ async fn cleanup(shared: &Arc<Shared>, conn: &Conn) {
         let mut message = outgoing(shared, MessageType::CLIENT_DISCONNECT);
         message.client = Some(state.client);
         broadcast(shared, &message, None).await;
+    }
+    // Gateway cascade (upstream `HandleClientDisconnect`): proxied
+    // clients announced through this session leave with it.
+    for proxied in &conn.gateway_clients {
+        let removed = {
+            let mut clients = shared.clients.lock().await;
+            clients.remove(proxied)
+        };
+        shared.voice.lock().await.remove(proxied);
+        if let Some(state) = removed {
+            let mut message = outgoing(shared, MessageType::CLIENT_DISCONNECT);
+            message.client = Some(state.client);
+            broadcast(shared, &message, None).await;
+        }
     }
 }
 
@@ -893,26 +928,39 @@ async fn handle_http_connection(shared: Arc<Shared>, mut stream: TcpStream) {
 }
 
 /// Snapshot outboxes (minus `except`), then queue the encoded frame
-/// to each. Full outboxes are evicted (their sessions then end and
-/// their own cleanup broadcasts the disconnect).
+/// to each physical connection once (gateway-proxied entries share
+/// their gateway session's outbox, like upstream's per-session
+/// multicast; an `except` guid suppresses its whole connection).
+/// Full outboxes are evicted (their sessions then end and their
+/// own cleanup broadcasts the disconnect).
 async fn broadcast(shared: &Arc<Shared>, message: &ControlMessage, except: Option<&str>) {
     let Ok(bytes) = message.encode() else {
         return;
     };
-    let targets: Vec<(String, mpsc::Sender<Vec<u8>>)> = {
+    // Group guids by shared outbox identity.
+    let mut groups: Vec<OutboxGroup> = Vec::new();
+    {
         let clients = shared.clients.lock().await;
-        clients
-            .iter()
-            .filter(|(guid, _)| Some(guid.as_str()) != except)
-            .map(|(guid, state)| (guid.clone(), state.outbox.clone()))
-            .collect()
-    };
+        for (guid, state) in clients.iter() {
+            match groups
+                .iter_mut()
+                .find(|(tx, _)| Arc::ptr_eq(tx, &state.outbox))
+            {
+                Some((_, guids)) => guids.push(guid.clone()),
+                None => groups.push((state.outbox.clone(), vec![guid.clone()])),
+            }
+        }
+    }
     let mut evict = Vec::new();
-    for (guid, tx) in targets {
+    for (tx, guids) in &groups {
+        if guids.iter().any(|guid| Some(guid.as_str()) == except) {
+            continue;
+        }
         if tx.try_send(bytes.clone()).is_err() {
-            // Full (slow consumer) or closed: evict; its handler
-            // then ends and cleanup finds it already gone.
-            evict.push(guid);
+            // Full (slow consumer) or closed: evict every entry on
+            // this connection; its handler then ends and cleanup
+            // finds them already gone.
+            evict.extend(guids.iter().cloned());
         }
     }
     if !evict.is_empty() {
@@ -943,6 +991,24 @@ fn send_conn(conn: &Conn, message: &ControlMessage) {
 
 /// Returns false when the connection must close.
 async fn handle_message(shared: &Arc<Shared>, conn: &mut Conn, message: ControlMessage) -> bool {
+    // Gateway-proxied updates bypass session registration entirely
+    // (upstream `HandleMessage`): the proxied client is registered
+    // into the roster by the gateway handler itself.
+    if matches!(
+        message.message_type,
+        MessageType::GATEWAY_CLIENT_FULL_UPDATE | MessageType::GATEWAY_CLIENT_METADATA_UPDATE
+    ) {
+        let msg_client = message.client.clone().unwrap_or_default();
+        let msg_guid = msg_client
+            .get("ClientGuid")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if let Some(guid) = &msg_guid {
+            conn.gateway_clients.insert(guid.clone());
+        }
+        handle_gateway_update(shared, conn, &message, &msg_client, msg_guid.as_deref()).await;
+        return true;
+    }
     if conn.guid.is_none() {
         match register(shared, conn, &message).await {
             Ok(Register::Close) => return false,
@@ -1001,9 +1067,109 @@ async fn handle_message(shared: &Arc<Shared>, conn: &mut Conn, message: ControlM
         MessageType::EXTERNAL_AWACS_MODE_DISCONNECT => {
             handle_eam_disconnect(shared, conn, &msg_client, msg_guid.as_deref()).await;
         }
+        MessageType::GATEWAY_CLIENT_DISCONNECT => {
+            if let Some(guid) = &msg_guid {
+                conn.gateway_clients.remove(guid);
+                let removed = {
+                    let mut clients = shared.clients.lock().await;
+                    clients.remove(guid)
+                };
+                shared.voice.lock().await.remove(guid);
+                if removed.is_some() {
+                    // Upstream broadcasts the disconnect message's
+                    // own client object (not the stored one).
+                    let mut disconnect = outgoing(shared, MessageType::CLIENT_DISCONNECT);
+                    disconnect.client = Some(msg_client.clone());
+                    broadcast(shared, &disconnect, None).await;
+                }
+            }
+        }
         _ => {}
     }
     true
+}
+
+/// Gateway-proxied client update (upstream
+/// `HandleGatewayClientUpdate`): register on first sight (sharing
+/// the gateway connection's outbox), then metadata updates copy
+/// name/coalition/position/seat/allow-record and rebroadcast the
+/// UPDATE subset when changed, while full updates rebroadcast the
+/// *stored* client subset (upstream quirk: for an already-known
+/// proxied client the message's radios are never copied in, so
+/// its rebroadcast — and stored state — stays at first sight).
+async fn handle_gateway_update(
+    shared: &Arc<Shared>,
+    conn: &Conn,
+    message: &ControlMessage,
+    msg_client: &Map<String, Value>,
+    msg_guid: Option<&str>,
+) {
+    let Some(guid) = msg_guid else {
+        return;
+    };
+    let stale = Instant::now()
+        .checked_sub(Duration::from_secs(400))
+        .unwrap_or_else(Instant::now);
+    let mut pending_subset: Option<Map<String, Value>> = None;
+    {
+        let mut clients = shared.clients.lock().await;
+        if !clients.contains_key(guid) {
+            clients.insert(
+                guid.to_owned(),
+                ClientState {
+                    client: msg_client.clone(),
+                    outbox: conn.outbox.clone(),
+                    remote: conn.remote,
+                    // No receiver: proxied entries have no session
+                    // dispatch loop to kick (upstream's kick lookup
+                    // by session id likewise finds none for them);
+                    // the gateway disconnect cascade removes them.
+                    kick_tx: watch::channel(false).0,
+                    last_full: stale,
+                    last_meta: stale,
+                },
+            );
+        }
+        if message.message_type == MessageType::GATEWAY_CLIENT_METADATA_UPDATE {
+            let Some(state) = clients.get_mut(guid) else {
+                return;
+            };
+            if !meta_equal(&state.client, msg_client) {
+                for field in ["Name", "Coalition", "LatLngPosition", "Seat", "AllowRecord"] {
+                    match msg_client.get(field) {
+                        Some(value) => {
+                            state.client.insert(field.to_string(), value.clone());
+                        }
+                        None => {
+                            if field == "LatLngPosition" {
+                                state.client.insert(field.to_string(), json!({}));
+                            } else {
+                                state.client.remove(field);
+                            }
+                        }
+                    }
+                }
+                pending_subset = Some(subset_client(&state.client, false));
+            }
+        } else {
+            let Some(state) = clients.get(guid) else {
+                return;
+            };
+            pending_subset = Some(subset_client(&state.client, true));
+        }
+    }
+    if let Some(subset) = pending_subset {
+        let mut update = outgoing(
+            shared,
+            if message.message_type == MessageType::GATEWAY_CLIENT_METADATA_UPDATE {
+                MessageType::UPDATE
+            } else {
+                MessageType::RADIO_UPDATE
+            },
+        );
+        update.client = Some(subset);
+        broadcast(shared, &update, None).await;
+    }
 }
 
 enum Register {
