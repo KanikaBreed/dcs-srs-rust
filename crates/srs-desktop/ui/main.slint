@@ -3,7 +3,7 @@ import { Strings } from "strings.slint";
 export { Strings }
 export struct PeerRow { name: string, coalition: int }
 export struct PolicyRow { index: int, state: int }
-export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool, retransmit: bool, transmitter: string, channel: string, instructor: bool }
+export struct RadioRow { pan: int, volume: int, muted: bool, rx: bool, name: string, frequency: string, guard: string, key: string, mode: string, enabled: bool, simul: bool, rx-only: bool, retransmit: bool, transmitter: string, channel: string, instructor: bool, has-channels: bool }
 export struct BindingRow { slot: int, value: string, capturing: bool }
 export global Theme {
     in-out property<bool> light: false;
@@ -929,6 +929,17 @@ export component OverlayWindow inherits Window {
     in property<[string]> channel-names;
     in-out property<int> channel-index: -1;
     callback channel-select(int);
+    /// Per-row channel picker (upstream AWACS per-radio channel
+    /// combo role): opened by a row's CH button for that slot and
+    /// hosted at window level, not inside the tick-rebuilt row
+    /// models, so an open combo is never churned by row updates.
+    /// 0 = closed, otherwise the 1-based slot being picked for.
+    in property<int> picker-slot: 0;
+    in property<[string]> picker-names;
+    in-out property<int> picker-index: -1;
+    callback open-channel-picker(int);
+    callback close-channel-picker();
+    callback channel-select-slot(int, int);
     callback preset-reload;
     callback preset-create;
     callback ptt-changed(bool);
@@ -966,6 +977,7 @@ export component OverlayWindow inherits Window {
                     }
                     Button { text: "CH−"; min-width: 30px; clicked => { root.channel-step(idx + 1, false); } }
                     Button { text: "CH+"; min-width: 30px; clicked => { root.channel-step(idx + 1, true); } }
+                    Button { text: "CH"; min-width: 28px; enabled: radio.has-channels; accessible-label: Strings.overlay-channel; clicked => { root.open-channel-picker(idx + 1); } }
                     Button { text: radio.instructor ? "INST●" : "INST"; min-width: 36px; enabled: root.instructor-allowed; clicked => { root.instructor-toggle(idx + 1, root.instructor-unit); } }
                     Button { text: "M"; min-width: 22px; clicked => { root.toggle-mute(idx + 1); } }
                     Button { text: radio.simul ? "SIM" : "S"; min-width: 26px; clicked => { root.toggle-simul(idx + 1); } }
@@ -978,6 +990,14 @@ export component OverlayWindow inherits Window {
             TouchArea {
                 clicked => { root.select-radio(idx + 1); }
             }
+        }
+        if root.picker-slot > 0: HorizontalLayout {
+            spacing: 6px;
+            Label { text: Strings.overlay-channel; color: Theme.muted; vertical-alignment: center; }
+            ComboBox { model: root.picker-names; current-index <=> root.picker-index; enabled: root.picker-names.length > 0; accessible-label: Strings.overlay-channel; horizontal-stretch: 1;
+                selected(value) => { root.channel-select-slot(root.picker-slot, self.current-index); }
+            }
+            Button { text: "×"; clicked => { root.close-channel-picker(); } }
         }
         if root.selected >= 1 && root.selected <= root.radios.length: VerticalLayout {
             spacing: 4px;

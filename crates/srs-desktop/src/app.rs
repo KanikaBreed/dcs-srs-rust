@@ -78,6 +78,10 @@ struct App {
     channel_presets_dir: Option<std::path::PathBuf>,
     channel_sync: String,
     channel_freq_sync: u64,
+    /// Sync guards for the overlay per-row channel picker (same
+    /// signature/frequency scheme, keyed additionally by slot).
+    channel_picker_sync: String,
+    channel_picker_freq_sync: u64,
     /// Active instructor link: (slot, radio snapshot to restore on
     /// stop). Upstream replaces the AWACS radio with an intercom
     /// clone of the student's unit; ours does the same on the
@@ -150,6 +154,7 @@ fn rows(
     rx: &[bool; RADIO_COUNT],
     transmitters: &[String; RADIO_COUNT],
     channels: &[String; RADIO_COUNT],
+    has_channels: &[bool; RADIO_COUNT],
     instructor_slot: i32,
 ) -> ModelRc<RadioRow> {
     Rc::new(VecModel::from(
@@ -196,6 +201,7 @@ fn rows(
                     channels[index + 1].clone().into()
                 },
                 instructor: instructor_slot == (index + 1) as i32,
+                has_channels: has_channels[index + 1],
             })
             .collect::<Vec<_>>(),
     ))
@@ -347,6 +353,39 @@ fn channel_label(
     } else {
         format!("{}: {}", index + 1, name)
     }
+}
+
+/// Signature of a preset-channel list for one slot (slot prefix so
+/// switching the picker slot always re-pushes the model); the tick
+/// sync pushes combo models only when this changes, so an open
+/// dropdown is not churned by tick updates.
+fn channel_signature(slot: usize, channels: &[srs_client::ServerPresetChannel]) -> String {
+    let mut signature = format!("{slot}|");
+    for channel in channels {
+        signature.push_str(&channel.name);
+        signature.push('|');
+        signature.push_str(&channel.frequency_mhz.to_bits().to_string());
+        signature.push(';');
+    }
+    signature
+}
+
+/// Combo index of the channel matching a radio's current frequency
+/// (within 1 Hz, through the same MIDS mapping as selection), or
+/// -1 when no channel matches.
+fn channel_picker_index(
+    channels: &[srs_client::ServerPresetChannel],
+    modulation: Modulation,
+    frequency_hz: f64,
+) -> i32 {
+    channels
+        .iter()
+        .position(|channel| {
+            crate::dcs::channel_frequency_hz(channel, modulation)
+                .is_some_and(|hz| (hz - frequency_hz).abs() < 1.0)
+        })
+        .and_then(|index| i32::try_from(index).ok())
+        .unwrap_or(-1)
 }
 
 fn names(values: impl Iterator<Item = String>) -> ModelRc<SharedString> {
@@ -1093,6 +1132,7 @@ impl App {
             &self.radios,
             &self.monitor,
             &self.rx_active,
+            &Default::default(),
             &Default::default(),
             &Default::default(),
             self.instructor_active
@@ -2182,6 +2222,8 @@ impl App {
         }
         self.channel_sync.clear();
         self.channel_freq_sync = u64::MAX;
+        self.channel_picker_sync.clear();
+        self.channel_picker_freq_sync = u64::MAX;
         self.publish_client_presets();
         self.editor(ui);
     }
@@ -2207,7 +2249,18 @@ impl App {
     /// radio through the validated tune path (upstream
     /// `SelectRadioChannel` gates: tunable modulation only).
     fn select_channel(&mut self, ui: &MainWindow, index: i32) -> Result<(), Problem> {
-        let slot = ui.get_selected() as usize;
+        self.select_channel_on(ui, ui.get_selected() as usize, index)
+    }
+    /// Slot-targeted preset-channel selection (upstream
+    /// `RadioHelper.SelectRadioChannel(channel, radioId)`): tunes
+    /// `slot` to the channel at `index` in its effective list
+    /// through the validated edit path.
+    fn select_channel_on(
+        &mut self,
+        ui: &MainWindow,
+        slot: usize,
+        index: i32,
+    ) -> Result<(), Problem> {
         let Some(radio) = self.radios.get(slot) else {
             return Err(Problem::Radio);
         };
@@ -2931,6 +2984,61 @@ impl App {
                     );
                 }
             }
+            // Per-row channel picker: same guarded sync as the
+            // selected-radio dropdown, keyed by picker slot. The
+            // picker lives at window level (not in the tick-rebuilt
+            // row models), so pushing only on signature/frequency
+            // change keeps an open combo stable. A slot that stops
+            // being tunable or loses its channels closes the picker.
+            if overlay.get_picker_slot() > 0 {
+                let picker = usize::try_from(overlay.get_picker_slot())
+                    .ok()
+                    .and_then(|slot| {
+                        self.radios
+                            .get(slot)
+                            .filter(|radio| {
+                                !matches!(
+                                    radio.modulation,
+                                    Modulation::DISABLED | Modulation::INTERCOM
+                                )
+                            })
+                            .map(|radio| {
+                                (
+                                    slot,
+                                    radio.name.clone(),
+                                    radio.modulation,
+                                    radio.frequency_hz,
+                                )
+                            })
+                    });
+                match picker {
+                    Some((slot, radio_name, modulation, frequency_hz)) => {
+                        let channels = self.effective_channels(&radio_name);
+                        if channels.is_empty() {
+                            overlay.set_picker_slot(0);
+                        } else {
+                            let signature = channel_signature(slot, &channels);
+                            if signature != self.channel_picker_sync {
+                                self.channel_picker_sync = signature;
+                                self.channel_picker_freq_sync = u64::MAX;
+                                overlay.set_picker_names(names(channels.iter().enumerate().map(
+                                    |(index, channel)| channel_label(index, channel, modulation),
+                                )));
+                            }
+                            let bits = frequency_hz.to_bits();
+                            if bits != self.channel_picker_freq_sync {
+                                self.channel_picker_freq_sync = bits;
+                                overlay.set_picker_index(channel_picker_index(
+                                    &channels,
+                                    modulation,
+                                    frequency_hz,
+                                ));
+                            }
+                        }
+                    }
+                    None => overlay.set_picker_slot(0),
+                }
+            }
             if overlay.get_selected() != ui.get_selected()
                 && let Some(radio) = self.radios.get(ui.get_selected() as usize)
             {
@@ -2961,9 +3069,11 @@ impl App {
             // frequency against each radio's effective preset
             // list, like the selected-radio dropdown index).
             let mut channel_labels: [String; RADIO_COUNT] = Default::default();
+            let mut has_channels: [bool; RADIO_COUNT] = Default::default();
             for (slot, radio) in self.radios.iter().enumerate().skip(1) {
                 if matches!(radio.modulation, Modulation::AM | Modulation::FM) {
                     let channels = self.effective_channels(&radio.name);
+                    has_channels[slot] = !channels.is_empty();
                     if let Some(channel) = channels.iter().find(|channel| {
                         crate::dcs::channel_frequency_hz(channel, radio.modulation)
                             .is_some_and(|hz| (hz - radio.frequency_hz).abs() < 1.0)
@@ -2978,6 +3088,7 @@ impl App {
                 &self.rx_active,
                 transmitters,
                 &channel_labels,
+                &has_channels,
                 self.instructor_active
                     .as_ref()
                     .map_or(-1, |(slot, _)| *slot as i32),
@@ -3067,6 +3178,7 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         &[false; RADIO_COUNT],
         &Default::default(),
         &Default::default(),
+        &Default::default(),
         -1,
     ));
     let recording_base_dir = profile_path
@@ -3116,6 +3228,8 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
         channel_presets_dir,
         channel_sync: String::new(),
         channel_freq_sync: u64::MAX,
+        channel_picker_sync: String::new(),
+        channel_picker_freq_sync: u64::MAX,
         instructor_allowed: false,
         overlay_ptt_held: false,
         overlay_generation: 0,
@@ -3464,6 +3578,46 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
                             keyboard::RadioAction::ChannelDown
                         },
                     );
+                }
+            });
+        }
+        {
+            let state = app.clone();
+            overlay.on_open_channel_picker(move |slot| {
+                if let Ok(mut state) = state.try_borrow_mut() {
+                    // Toggling: reopening the open slot closes the picker;
+                    // switching slots forces a guarded model re-push.
+                    let open = state
+                        .overlay
+                        .as_ref()
+                        .is_some_and(|overlay| overlay.get_picker_slot() == slot);
+                    if open {
+                        if let Some(overlay) = &state.overlay {
+                            overlay.set_picker_slot(0);
+                        }
+                    } else if state.overlay.is_some() {
+                        state.channel_picker_sync.clear();
+                        state.channel_picker_freq_sync = u64::MAX;
+                        if let Some(overlay) = &state.overlay {
+                            overlay.set_picker_slot(slot);
+                        }
+                    }
+                }
+            });
+            let state = app.clone();
+            overlay.on_close_channel_picker(move || {
+                if let Ok(state) = state.try_borrow()
+                    && let Some(overlay) = &state.overlay
+                {
+                    overlay.set_picker_slot(0);
+                }
+            });
+            let state = app.clone();
+            let main = ui.as_weak();
+            overlay.on_channel_select_slot(move |slot, index| {
+                if let (Some(main), Ok(mut state)) = (main.upgrade(), state.try_borrow_mut()) {
+                    let result = state.select_channel_on(&main, slot as usize, index);
+                    main.set_problem(result.err().unwrap_or(Problem::None) as i32);
                 }
             });
         }
@@ -4467,9 +4621,14 @@ mod device_tests {
 
 #[cfg(test)]
 mod pure_tests {
-    use super::{App, assign_binding, binding_model, binding_text};
+    use super::{
+        App, DEFAULT_MONITOR, RADIO_COUNT, RadioRow, assign_binding, binding_model, binding_text,
+        channel_picker_index, channel_signature, rows,
+    };
     use crate::profiles::{BINDING_COUNT, BindingKey, KeyBinding};
     use slint::Model;
+    use srs_client::{Radio, disabled_radios};
+    use srs_protocol::voice::Modulation;
 
     fn chord(key: BindingKey) -> KeyBinding {
         KeyBinding {
@@ -4479,6 +4638,79 @@ mod pure_tests {
             alt: false,
         }
     }
+    #[test]
+    fn channel_picker_helpers_match_and_sign() {
+        let channels = vec![
+            srs_client::ServerPresetChannel {
+                name: "Guard".into(),
+                frequency_mhz: 251.0,
+            },
+            srs_client::ServerPresetChannel {
+                name: "Tower".into(),
+                frequency_mhz: 253.125,
+            },
+        ];
+        assert_eq!(
+            channel_picker_index(&channels, Modulation::AM, 253_125_000.0),
+            1
+        );
+        assert_eq!(
+            channel_picker_index(&channels, Modulation::AM, 251_000_000.4),
+            0,
+            "sub-Hz match still resolves"
+        );
+        assert_eq!(
+            channel_picker_index(&channels, Modulation::AM, 999_000_000.0),
+            -1
+        );
+        assert_eq!(channel_picker_index(&[], Modulation::AM, 251e6), -1);
+        // MIDS entries match through the Link-16 channel mapping.
+        let mids = vec![srs_client::ServerPresetChannel {
+            name: String::new(),
+            frequency_mhz: 42.0,
+        }];
+        let hz = srs_core::mids_channel_frequency_hz(42);
+        assert_eq!(channel_picker_index(&mids, Modulation::MIDS, hz), 0);
+        // Signatures key by slot and list content (sync-guard contract).
+        assert_ne!(
+            channel_signature(1, &channels),
+            channel_signature(2, &channels)
+        );
+        let mut changed = channels.clone();
+        changed[0].frequency_mhz = 251.5;
+        assert_ne!(
+            channel_signature(1, &channels),
+            channel_signature(1, &changed)
+        );
+        assert_eq!(
+            channel_signature(1, &channels),
+            channel_signature(1, &channels),
+            "identical lists keep the guard stable across ticks"
+        );
+    }
+
+    #[test]
+    fn rows_carry_has_channels_per_slot() {
+        let mut radios = disabled_radios();
+        radios[1] = Radio::tuned(251e6, Modulation::AM);
+        radios[2] = Radio::tuned(253e6, Modulation::FM);
+        let mut has = [false; RADIO_COUNT];
+        has[2] = true;
+        let model = rows(
+            &radios,
+            &DEFAULT_MONITOR,
+            &[false; RADIO_COUNT],
+            &Default::default(),
+            &Default::default(),
+            &has,
+            -1,
+        );
+        let first: RadioRow = model.row_data(0).unwrap();
+        let second: RadioRow = model.row_data(1).unwrap();
+        assert!(!first.has_channels, "slot 1 has no channels");
+        assert!(second.has_channels, "slot 2 has channels");
+    }
+
     #[test]
     fn assigning_a_chord_clears_it_from_other_actions() {
         let mut bindings = crate::profiles::default_bindings();
