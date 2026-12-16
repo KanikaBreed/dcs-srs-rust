@@ -15,7 +15,9 @@ Usage: srs-server [--config <server.cfg>] [--bind <ip>] [--port <n>] [--eam] [--
                   [--http] [--http-bind <ip|localhost>] [--http-port <n>]
                   [--http-api-key <key>] [--banned-file <path>]
                   [--client-export] [--client-export-file <path>]
-                  [--lotatc-export] [--lotatc-ip <ip>] [--lotatc-port <n>] [--help]
+                  [--lotatc-export] [--lotatc-ip <ip>] [--lotatc-port <n>]
+                  [--transmission-log [--transmission-log-retention <days>]
+                   [--transmission-log-dir <path>]] [--help]
 
 Defaults match upstream server-setting defaults: bind 0.0.0.0,
 port 5002, External AWACS Mode disabled, declared version 2.4.1.0.
@@ -120,6 +122,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .next()
                     .ok_or("missing value for --lotatc-port")?
                     .parse()?;
+            }
+            "--transmission-log" => config.transmission_log_enabled = true,
+            "--transmission-log-retention" => {
+                config.transmission_log_retention_days = args
+                    .next()
+                    .ok_or("missing value for --transmission-log-retention")?
+                    .parse()?;
+            }
+            "--transmission-log-dir" => {
+                config.transmission_log_dir = std::path::PathBuf::from(
+                    args.next()
+                        .ok_or("missing value for --transmission-log-dir")?,
+                );
             }
             "--client-export" => config.client_export_enabled = true,
             "--client-export-file" => {
