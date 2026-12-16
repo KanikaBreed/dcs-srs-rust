@@ -1,0 +1,1538 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: dcs-srs-rust\n"
+"Language: de\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgctxt "nav.settings"
+msgid "Settings"
+msgstr "Einstellungen"
+
+msgctxt "general.setup"
+msgid "Client setup"
+msgstr "Client-Einrichtung"
+
+msgctxt "general.devices"
+msgid "Audio devices"
+msgstr "Audiogeräte"
+
+msgctxt "general.eam"
+msgid "Standalone / External AWACS"
+msgstr "Standalone / External AWACS"
+
+msgctxt "general.radios"
+msgid "Open radio panel"
+msgstr "Funkgerätebereich öffnen"
+
+msgctxt "general.server"
+msgid "SRS server"
+msgstr "SRS-Server"
+
+msgctxt "general.audio"
+msgid "Local audio"
+msgstr "Lokales Audio"
+
+msgctxt "general.connected"
+msgid "Connected"
+msgstr "Verbunden"
+
+msgctxt "general.offline"
+msgid "Disconnected"
+msgstr "Getrennt"
+
+msgctxt "general.testing"
+msgid "Testing devices"
+msgstr "Geräte werden getestet"
+
+msgctxt "general.changing"
+msgid "Opening / closing streams"
+msgstr "Streams werden geöffnet / geschlossen"
+
+msgctxt "general.open"
+msgid "Streams open"
+msgstr "Streams offen"
+
+msgctxt "general.closed"
+msgid "Streams closed"
+msgstr "Streams geschlossen"
+
+msgctxt "general.boundary"
+msgid "Standalone radio client • DCS cockpit sync is opt-in (Settings)."
+msgstr "Standalone-Funkclient • DCS-Cockpit-Abgleich ist optional (Einstellungen)."
+
+msgctxt "settings.help"
+msgid "Choose audio devices in General. Radio receive volume, mute and headphone pan are in Radios. Keyboard and HOTAS bindings are in Controls."
+msgstr "Audiogeräte in Allgemein wählen. Empfangslautstärke, Stummschaltung und Kopfhörer-Pan der Funkgeräte sind unter Funkgeräte. Tastatur- und HOTAS-Belegungen sind unter Steuerung."
+
+msgctxt "audio.test"
+msgid "Offline audio check"
+msgstr "Offline-Audiotest"
+
+msgctxt "audio.test-help"
+msgid "Tests use the selected devices for up to 15 seconds. Wear headphones for microphone playback. No recording or server connection."
+msgstr "Die Tests nutzen die gewählten Geräte bis zu 15 Sekunden. Kopfhörer für die Mikrofonwiedergabe tragen. Keine Aufnahme und keine Serververbindung."
+
+msgctxt "audio.capture"
+msgid "Microphone level"
+msgstr "Mikrofonpegel"
+
+msgctxt "audio.loopback"
+msgid "Hear microphone"
+msgstr "Mikrofon hören"
+
+msgctxt "audio.stereo"
+msgid "Left / right tones"
+msgstr "Töne links / rechts"
+
+msgctxt "audio.stop"
+msgid "Stop test"
+msgstr "Test stoppen"
+
+msgctxt "audio.clipped"
+msgid "Clipped samples:"
+msgstr "Übersteuerte Samples:"
+
+msgctxt "input.keyboard-pad"
+msgid "Push to talk. Hold Space while focused. Tap and release once to arm."
+msgstr "Push-to-Talk. Leertaste gedrückt halten, solange dieses Fenster fokussiert ist. Einmal antippen und loslassen zum Aktivieren."
+
+msgctxt "audio.level"
+msgid "Microphone peak"
+msgstr "Mikrofon-Spitzenpegel"
+
+msgctxt "audio.mono"
+msgid "Mono output — both cues use one channel"
+msgstr "Mono-Ausgabe — beide Hinweise nutzen einen Kanal"
+
+msgctxt "audio.left"
+msgid "Tone: LEFT ear"
+msgstr "Ton: LINKES Ohr"
+
+msgctxt "audio.right"
+msgid "Tone: RIGHT ear"
+msgstr "Ton: RECHTES Ohr"
+
+msgctxt "audio.active"
+msgid "OFFLINE AUDIO TEST • Devices open"
+msgstr "OFFLINE-AUDIOTEST • Geräte offen"
+
+msgctxt "audio.opening"
+msgid "Opening selected audio devices"
+msgstr "Gewählte Audiogeräte werden geöffnet"
+
+msgctxt "audio.running"
+msgid "Audio test running"
+msgstr "Audiotest läuft"
+
+msgctxt "audio.complete"
+msgid "Audio test complete"
+msgstr "Audiotest abgeschlossen"
+
+msgctxt "audio.cancelled"
+msgid "Audio test stopped"
+msgstr "Audiotest gestoppt"
+
+msgctxt "audio.interrupted"
+msgid "Audio test interrupted; start again"
+msgstr "Audiotest unterbrochen; neu starten"
+
+msgctxt "audio.failed"
+msgid "Audio test failed; check selected devices"
+msgstr "Audiotest fehlgeschlagen; gewählte Geräte prüfen"
+
+msgctxt "input.portal-description"
+msgid "DCS SRS Rust push to talk"
+msgstr "DCS SRS Rust Push-to-Talk"
+
+msgctxt "desktop.preview"
+msgid "UI PREVIEW • No audio or network"
+msgstr "UI-VORSCHAU • Kein Audio oder Netzwerk"
+
+msgctxt "desktop.title"
+msgid "DCS SRS Rust"
+msgstr "DCS SRS Rust"
+
+msgctxt "desktop.subtitle"
+msgid "TOC • Desktop preview"
+msgstr "TOC • Desktop-Vorschau"
+
+msgctxt "desktop.server"
+msgid "Server hostname or IP:port"
+msgstr "Server-Hostname oder IP:Port"
+
+msgctxt "desktop.callsign"
+msgid "Callsign"
+msgstr "Rufzeichen"
+
+msgctxt "desktop.password"
+msgid "Coalition password"
+msgstr "Koalitionspasswort"
+
+msgctxt "desktop.microphone"
+msgid "Microphone"
+msgstr "Mikrofon"
+
+msgctxt "desktop.output"
+msgid "Headphones / output"
+msgstr "Kopfhörer / Ausgabe"
+
+msgctxt "desktop.system-default"
+msgid "System default"
+msgstr "Systemstandard"
+
+msgctxt "desktop.connect"
+msgid "Connect & open audio"
+msgstr "Verbinden & Audio öffnen"
+
+msgctxt "desktop.disconnect"
+msgid "Disconnect"
+msgstr "Trennen"
+
+msgctxt "desktop.offline"
+msgid "OFFLINE • Audio closed"
+msgstr "OFFLINE • Audio geschlossen"
+
+msgctxt "desktop.connecting"
+msgid "CONNECTING • PTT unavailable"
+msgstr "VERBINDUNG WIRD AUFGEBAUT • PTT nicht verfügbar"
+
+msgctxt "desktop.receiving"
+msgid "READY • Monitoring tuned radios"
+msgstr "BEREIT • Abgestimmte Funkgeräte werden überwacht"
+
+msgctxt "desktop.transmitting"
+msgid "TX • Local microphone transmission"
+msgstr "TX • Lokale Mikrofonübertragung"
+
+msgctxt "desktop.stopped"
+msgid "STOPPED • Audio closed"
+msgstr "GESTOPPT • Audio geschlossen"
+
+msgctxt "desktop.stopping"
+msgid "DISCONNECTING • Releasing audio"
+msgstr "TRENNUNG • Audio wird freigegeben"
+
+msgctxt "desktop.rx"
+msgid "RX • Incoming audio"
+msgstr "RX • Eingehendes Audio"
+
+msgctxt "desktop.radios"
+msgid "RADIOS"
+msgstr "FUNKGERÄTE"
+
+msgctxt "desktop.frequency"
+msgid "Frequency (MHz)"
+msgstr "Frequenz (MHz)"
+
+msgctxt "desktop.channel"
+msgid "Channel"
+msgstr "Kanal"
+
+msgctxt "desktop.preset-reload"
+msgid "Reload"
+msgstr "Neu laden"
+
+msgctxt "desktop.preset-create"
+msgid "Create"
+msgstr "Erstellen"
+
+msgctxt "desktop.modulation"
+msgid "Modulation"
+msgstr "Modulation"
+
+msgctxt "desktop.guard"
+msgid "Guard (MHz; blank = off)"
+msgstr "Guard (MHz; leer = aus)"
+
+msgctxt "desktop.key"
+msgid "Simulated key (1–255; blank = off)"
+msgstr "Simulierter Schlüssel (1–255; leer = aus)"
+
+msgctxt "desktop.tune"
+msgid "Apply tuning"
+msgstr "Abstimmung übernehmen"
+
+msgctxt "desktop.apply"
+msgid "Apply"
+msgstr "Übernehmen"
+
+msgctxt "desktop.disable"
+msgid "Disable radio"
+msgstr "Funkgerät deaktivieren"
+
+msgctxt "desktop.off"
+msgid "OFF"
+msgstr "AUS"
+
+msgctxt "ptt.background-ready"
+msgid "BACKGROUND ARMED"
+msgstr "HINTERGRUND AKTIVIERT"
+
+msgctxt "radio.last-tx"
+msgid "Last transmission: {0}"
+msgstr "Letzte Übertragung: {0}"
+
+msgctxt "ptt.mouse-talk"
+msgid "HOLD TO TALK"
+msgstr "ZUM SPRECHEN HALTEN"
+
+msgctxt "ptt.key-talk"
+msgid "HOLD TO TALK • F{0}"
+msgstr "ZUM SPRECHEN HALTEN • F{0}"
+
+msgctxt "desktop.release"
+msgid "TRANSMITTING • Release to stop"
+msgstr "ÜBERTRAGUNG • Loslassen zum Stoppen"
+
+msgctxt "ptt.mouse-arm"
+msgid "TAP & RELEASE THIS PAD TO ARM"
+msgstr "DIESES FELD ANTIPPEN UND LOSLASSEN ZUM AKTIVIEREN"
+
+msgctxt "ptt.key-arm"
+msgid "TAP & RELEASE TO ARM • F{0} or this pad"
+msgstr "ANTIPPEN UND LOSLASSEN ZUM AKTIVIEREN • F{0} oder dieses Feld"
+
+msgctxt "audio.levels"
+msgid "Audio levels"
+msgstr "Audiopegel"
+
+msgctxt "audio.mic-gain"
+msgid "Microphone gain"
+msgstr "Mikrofonverstärkung"
+
+msgctxt "audio.output-gain"
+msgid "Output gain"
+msgstr "Ausgabeverstärkung"
+
+msgctxt "audio.balance"
+msgid "Balance"
+msgstr "Balance"
+
+msgctxt "audio.percent"
+msgid "{0}%"
+msgstr "{0} %"
+
+msgctxt "audio.levels-help"
+msgid "Applies to the live session: microphone gain from the next transmitted frame; output/balance changes flush queued audio. Balance has no effect on mono output devices. Use Save controls to persist."
+msgstr "Gilt für die laufende Sitzung: Mikrofonverstärkung ab dem nächsten übertragenen Frame; Ausgabe-/Balance-Änderungen verwerfen wartendes Audio. Balance wirkt nicht bei Mono-Ausgaben. Mit Steuerung speichern dauerhaft übernehmen."
+
+msgctxt "audio.vox"
+msgid "Voice-activated transmission (VOX)"
+msgstr "Sprachaktivierte Übertragung (VOX)"
+
+msgctxt "audio.vox-threshold"
+msgid "VOX threshold"
+msgstr "VOX-Schwelle"
+
+msgctxt "audio.vox-hold"
+msgid "VOX hold (ms)"
+msgstr "VOX-Haltedauer (ms)"
+
+msgctxt "audio.db"
+msgid "{0} dB"
+msgstr "{0} dB"
+
+msgctxt "audio.ms"
+msgid "{0} ms"
+msgstr "{0} ms"
+
+msgctxt "audio.kbps"
+msgid "{0} kbit/s"
+msgstr "{0} kbit/s"
+
+msgctxt "audio.vox-help"
+msgid "When enabled, speaking above the threshold starts transmitting on the selected radio; transmission continues for the hold time after speech stops. Level-only detection (no voice classifier): sustained loud noise above threshold will also trigger. Manual PTT always overrides; disabling VOX while it transmits stops immediately."
+msgstr "Wenn aktiviert, startet Sprechen über der Schwelle die Übertragung auf dem gewählten Funkgerät; die Übertragung läuft für die Haltedauer nach Sprachende weiter. Erkennung nur über den Pegel (kein Sprachklassifikator): anhaltender lauter Lärm über der Schwelle löst ebenfalls aus. Manuelles PTT hat immer Vorrang; VOX-Ausschalten während der Übertragung stoppt sofort."
+
+msgctxt "audio.rx-agc"
+msgid "Incoming audio AGC"
+msgstr "AGC für eingehendes Audio"
+
+msgctxt "audio.agc-target"
+msgid "AGC target level"
+msgstr "AGC-Zielpegel"
+
+msgctxt "audio.denoise"
+msgid "Microphone denoise (noise gate)"
+msgstr "Mikrofon-Entrauschen (Rauschunterdrückung)"
+
+msgctxt "audio.denoise-attenuation"
+msgid "Denoise attenuation"
+msgstr "Entrauschungs-Abschwächung"
+
+msgctxt "audio.dsp-help"
+msgid "Receive AGC normalizes the mixed output toward the target level (quiet speakers boosted, loud ones trimmed). The microphone gate attenuates frames near the tracked room-noise floor by up to the attenuation; speech well above the floor passes unchanged. Both are local session processing with no server-side effect."
+msgstr "Empfangs-AGC normalisiert die gemischte Ausgabe auf den Zielpegel (leise Sprecher werden angehoben, laute abgesenkt). Die Mikrofon-Rauschunterdrückung schwächt Frames nahe der verfolgten Raumgeräusch-Grundlage um bis zu den eingestellten Wert ab; Sprache deutlich über der Grundlage bleibt unverändert. Beides ist lokale Verarbeitung ohne Serverwirkung."
+
+msgctxt "audio.sounds"
+msgid "Radio sounds (local cue tones)"
+msgstr "Funktöne (lokale Hinweistöne)"
+
+msgctxt "audio.tone-tx-start"
+msgid "Tone when transmission starts"
+msgstr "Ton bei Übertragungsbeginn"
+
+msgctxt "audio.tone-tx-end"
+msgid "Tone when transmission ends"
+msgstr "Ton bei Übertragungsende"
+
+msgctxt "audio.tone-rx-start"
+msgid "Tone when reception starts"
+msgstr "Ton bei Empfangsbeginn"
+
+msgctxt "audio.tone-rx-end"
+msgid "Tone when reception ends"
+msgstr "Ton bei Empfangsende"
+
+msgctxt "audio.tone-encryption"
+msgid "Encryption (KY58-style) tone variants"
+msgstr "Verschlüsselungs-Tonvarianten (KY58-Stil)"
+
+msgctxt "audio.tone-mids"
+msgid "MIDS tone variants (no receive-start tone)"
+msgstr "MIDS-Tonvarianten (kein Empfangsstart-Ton)"
+
+msgctxt "audio.tone-nato"
+msgid "NATO hum under FM/SINCGARS reception"
+msgstr "NATO-Brummen bei FM-/SINCGARS-Empfang"
+
+msgctxt "audio.tone-havequick"
+msgid "HAVEQUICK clicks under HAVEQUICK reception"
+msgstr "HAVEQUICK-Klicken bei HAVEQUICK-Empfang"
+
+msgctxt "audio.tone-nato-volume"
+msgid "NATO hum volume"
+msgstr "NATO-Brummen-Lautstärke"
+
+msgctxt "audio.tone-havequick-volume"
+msgid "HAVEQUICK click volume"
+msgstr "HAVEQUICK-Klick-Lautstärke"
+
+msgctxt "audio.play-connection-sounds"
+msgid "Play connection sounds"
+msgstr "Verbindungstöne abspielen"
+
+msgctxt "connection.start-minimised"
+msgid "Start minimised"
+msgstr "Minimiert starten"
+
+msgctxt "connection.minimise-to-tray"
+msgid "Minimise to tray"
+msgstr "In Tray minimieren"
+
+msgctxt "connection.idle-timeout"
+msgid "Idle timeout"
+msgstr "Leerlaufzeitüberschreitung"
+
+msgctxt "connection.idle-30s"
+msgid "30 s"
+msgstr "30 s"
+
+msgctxt "connection.idle-1m"
+msgid "1 min"
+msgstr "1 Min."
+
+msgctxt "connection.idle-2m"
+msgid "2 min"
+msgstr "2 Min."
+
+msgctxt "connection.idle-5m"
+msgid "5 min"
+msgstr "5 Min."
+
+msgctxt "connection.idle-10m"
+msgid "10 min"
+msgstr "10 Min."
+
+msgctxt "connection.idle-30m"
+msgid "30 min"
+msgstr "30 Min."
+
+msgctxt "connection.idle-1h"
+msgid "1 hour"
+msgstr "1 Stunde"
+
+msgctxt "audio.tones-help"
+msgid "Short synthesized beeps played only in your headphones when your transmission or a reception starts/ends, plus continuous NATO/HAVEQUICK tones under reception — they are never transmitted. These are original synthesized tones in the same roles as upstream's radio effect sounds, not stock recordings. All off by default here (upstream defaults them on); changes apply live and persist with Save controls."
+msgstr "Kurze synthetisierte Pieptöne nur in deinen Kopfhörern bei Beginn/Ende deiner Übertragung oder eines Empfangs, plus kontinuierliche NATO-/HAVEQUICK-Töne bei Empfang — sie werden nie übertragen. Dies sind originale synthetisierte Töne in denselben Rollen wie die Funk-Effektklänge des Upstreams, keine Originalaufnahmen. Hier standardmäßig alle aus (upstream: standardmäßig ein); Änderungen wirken sofort und werden mit Steuerung speichern dauerhaft übernommen."
+
+msgctxt "audio.background-noise"
+msgid "Background noise under reception"
+msgstr "Hintergrundgeräusch bei Empfang"
+
+msgctxt "audio.noise-gain"
+msgid "V/UHF noise gain offset"
+msgstr "V/UHF-Rauschverstärkungs-Offset"
+
+msgctxt "audio.hf-noise-gain"
+msgid "HF noise gain offset"
+msgstr "HF-Rauschverstärkungs-Offset"
+
+msgctxt "audio.background-noise-help"
+msgid "Synthesized band noise under received audio following upstream's level curve (quieter at higher frequencies, rougher pink noise at HF ≤25 MHz), lowpassed like upstream. Local playback only, never transmitted. Off by default here (upstream defaults it on); changes apply live and persist with Save controls."
+msgstr "Synthetisiertes Bandgeräusch unter empfangenem Audio entlang der Upstream-Pegelkurve (leiser bei höheren Frequenzen, raueres rosa Rauschen bei HF ≤25 MHz), wie upstream tiefpassgefiltert. Nur lokale Wiedergabe, wird nie übertragen. Hier standardmäßig aus (upstream: standardmäßig ein); Änderungen wirken sofort und werden mit Steuerung speichern dauerhaft übernommen."
+
+msgctxt "audio.effects"
+msgid "Radio model effects"
+msgstr "Funkgeräte-Modell-Effekte"
+
+msgctxt "audio.effects-amount"
+msgid "Effects amount (wet/dry)"
+msgstr "Effektstärke (Wet/Dry)"
+
+msgctxt "audio.effects-encryption"
+msgid "CVSD chain on encrypted receptions"
+msgstr "CVSD-Kette bei verschlüsselten Empfängen"
+
+msgctxt "audio.effects-help"
+msgid "Per-radio-model DSP character (filters, saturation, compression) blended with the dry signal; the preset follows the receiving radio's model (cockpit model when DCS-linked). These are original synthesized chains in upstream's effect roles, not stock model presets. Amount 0 (default here; upstream default is full wet) bypasses entirely. Changes apply live and persist with Save controls."
+msgstr "DSP-Charakter pro Funkgeräte-Modell (Filter, Sättigung, Kompression), mit dem Trockensignal gemischt; das Preset folgt dem Modell des empfangenden Funkgeräts (bei DCS-Verbindung dem Cockpit-Modell). Dies sind originale synthetisierte Ketten in den Effektrollen des Upstreams, keine Original-Modell-Presets. Stärke 0 (hier Standard; upstream-Standard ist voll Wet) umgeht die Effekte vollständig. Änderungen wirken sofort und werden mit Steuerung speichern dauerhaft übernommen."
+
+msgctxt "audio.recording"
+msgid "Recording"
+msgstr "Aufnahme"
+
+msgctxt "audio.recording-enabled"
+msgid "Record received audio (per-radio WAV files)"
+msgstr "Empfangenes Audio aufnehmen (WAV-Dateien pro Funkgerät)"
+
+msgctxt "audio.recording-allow-me"
+msgid "Allow others to record my transmissions"
+msgstr "Anderen erlauben, meine Übertragungen aufzunehmen"
+
+msgctxt "audio.recording-tone"
+msgid "Tone in place of non-consenting speakers"
+msgstr "Ton anstelle nicht zustimmender Sprecher"
+
+msgctxt "audio.recording-mixdown"
+msgid "Single-file mixdown instead of per-radio files"
+msgstr "Einzelfile-Mischung statt Dateien pro Funkgerät"
+
+msgctxt "audio.recording-opus"
+msgid "Opus (.opus)"
+msgstr "Opus (.opus)"
+
+msgctxt "audio.recording-wav"
+msgid "WAV (.wav)"
+msgstr "WAV (.wav)"
+
+msgctxt "audio.recording-mp3"
+msgid "MP3 (.mp3)"
+msgstr "MP3 (.mp3)"
+
+msgctxt "audio.recording-format"
+msgid "Recording format"
+msgstr "Aufnahmeformat"
+
+msgctxt "audio.recording-bitrate"
+msgid "Opus bitrate"
+msgstr "Opus-Bitrate"
+
+msgctxt "audio.recording-per-speaker"
+msgid "Separate file per speaker"
+msgstr "Eigene Datei pro Sprecher"
+
+msgctxt "audio.recording-dir"
+msgid "Folder"
+msgstr "Ordner"
+
+msgctxt "audio.recording-choose-title"
+msgid "Choose recording folder"
+msgstr "Aufnahmeordner wählen"
+
+msgctxt "audio.choose-folder"
+msgid "Choose…"
+msgstr "Wählen…"
+
+msgctxt "window.overlay"
+msgid "Overlay"
+msgstr "Overlay"
+
+msgctxt "window.overlay-title"
+msgid "Radios"
+msgstr "Funkgeräte"
+
+msgctxt "window.overlay-tx"
+msgid "TX"
+msgstr "TX"
+
+msgctxt "window.overlay-rx"
+msgid "RX"
+msgstr "RX"
+
+msgctxt "window.overlay-off"
+msgid "OFF"
+msgstr "AUS"
+
+msgctxt "window.overlay-muted"
+msgid "MUTED"
+msgstr "STUMM"
+
+msgctxt "window.overlay-help"
+msgid "Click a radio to select it; hold the button to transmit on it."
+msgstr "Ein Funkgerät anklicken zum Auswählen; die Schaltfläche halten zum Senden."
+
+msgctxt "window.instructor-unit"
+msgid "Student unit id"
+msgstr "Unit-ID des Studenten"
+
+msgctxt "window.instructor-start"
+msgid "Instructor link"
+msgstr "Instructor-Verbindung"
+
+msgctxt "window.instructor-stop"
+msgid "End link"
+msgstr "Verbindung beenden"
+
+msgctxt "window.txp-power"
+msgid "PWR"
+msgstr "PWR"
+
+msgctxt "window.txp-ident"
+msgid "IDENT"
+msgstr "IDENT"
+
+msgctxt "window.txp-mode4"
+msgid "M4"
+msgstr "M4"
+
+msgctxt "window.overlay-txp-off"
+msgid "IFF OFF"
+msgstr "IFF AUS"
+
+msgctxt "window.overlay-intercom-seat"
+msgid "Intercom seat"
+msgstr "Intercom-Platz"
+
+msgctxt "window.overlay-channel"
+msgid "Channel"
+msgstr "Kanal"
+
+msgctxt "window.overlay-ptt"
+msgid "HOLD TO TALK"
+msgstr "ZUM SPRECHEN HALTEN"
+
+msgctxt "window.overlay-key-off"
+msgid "KEY OFF"
+msgstr "SCHLÜSSEL AUS"
+
+msgctxt "audio.recording-help"
+msgid "Writes per-radio WAV files under the config folder's recordings directory while connected. Only speakers who opted in to being recorded are captured; others are excluded (or replaced by a tone when that option is on). Your own transmissions are also recorded. Recording applies live; the consent flags persist with Save controls and the allow-me flag takes effect on connect."
+msgstr "Schreibt während der Verbindung WAV-Dateien pro Funkgerät in den Aufnahmeordner des Konfigurationsverzeichnisses. Nur Sprecher, die der Aufnahme zugestimmt haben, werden aufgezeichnet; andere werden ausgeschlossen (oder durch einen Ton ersetzt, wenn diese Option aktiv ist). Deine eigenen Übertragungen werden ebenfalls aufgenommen. Die Aufnahme wirkt sofort; die Zustimmungs-Schalter werden mit Steuerung speichern dauerhaft übernommen und der Erlauben-Schalter wird bei der Verbindung wirksam."
+
+msgctxt "audio.ambient"
+msgid "Cockpit ambient noise"
+msgstr "Cockpit-Hintergrundgeräusch"
+
+msgctxt "audio.ambient-enabled"
+msgid "Ambient noise under reception"
+msgstr "Hintergrundgeräusch bei Empfang"
+
+msgctxt "audio.ambient-intercom"
+msgid "Also on intercom receptions"
+msgstr "Auch bei Intercom-Empfang"
+
+msgctxt "audio.ambient-volume"
+msgid "Ambient volume"
+msgstr "Hintergrundlautstärke"
+
+msgctxt "audio.ambient-help"
+msgid "Synthesized brown-noise cockpit ambience under received audio at each sender's reported ambient volume (from their DCS/Lua metadata when linked). Original synthesis in upstream's ambient role, not per-aircraft recordings. Off by default here (upstream defaults the main toggle on); changes apply live and persist with Save controls."
+msgstr "Synthetisiertes braunes Rauschen als Cockpit-Ambience unter empfangenem Audio mit der von jedem Sender gemeldeten Hintergrundlautstärke (aus seinen DCS-/Lua-Metadaten bei Verbindung). Originalsynthese in der Ambient-Rolle des Upstreams, keine Flugzeug-Aufnahmen. Hier standardmäßig aus (upstream: Hauptschalter standardmäßig ein); Änderungen wirken sofort und werden mit Steuerung speichern dauerhaft übernommen."
+
+msgctxt "desktop.unavailable"
+msgid "PTT UNAVAILABLE • Connect and tune a radio"
+msgstr "PTT NICHT VERFÜGBAR • Verbinden und ein Funkgerät abstimmen"
+
+msgctxt "desktop.ptt-help"
+msgid "Foreground only • 5 second hold limit • Release and press again after interruption"
+msgstr "Nur im Vordergrund • 5 Sekunden Haltelimit • Nach Unterbrechung loslassen und erneut drücken"
+
+msgctxt "desktop.privacy"
+msgid "Connect opens the chosen microphone and output. Passwords are not saved. Use headphones."
+msgstr "Verbinden öffnet das gewählte Mikrofon und die Ausgabe. Passwörter werden nicht gespeichert. Kopfhörer verwenden."
+
+msgctxt "desktop.editing"
+msgid "Applying radio settings… PTT released"
+msgstr "Funkgeräte-Einstellungen werden übernommen… PTT freigegeben"
+
+msgctxt "desktop.delivery"
+msgid "TX shows local activity; SRS does not confirm remote reception."
+msgstr "TX zeigt lokale Aktivität; SRS bestätigt keinen Remote-Empfang."
+
+msgctxt "desktop.license"
+msgid "Independent SRS-compatible client • GPL-3.0-only • No warranty"
+msgstr "Unabhängiger SRS-kompatibler Client • GPL-3.0-only • Keine Gewährleistung"
+
+msgctxt "error.address"
+msgid "Enter a hostname or IP address with a port, for example localhost:5002 or [::1]:5002."
+msgstr "Hostname oder IP-Adresse mit Port eingeben, zum Beispiel localhost:5002 oder [::1]:5002."
+
+msgctxt "error.callsign"
+msgid "Enter a callsign of 1–128 bytes without control characters."
+msgstr "Rufzeichen mit 1–128 Bytes ohne Steuerzeichen eingeben."
+
+msgctxt "error.password"
+msgid "The coalition password is too long (maximum 1024 bytes)."
+msgstr "Das Koalitionspasswort ist zu lang (maximal 1024 Bytes)."
+
+msgctxt "error.device"
+msgid "Audio device unavailable or unsupported. Select a 48 kHz mono/stereo device and reconnect."
+msgstr "Audiogerät nicht verfügbar oder nicht unterstützt. Ein 48-kHz-Mono-/Stereo-Gerät wählen und erneut verbinden."
+
+msgctxt "error.connect"
+msgid "Connection failed. Check the address, server availability and SRS version."
+msgstr "Verbindung fehlgeschlagen. Adresse, Serververfügbarkeit und SRS-Version prüfen."
+
+msgctxt "error.auth"
+msgid "Coalition sign-in failed. Check the password and that the server enables External AWACS Mode."
+msgstr "Koalitions-Anmeldung fehlgeschlagen. Passwort und die Aktivierung von External AWACS Mode auf dem Server prüfen."
+
+msgctxt "error.radio"
+msgid "Radio update failed or was denied by server policy. Review the displayed settings and apply again."
+msgstr "Funkgeräte-Update fehlgeschlagen oder von der Serverrichtlinie abgelehnt. Angezeigte Einstellungen prüfen und erneut übernehmen."
+
+msgctxt "error.session"
+msgid "Session stopped. Check the server and audio devices, then reconnect."
+msgstr "Sitzung gestoppt. Server und Audiogeräte prüfen, dann erneut verbinden."
+
+msgctxt "error.runtime"
+msgid "Could not start the session worker. Close and reopen the application."
+msgstr "Sitzungs-Worker konnte nicht gestartet werden. Anwendung schließen und erneut öffnen."
+
+msgctxt "error.backlog"
+msgid "The radio request expired. Apply it again."
+msgstr "Die Funkgeräte-Anfrage ist abgelaufen. Erneut übernehmen."
+
+msgctxt "error.identity"
+msgid "Could not create a secure session identity. Close and reopen the application."
+msgstr "Sichere Sitzungsidentität konnte nicht erstellt werden. Anwendung schließen und erneut öffnen."
+
+msgctxt "error.frequency"
+msgid "Enter a frequency above 0.010 MHz and at most 10000 MHz, using a decimal point."
+msgstr "Frequenz über 0,010 MHz und höchstens 10000 MHz mit Dezimalpunkt eingeben."
+
+msgctxt "profiles.setups"
+msgid "SAVED SERVERS & RADIO PRESETS"
+msgstr "GESPEICHERTE SERVER & FUNKGERÄTE-PRESETS"
+
+msgctxt "profiles.show"
+msgid "Show saved setups"
+msgstr "Gespeicherte Setups anzeigen"
+
+msgctxt "profiles.hide"
+msgid "Hide saved setups"
+msgstr "Gespeicherte Setups ausblenden"
+
+msgctxt "profiles.servers"
+msgid "Saved servers"
+msgstr "Gespeicherte Server"
+
+msgctxt "profiles.presets"
+msgid "Radio presets"
+msgstr "Funkgeräte-Presets"
+
+msgctxt "profiles.name"
+msgid "Name (required)"
+msgstr "Name (erforderlich)"
+
+msgctxt "profiles.server-name"
+msgid "Saved server name"
+msgstr "Name des gespeicherten Servers"
+
+msgctxt "profiles.preset-name"
+msgid "Radio preset name"
+msgstr "Name des Funkgeräte-Presets"
+
+msgctxt "monitor.volume"
+msgid "Receive volume"
+msgstr "Empfangslautstärke"
+
+msgctxt "monitor.mute"
+msgid "Mute receive"
+msgstr "Empfang stumm schalten"
+
+msgctxt "monitor.pan"
+msgid "Pan"
+msgstr "Panorama"
+
+msgctxt "monitor.pan-help"
+msgid "Center keeps full level in each ear; the extremes play only in one ear. Mono output mixes every radio at its usual level. Changes release PTT and clear queued playback."
+msgstr "Mitte behält vollen Pegel auf beiden Ohren; die Extreme spielen nur auf einem Ohr. Mono-Ausgabe mischt jedes Funkgerät mit seinem üblichen Pegel. Änderungen geben PTT frei und verwerfen wartende Wiedergabe."
+
+msgctxt "monitor.pan-center"
+msgid "Center"
+msgstr "Mitte"
+
+msgctxt "monitor.pan-left"
+msgid "Left {0}%"
+msgstr "Links {0} %"
+
+msgctxt "monitor.pan-right"
+msgid "Right {0}%"
+msgstr "Rechts {0} %"
+
+msgctxt "monitor.help"
+msgid "Receive only • Volume and mute do not disable transmit"
+msgstr "Nur Empfang • Lautstärke und Stummschaltung deaktivieren Senden nicht"
+
+msgctxt "radio.simul"
+msgid "Also transmit simultaneously"
+msgstr "Auch gleichzeitig senden"
+
+msgctxt "radio.rx-only"
+msgid "Receive only (never transmit)"
+msgstr "Nur Empfang (nie senden)"
+
+msgctxt "radio.retransmit"
+msgid "Retransmit (relay received audio)"
+msgstr "Weiterleiten (empfangenes Audio relayen)"
+
+msgctxt "monitor.percent"
+msgid "Receive volume: {0}%"
+msgstr "Empfangslautstärke: {0} %"
+
+msgctxt "monitor.rx"
+msgid "RX • "
+msgstr "RX • "
+
+msgctxt "monitor.muted"
+msgid "MUTED"
+msgstr "STUMM"
+
+msgctxt "radio.name"
+msgid "Radio name"
+msgstr "Funkgerätename"
+
+msgctxt "radio.apply-name"
+msgid "Apply name"
+msgstr "Namen übernehmen"
+
+msgctxt "profiles.save"
+msgid "Save / replace"
+msgstr "Speichern / ersetzen"
+
+msgctxt "profiles.load"
+msgid "Load"
+msgstr "Laden"
+
+msgctxt "profiles.remove"
+msgid "Remove"
+msgstr "Entfernen"
+
+msgctxt "profiles.reload"
+msgid "Reload saved lists"
+msgstr "Gespeicherte Listen neu laden"
+
+msgctxt "profiles.missing-device"
+msgid "Unavailable saved device — choose another"
+msgstr "Gespeichertes Gerät nicht verfügbar — anderes wählen"
+
+msgctxt "error.profile"
+msgid "Use a name of 1–64 bytes and valid settings. Maximum 32 saved servers and 32 presets; radio names may be blank."
+msgstr "Namen mit 1–64 Bytes und gültige Einstellungen verwenden. Maximal 32 gespeicherte Server und 32 Presets; Funkgerätenamen dürfen leer sein."
+
+msgctxt "profiles.working"
+msgid "Reading / saving settings…"
+msgstr "Einstellungen werden gelesen / gespeichert…"
+
+msgctxt "profiles.io-error"
+msgid "Settings file unavailable. Check access, then reload saved lists."
+msgstr "Einstellungsdatei nicht verfügbar. Zugriff prüfen, dann gespeicherte Listen neu laden."
+
+msgctxt "profiles.invalid"
+msgid "Invalid or newer settings file preserved. Repair or move it, then reload saved lists."
+msgstr "Ungültige oder neuere Einstellungsdatei wurde bewahrt. Reparieren oder verschieben, dann gespeicherte Listen neu laden."
+
+msgctxt "profiles.conflict"
+msgid "Settings changed in another app. Reload saved lists before saving again."
+msgstr "Einstellungen wurden in einer anderen Anwendung geändert. Gespeicherte Listen vor erneutem Speichern neu laden."
+
+msgctxt "profiles.locked"
+msgid "Settings file busy. Try again after the other save finishes."
+msgstr "Einstellungsdatei beschäftigt. Nach Abschluss des anderen Speichervorgangs erneut versuchen."
+
+msgctxt "transfer.conflict"
+msgid "Import has an existing preset name. Rename it in the file or explicitly remove the saved preset first. Nothing was imported."
+msgstr "Der Import enthält einen vorhandenen Preset-Namen. In der Datei umbenennen oder zuerst das gespeicherte Preset explizit entfernen. Es wurde nichts importiert."
+
+msgctxt "transfer.exists"
+msgid "Export destination already exists. Choose a new filename; the existing file was preserved."
+msgstr "Exportziel existiert bereits. Neuen Dateinamen wählen; die vorhandene Datei wurde bewahrt."
+
+msgctxt "transfer.canceled"
+msgid "File selection canceled or unavailable. No settings changed."
+msgstr "Dateiauswahl abgebrochen oder nicht verfügbar. Keine Einstellungen geändert."
+
+msgctxt "transfer.close"
+msgid "Close the file chooser before closing this window. Audio shutdown has been requested."
+msgstr "Dateiauswahl schließen, bevor dieses Fenster geschlossen wird. Audio-Abschaltung wurde angefordert."
+
+msgctxt "transfer.imported"
+msgid "Presets imported. Choose one and press Load to apply it."
+msgstr "Presets importiert. Eines wählen und Laden drücken zum Übernehmen."
+
+msgctxt "transfer.exported"
+msgid "Saved radio presets exported."
+msgstr "Gespeicherte Funkgeräte-Presets exportiert."
+
+msgctxt "profiles.help"
+msgid "Save replaces the same name. Load applies all radios and releases PTT."
+msgstr "Speichern ersetzt denselben Namen. Laden übernimmt alle Funkgeräte und gibt PTT frei."
+
+msgctxt "transfer.import"
+msgid "Import radio presets…"
+msgstr "Funkgeräte-Presets importieren…"
+
+msgctxt "transfer.export"
+msgid "Export radio presets…"
+msgstr "Funkgeräte-Presets exportieren…"
+
+msgctxt "transfer.file"
+msgid "SRS Rust radio presets (JSON)"
+msgstr "SRS-Rust-Funkgeräte-Presets (JSON)"
+
+msgctxt "transfer.help"
+msgid "Transfer saved radio presets only; server addresses, device choices and passwords are excluded. Import adds new names and rejects conflicts; Load applies a preset. Export requires a new filename. This format is specific to SRS Rust."
+msgstr "Nur gespeicherte Funkgeräte-Presets übertragen; Serveradressen, Gerätewahl und Passwörter sind ausgeschlossen. Import fügt neue Namen hinzu und weist Konflikte zurück; Laden übernimmt ein Preset. Export erfordert einen neuen Dateinamen. Dieses Format ist spezifisch für SRS Rust."
+
+msgctxt "nav.radios"
+msgid "Radios"
+msgstr "Funkgeräte"
+
+msgctxt "nav.connection"
+msgid "General"
+msgstr "Allgemein"
+
+msgctxt "nav.presets"
+msgid "Favourites"
+msgstr "Favoriten"
+
+msgctxt "nav.controls"
+msgid "Controls"
+msgstr "Steuerung"
+
+msgctxt "nav.server"
+msgid "Server & clients"
+msgstr "Server & Clients"
+
+msgctxt "nav.help"
+msgid "Help"
+msgstr "Hilfe"
+
+msgctxt "devices.refresh"
+msgid "Refresh devices"
+msgstr "Geräte aktualisieren"
+
+msgctxt "connection.retry"
+msgid "Retry network failures • up to 3 times"
+msgstr "Netzwerkfehler wiederholen • bis zu 3-mal"
+
+msgctxt "connection.retry-help"
+msgid "Opt in before connecting. Keeps the password in memory until disconnect; never saves it. Retries after 1, 2 and 4 seconds. Restart is receive-only. Disconnect cancels recovery."
+msgstr "Vor dem Verbinden aktivieren. Hält das Passwort bis zur Trennung im Speicher; speichert es nie. Wiederholt nach 1, 2 und 4 Sekunden. Neustart ist nur Empfang. Trennen bricht die Wiederherstellung ab."
+
+msgctxt "connection.server-preset"
+msgid "Allow server EAM radio preset"
+msgstr "Server-EAM-Funkgeräte-Preset erlauben"
+
+msgctxt "connection.server-preset-help"
+msgid "When on, connecting applies the server's EAM radio preset instead of your prepared radios (your saved presets are unchanged). Saved with Save controls."
+msgstr "Wenn aktiv, übernimmt die Verbindung das EAM-Funkgeräte-Preset des Servers anstelle deiner vorbereiteten Funkgeräte (deine gespeicherten Presets bleiben unverändert). Wird mit Steuerung speichern gespeichert."
+
+msgctxt "connection.preset-source"
+msgid "Preset channel source"
+msgstr "Quelle der Preset-Kanäle"
+
+msgctxt "connection.preset-source-both"
+msgid "Client files + server presets"
+msgstr "Client-Dateien + Server-Presets"
+
+msgctxt "connection.preset-source-client"
+msgid "Client files only"
+msgstr "Nur Client-Dateien"
+
+msgctxt "connection.preset-source-server"
+msgid "Server presets if set"
+msgstr "Server-Presets, falls gesetzt"
+
+msgctxt "connection.show-transmitter-name"
+msgid "Show transmitter names"
+msgstr "Sendernamen anzeigen"
+
+msgctxt "connection.auto-connect"
+msgid "Auto-connect to DCS-suggested server"
+msgstr "Automatisch mit dem von DCS vorgeschlagenen Server verbinden"
+
+msgctxt "connection.auto-connect-mismatch-prompt"
+msgid "Prompt before switching servers on a suggestion"
+msgstr "Vor Serverwechsel auf Vorschlag nachfragen"
+
+msgctxt "connection.light-theme"
+msgid "Light theme"
+msgstr "Helles Design"
+
+msgctxt "settings.language"
+msgid "Language"
+msgstr "Sprache"
+
+msgctxt "settings.language-auto"
+msgid "System default"
+msgstr "Systemstandard"
+
+msgctxt "settings.language-en"
+msgid "English"
+msgstr "English"
+
+msgctxt "settings.language-de"
+msgid "Deutsch"
+msgstr "Deutsch"
+
+msgctxt "connection.always-allow-hotas"
+msgid "Always allow HOTAS controls"
+msgstr "HOTAS-Steuerung immer erlauben"
+
+msgctxt "connection.always-allow-transponder"
+msgid "Always allow transponder overlay"
+msgstr "Transponder-Overlay immer erlauben"
+
+msgctxt "connection.allow-dcs-ptt"
+msgid "Allow cockpit PTT transmission"
+msgstr "Cockpit-PTT-Übertragung erlauben"
+
+msgctxt "connection.rotary-style-increment"
+msgid "Rotary-style frequency increments"
+msgstr "Frequenzschritte im Drehschalter-Stil"
+
+msgctxt "connection.disable-expansion-radios"
+msgid "Disable expansion radios"
+msgstr "Expansions-Funkgeräte deaktivieren"
+
+msgctxt "connection.radio-opacity"
+msgid "Overlay opacity"
+msgstr "Overlay-Deckkraft"
+
+msgctxt "connection.instructor-mode"
+msgid "Instructor mode"
+msgstr "Instructor-Modus"
+
+msgctxt "input.profile"
+msgid "Input profile"
+msgstr "Eingabeprofil"
+
+msgctxt "input.profile-save"
+msgid "Save as profile"
+msgstr "Als Profil speichern"
+
+msgctxt "input.profile-apply"
+msgid "Apply"
+msgstr "Übernehmen"
+
+msgctxt "input.profile-delete"
+msgid "Delete"
+msgstr "Löschen"
+
+msgctxt "input.profile-copy"
+msgid "Copy"
+msgstr "Kopieren"
+
+msgctxt "input.profile-rename"
+msgid "Rename"
+msgstr "Umbenennen"
+
+msgctxt "connection.autoconnect-yes"
+msgid "Connect"
+msgstr "Verbinden"
+
+msgctxt "connection.autoconnect-no"
+msgid "Stay"
+msgstr "Bleiben"
+
+msgctxt "connection.autoconnect-mismatch"
+msgid "Connect to $WANTS instead of $CURRENT?"
+msgstr "Mit $WANTS statt $CURRENT verbinden?"
+
+msgctxt "dcs.link"
+msgid "DCS cockpit link (Lua Export, loopback UDP 9084)"
+msgstr "DCS-Cockpit-Verbindung (Lua Export, Loopback-UDP 9084)"
+
+msgctxt "dcs.link-help"
+msgid "When on, loopback UDP 9084 is listened to while connected: DCS World Lua Export cockpit radio state (frequencies, modes, keys, selection) is applied through the normal validated radio path, releasing PTT like other edits. Requires the SRS Export script running in DCS. Local-machine only; takes effect on connect and persists with Save controls."
+msgstr "Wenn aktiv, wird während der Verbindung auf Loopback-UDP 9084 gelauscht: Der Cockpit-Funkzustand aus dem DCS-World-Lua-Export (Frequenzen, Modi, Schlüssel, Auswahl) wird über den normalen validierten Funkgeräte-Pfad übernommen und gibt PTT wie andere Änderungen frei. Erfordert das laufende SRS-Exportskript in DCS. Nur lokaler Rechner; wirkt bei der Verbindung und wird mit Steuerung speichern dauerhaft übernommen."
+
+msgctxt "dcs.linked"
+msgid "DCS link: receiving cockpit state"
+msgstr "DCS-Verbindung: Cockpit-Zustand wird empfangen"
+
+msgctxt "dcs.unlinked"
+msgid "DCS link: no cockpit state received (standalone radios unchanged)"
+msgstr "DCS-Verbindung: kein Cockpit-Zustand empfangen (Standalone-Funkgeräte unverändert)"
+
+msgctxt "connection.retrying"
+msgid "RECONNECTING • Retry {0}/3 • PTT unavailable"
+msgstr "WIEDERVERBINDUNG • Versuch {0}/3 • PTT nicht verfügbar"
+
+msgctxt "devices.scanning"
+msgid "Finding devices…"
+msgstr "Geräte werden gesucht…"
+
+msgctxt "connection.address-help"
+msgid "Include the port. Hostnames, IPv4 and bracketed IPv6 are supported. Disconnect before changing devices."
+msgstr "Port einschließen. Hostnamen, IPv4 und geklammertes IPv6 werden unterstützt. Vor dem Gerätewechsel trennen."
+
+msgctxt "ptt.mouse-only"
+msgid "Mouse only"
+msgstr "Nur Maus"
+
+msgctxt "ptt.binding"
+msgid "Foreground push to talk"
+msgstr "Push-to-Talk im Vordergrund"
+
+msgctxt "ptt.start-delay"
+msgid "Start delay"
+msgstr "Startverzögerung"
+
+msgctxt "ptt.release-delay"
+msgid "Release delay"
+msgstr "Loslass-Verzögerung"
+
+msgctxt "ptt.delay-0"
+msgid "0 ms"
+msgstr "0 ms"
+
+msgctxt "ptt.delay-500"
+msgid "500 ms"
+msgstr "500 ms"
+
+msgctxt "ptt.delay-1000"
+msgid "1000 ms"
+msgstr "1000 ms"
+
+msgctxt "ptt.save"
+msgid "Save controls"
+msgstr "Steuerung speichern"
+
+msgctxt "ptt.saved"
+msgid "This binding is saved for the next launch."
+msgstr "Diese Belegung ist für den nächsten Start gespeichert."
+
+msgctxt "ptt.unsaved"
+msgid "Binding changed for this session. Choose Save controls to keep it."
+msgstr "Belegung für diese Sitzung geändert. Steuerung speichern wählen, um sie zu behalten."
+
+msgctxt "ptt.active-radio"
+msgid "TX radio {0} • {1}"
+msgstr "TX-Funkgerät {0} • {1}"
+
+msgctxt "ptt.help"
+msgid "Choose Mouse only or F1–F12 without modifiers. The focused PTT pad also accepts held Space. Tap and release to arm, then hold to talk. Focus loss releases foreground PTT; its hold limit is 5 seconds. Save controls keeps bindings for next launch."
+msgstr "Nur Maus oder F1–F12 ohne Modifier wählen. Das fokussierte PTT-Feld akzeptiert auch gehaltene Leertaste. Antippen und loslassen zum Aktivieren, dann halten zum Sprechen. Fokusverlust gibt Vordergrund-PTT frei; sein Haltelimit beträgt 5 Sekunden. Steuerung speichern bewahrt Belegungen für den nächsten Start."
+
+msgctxt "input.shift"
+msgid "Shift"
+msgstr "Shift"
+
+msgctxt "input.ctrl"
+msgid "Ctrl"
+msgstr "Strg"
+
+msgctxt "input.alt"
+msgid "Alt"
+msgstr "Alt"
+
+msgctxt "input.super"
+msgid "Super / Win"
+msgstr "Super / Win"
+
+msgctxt "input.background"
+msgid "Background push to talk"
+msgstr "Push-to-Talk im Hintergrund"
+
+msgctxt "input.background-intercom"
+msgid "Intercom key"
+msgstr "Intercom-Taste"
+
+msgctxt "input.background-intercom-off"
+msgid "Off"
+msgstr "Aus"
+
+msgctxt "input.keyboard"
+msgid "Global keyboard shortcut"
+msgstr "Globale Tastenkombination"
+
+msgctxt "input.joystick"
+msgid "Joystick / HOTAS"
+msgstr "Joystick / HOTAS"
+
+msgctxt "input.button"
+msgid "Button"
+msgstr "Schaltfläche"
+
+msgctxt "input.modifier-button"
+msgid "Modifier (0 = none)"
+msgstr "Modifikator (0 = keine)"
+
+msgctxt "input.axis"
+msgid "Axis (0 = none)"
+msgstr "Achse (0 = keine)"
+
+msgctxt "input.pov-hat"
+msgid "POV hat (0 = none)"
+msgstr "POV-Hut (0 = keiner)"
+
+msgctxt "input.pov-dir"
+msgid "POV dir (1=Up 2=Right 3=Down 4=Left 5=UpRight 6=DownRight 7=DownLeft 8=UpLeft)"
+msgstr "POV-Richtung (1=Oben 2=Rechts 3=Unten 4=Links 5=ObenRechts 6=UntenRechts 7=UntenLinks 8=ObenLinks)"
+
+msgctxt "input.refresh"
+msgid "Refresh joysticks"
+msgstr "Joysticks aktualisieren"
+
+msgctxt "input.enable"
+msgid "Enable background PTT"
+msgstr "Hintergrund-PTT aktivieren"
+
+msgctxt "input.disable"
+msgid "Disable background PTT"
+msgstr "Hintergrund-PTT deaktivieren"
+
+msgctxt "input.help"
+msgid "Enable explicitly each launch. Windows/X11 keyboard and joystick holds use current device state without the 5 second foreground limit. Wayland asks your desktop to bind a shortcut: tap/release to arm. All background holds are limited to 2 minutes and then need a fresh release. Menu changes, radio edits, device loss or stalled input require a fresh release and press. Background input works while another window has focus."
+msgstr "Bei jedem Start explizit aktivieren. Windows-/X11-Tastatur- und Joystick-Halten nutzen den aktuellen Gerätezustand ohne das 5-Sekunden-Vordergrundlimit. Wayland bittet den Desktop, eine Kombination zu binden: antippen/loslassen zum Aktivieren. Alle Hintergrund-Halten sind auf 2 Minuten begrenzt und brauchen danach ein frisches Loslassen. Menüwechsel, Funkgeräte-Änderungen, Geräteverlust oder blockierte Eingaben erfordern frisches Loslassen und Drücken. Hintergrund-Eingaben funktionieren, während ein anderes Fenster fokussiert ist."
+
+msgctxt "input.active"
+msgid "Background PTT enabled • Check Controls for binding/status • Release and press again after interruption"
+msgstr "Hintergrund-PTT aktiviert • Belegung/Status unter Steuerung prüfen • Nach Unterbrechung loslassen und erneut drücken"
+
+msgctxt "input.starting"
+msgid "Setting up input; complete any desktop shortcut dialog"
+msgstr "Eingabe wird eingerichtet; Desktop-Dialog für die Kombination abschließen"
+
+msgctxt "input.ready"
+msgid "Input ready • Release the key/button to arm"
+msgstr "Eingabe bereit • Taste/Schaltfläche loslassen zum Aktivieren"
+
+msgctxt "input.unavailable"
+msgid "Input backend unavailable on this desktop"
+msgstr "Eingabe-Backend auf diesem Desktop nicht verfügbar"
+
+msgctxt "input.denied"
+msgid "Shortcut setup canceled, denied or timed out"
+msgstr "Kombinations-Einrichtung abgebrochen, abgelehnt oder Zeitüberschreitung"
+
+msgctxt "input.disconnected"
+msgid "Input disconnected • Re-enable after checking the device or desktop"
+msgstr "Eingabe getrennt • Nach Prüfung von Gerät oder Desktop erneut aktivieren"
+
+msgctxt "input.failed"
+msgid "Input setup failed • Check the selected binding/button"
+msgstr "Eingabe-Einrichtung fehlgeschlagen • Gewählte Belegung/Schaltfläche prüfen"
+
+msgctxt "input.off"
+msgid "Background input is off"
+msgstr "Hintergrund-Eingabe ist aus"
+
+msgctxt "server.unknown"
+msgid "Not supplied"
+msgstr "Nicht angegeben"
+
+msgctxt "server.unnamed"
+msgid "Unnamed client"
+msgstr "Unbenannter Client"
+
+msgctxt "server.enabled"
+msgid "Enabled"
+msgstr "Aktiviert"
+
+msgctxt "server.disabled"
+msgid "Disabled"
+msgstr "Deaktiviert"
+
+msgctxt "server.clients"
+msgid "Connected clients"
+msgstr "Verbundene Clients"
+
+msgctxt "server.clients-help"
+msgid "Up to 256 names shown. The server may hide other coalitions."
+msgstr "Bis zu 256 Namen werden angezeigt. Der Server kann andere Koalitionen ausblenden."
+
+msgctxt "server.policy"
+msgid "Server policy • read only"
+msgstr "Serverrichtlinie • schreibgeschützt"
+
+msgctxt "server.live"
+msgid "Information supplied by the current server. Enabled settings do not imply this client implements every feature."
+msgstr "Vom aktuellen Server bereitgestellte Informationen. Aktivierte Einstellungen bedeuten nicht, dass dieser Client jede Funktion implementiert."
+
+msgctxt "server.last"
+msgid "Last session information. Connect to update it."
+msgstr "Informationen der letzten Sitzung. Zum Aktualisieren verbinden."
+
+msgctxt "server.summary"
+msgid "SRS {0} • Your coalition: {1} • Clients: {2}"
+msgstr "SRS {0} • Deine Koalition: {1} • Clients: {2}"
+
+msgctxt "coalition.red"
+msgid "Red"
+msgstr "Rot"
+
+msgctxt "coalition.blue"
+msgid "Blue"
+msgstr "Blau"
+
+msgctxt "coalition.spectator"
+msgid "Spectator"
+msgstr "Zuschauer"
+
+msgctxt "server.relay-limit"
+msgid "Retransmission limit: {0}"
+msgstr "Weiterleitungs-Limit: {0}"
+
+msgctxt "server.health"
+msgid "Rejected packets: {0} • Playback queue drops: {1} • Clipped samples: {2} • Peak simultaneous voices: {3}"
+msgstr "Abgelehnte Pakete: {0} • Wiedergabe-Warteschlangen-Verluste: {1} • Übersteuerte Samples: {2} • Spitzenzahl gleichzeitiger Stimmen: {3}"
+
+msgctxt "policy.coalition"
+msgid "Coalition audio security"
+msgstr "Koalitions-Audiosicherheit"
+
+msgctxt "policy.spectators"
+msgid "Spectator audio disabled"
+msgstr "Zuschauer-Audio deaktiviert"
+
+msgctxt "policy.los"
+msgid "Line of sight"
+msgstr "Sichtverbindung (LOS)"
+
+msgctxt "policy.distance"
+msgid "Distance limits"
+msgstr "Entfernungsgrenzen"
+
+msgctxt "policy.tx"
+msgid "Realistic radio transmit"
+msgstr "Realistische Funkübertragung"
+
+msgctxt "policy.rx"
+msgid "Receive interference"
+msgstr "Empfangs-Interferenz"
+
+msgctxt "policy.expansion"
+msgid "Expansion radios"
+msgstr "Expansions-Funkgeräte"
+
+msgctxt "policy.eam"
+msgid "External AWACS mode"
+msgstr "External-AWACS-Modus"
+
+msgctxt "policy.keys"
+msgid "Simulated encryption allowed"
+msgstr "Simulierte Verschlüsselung erlaubt"
+
+msgctxt "policy.strict-keys"
+msgid "Strict simulated encryption"
+msgstr "Strenge simulierte Verschlüsselung"
+
+msgctxt "policy.tuned"
+msgid "Tuned counts visible"
+msgstr "Abgestimmte Clients sichtbar"
+
+msgctxt "policy.names"
+msgid "Transmitter names visible"
+msgstr "Sendernamen sichtbar"
+
+msgctxt "policy.presets"
+msgid "Server presets"
+msgstr "Server-Presets"
+
+msgctxt "policy.eam-presets"
+msgid "EAM radio presets"
+msgstr "EAM-Funkgeräte-Presets"
+
+msgctxt "policy.instructor"
+msgid "Instructor mode allowed"
+msgstr "Instructor-Modus erlaubt"
+
+msgctxt "help.connect"
+msgid "1. In General, enter your server and callsign, choose your microphone and headphones, and enter the coalition password supplied by the server operator. External AWACS Mode must be enabled on the server. Connect intentionally opens audio; disconnect closes it. Passwords are never saved."
+msgstr "1. Unter Allgemein Server und Rufzeichen eingeben, Mikrofon und Kopfhörer wählen und das vom Serverbetreiber bereitgestellte Koalitionspasswort eingeben. External AWACS Mode muss auf dem Server aktiviert sein. Verbinden öffnet gezielt Audio; Trennen schließt es. Passwörter werden nie gespeichert."
+
+msgctxt "help.radio"
+msgid "2. In Radios, select a transmit radio and apply a frequency and AM/FM mode. You can prepare radios while offline. Guard, simulated key, name, receive level, mute and headphone pan belong to that radio. Mute affects reception only. Favourites stores named servers and complete ten-radio presets; loading a preset releases PTT."
+msgstr "2. Unter Funkgeräte ein Sende-Funkgerät wählen und Frequenz sowie AM/FM-Modus übernehmen. Funkgeräte können offline vorbereitet werden. Guard, simulierter Schlüssel, Name, Empfangspegel, Stummschaltung und Kopfhörer-Pan gehören zu diesem Funkgerät. Stummschaltung wirkt nur auf Empfang. Favoriten speichert benannte Server und vollständige Zehn-Funkgeräte-Presets; Laden eines Presets gibt PTT frei."
+
+msgctxt "help.limits"
+msgid "This is a standalone TOC desktop client. With the DCS link enabled in Settings it syncs radios with the cockpit (it does not fly the aircraft); without it, the radios are yours alone. Each radio can play in the left, right or both headphone channels; mono outputs retain all radios. Physical headset, accessibility and platform PTT validation remain pending. Background keyboard and joystick PTT can be enabled in Controls. Recording is opt-in in Controls; mobile apps are not available yet. Optional connection recovery has three retries and always restarts receive-only. TX indicates local transmission, not confirmed delivery."
+msgstr "Dies ist ein eigenständiger TOC-Desktop-Client. Mit aktivierter DCS-Verbindung in den Einstellungen gleichen sich die Funkgeräte mit dem Cockpit ab (er fliegt das Flugzeug nicht); ohne sie gehören die Funkgeräte dir allein. Jedes Funkgerät kann im linken, rechten oder beiden Kopfhörerkanälen spielen; Mono-Ausgaben behalten alle Funkgeräte. Die Validierung mit physischen Headsets, Barrierefreiheit und Plattform-PTT steht noch aus. Hintergrund-Tastatur- und Joystick-PTT können unter Steuerung aktiviert werden. Aufnahme ist unter Steuerung optional; mobile Apps sind noch nicht verfügbar. Die optionale Verbindungswiederherstellung hat drei Versuche und startet immer nur im Empfang neu. TX zeigt lokale Übertragung, keine bestätigte Zustellung."
+
+msgctxt "help.about"
+msgid "Application {0} • Independent SRS-compatible project • GPL-3.0-only. SRS protocol compatibility is separate from the application version. Source, notices and testing instructions:"
+msgstr "Anwendung {0} • Unabhängiges SRS-kompatibles Projekt • GPL-3.0-only. Die SRS-Protokollkompatibilität ist getrennt von der Anwendungsversion. Quellcode, Hinweise und Testanweisungen:"
+
+msgctxt "error.network"
+msgid "Network connection stopped. Recovery is disabled or exhausted; check the server and reconnect."
+msgstr "Netzwerkverbindung gestoppt. Wiederherstellung ist deaktiviert oder ausgeschöpft; Server prüfen und erneut verbinden."
+
+msgctxt "error.resolve"
+msgid "Could not resolve the server hostname. Check the spelling and network connection."
+msgstr "Server-Hostname konnte nicht aufgelöst werden. Schreibweise und Netzwerkverbindung prüfen."
+
+msgctxt "radio.label"
+msgid "{0}   ·   {1} {2}"
+msgstr "{0}   ·   {1} {2}"
+
+msgctxt "radio.selected"
+msgid "TRANSMIT RADIO {0}"
+msgstr "SENDE-FUNKGERÄT {0}"
+
+msgctxt "radio.prev"
+msgid "Previous radio"
+msgstr "Vorheriges Funkgerät"
+
+msgctxt "radio.next"
+msgid "Next radio"
+msgstr "Nächstes Funkgerät"
+
+msgctxt "radio.shortcuts-help"
+msgid "Radio selection while this window is focused: Ctrl+1–0 jumps directly to a radio. Previous/next radio use the configurable bindings below. Changing the selected radio releases PTT."
+msgstr "Funkgeräteauswahl, während dieses Fenster fokussiert ist: Strg+1–0 springt direkt zu einem Funkgerät. Vorheriges/Nächstes Funkgerät nutzen die unten konfigurierbaren Belegungen. Wechsel des gewählten Funkgeräts gibt PTT frei."
+
+msgctxt "radio.freq-down"
+msgid "Freq −1 MHz"
+msgstr "Frequ. −1 MHz"
+
+msgctxt "radio.freq-up"
+msgid "Freq +1 MHz"
+msgstr "Frequ. +1 MHz"
+
+msgctxt "radio.guard"
+msgid "Guard"
+msgstr "Guard"
+
+msgctxt "radio.enc"
+msgid "Encryption"
+msgstr "Verschlüsselung"
+
+msgctxt "radio.enc-dec"
+msgid "Key −"
+msgstr "Schlüssel −"
+
+msgctxt "radio.enc-inc"
+msgid "Key +"
+msgstr "Schlüssel +"
+
+msgctxt "radio.actions-help"
+msgid "Selected-radio actions use the configurable bindings below (defaults: Alt+PageUp/PageDown ±1 MHz, Alt+Shift ±100 kHz, Ctrl+Alt ±10 MHz, Ctrl+Alt+Shift ±100 MHz, Ctrl+Shift ±10 kHz frequency steps; Ctrl+G guard, Ctrl+E encryption, Ctrl+Shift+E / Ctrl+Alt+E key up/down). Disabled and intercom radios ignore these; encryption actions also ignore MIDS."
+msgstr "Aktionen für das gewählte Funkgerät nutzen die unten konfigurierbaren Belegungen (Standards: Alt+Bildauf/Bildab ±1 MHz, Alt+Shift ±100 kHz, Strg+Alt ±10 MHz, Strg+Alt+Shift ±100 MHz, Strg+Shift ±10 kHz Frequenzschritte; Strg+G Guard, Strg+E Verschlüsselung, Strg+Shift+E / Strg+Alt+E Schlüssel hoch/runter). Deaktivierte und Intercom-Funkgeräte ignorieren diese; Verschlüsselungs-Aktionen ignorieren auch MIDS."
+
+msgctxt "input.bindings"
+msgid "Keyboard bindings (window focused)"
+msgstr "Tastaturbelegungen (Fenster fokussiert)"
+
+msgctxt "input.bindings-help"
+msgid "Choose Capture, then press a chord with Ctrl or Alt (for example Ctrl+PageDown or Alt+F5). Escape cancels. Assigning a chord already used elsewhere moves it. Plain or Shift-only keys cannot be captured, so typing and Tab traversal are never taken over. Push-to-talk F-keys and Ctrl+1–0 direct radio stay fixed. Changes apply immediately and are kept for the next launch with Save controls."
+msgstr "Aufnehmen wählen, dann eine Kombination mit Strg oder Alt drücken (zum Beispiel Strg+Bildab oder Alt+F5). Escape bricht ab. Die Zuweisung einer bereits anderswo verwendeten Kombination verschiebt sie. Reine oder nur-Shift-Tasten können nicht aufgenommen werden, sodass Tippen und Tab-Durchlauf nie übernommen werden. Push-to-Talk-F-Tasten und Strg+1–0-Direktwahl bleiben fest. Änderungen wirken sofort und werden mit Steuerung speichern für den nächsten Start bewahrt."
+
+msgctxt "input.unbound"
+msgid "Unbound"
+msgstr "Nicht belegt"
+
+msgctxt "input.capturing"
+msgid "Press a Ctrl/Alt chord… (Esc cancels)"
+msgstr "Strg/Alt-Kombination drücken… (Esc bricht ab)"
+
+msgctxt "input.capture"
+msgid "Capture"
+msgstr "Aufnehmen"
+
+msgctxt "input.clear-binding"
+msgid "Clear"
+msgstr "Leeren"
+
+msgctxt "binding.next"
+msgid "Next radio"
+msgstr "Nächstes Funkgerät"
+
+msgctxt "binding.previous"
+msgid "Previous radio"
+msgstr "Vorheriges Funkgerät"
+
+msgctxt "binding.freq-up-100m"
+msgid "Frequency +100 MHz"
+msgstr "Frequenz +100 MHz"
+
+msgctxt "binding.freq-up-10m"
+msgid "Frequency +10 MHz"
+msgstr "Frequenz +10 MHz"
+
+msgctxt "binding.freq-up-1m"
+msgid "Frequency +1 MHz"
+msgstr "Frequenz +1 MHz"
+
+msgctxt "binding.freq-up-100k"
+msgid "Frequency +100 kHz"
+msgstr "Frequenz +100 kHz"
+
+msgctxt "binding.freq-up-10k"
+msgid "Frequency +10 kHz"
+msgstr "Frequenz +10 kHz"
+
+msgctxt "binding.freq-down-100m"
+msgid "Frequency −100 MHz"
+msgstr "Frequenz −100 MHz"
+
+msgctxt "binding.freq-down-10m"
+msgid "Frequency −10 MHz"
+msgstr "Frequenz −10 MHz"
+
+msgctxt "binding.freq-down-1m"
+msgid "Frequency −1 MHz"
+msgstr "Frequenz −1 MHz"
+
+msgctxt "binding.freq-down-100k"
+msgid "Frequency −100 kHz"
+msgstr "Frequenz −100 kHz"
+
+msgctxt "binding.freq-down-10k"
+msgid "Frequency −10 kHz"
+msgstr "Frequenz −10 kHz"
+
+msgctxt "binding.guard"
+msgid "Toggle guard"
+msgstr "Guard umschalten"
+
+msgctxt "binding.enc-toggle"
+msgid "Toggle encryption"
+msgstr "Verschlüsselung umschalten"
+
+msgctxt "binding.enc-up"
+msgid "Encryption key up"
+msgstr "Verschlüsselungsschlüssel hoch"
+
+msgctxt "binding.enc-down"
+msgid "Encryption key down"
+msgstr "Verschlüsselungsschlüssel runter"
+
+msgctxt "binding.volume-up"
+msgid "Volume up"
+msgstr "Lautstärke hoch"
+
+msgctxt "binding.volume-down"
+msgid "Volume down"
+msgstr "Lautstärke runter"
+
+msgctxt "binding.intercom-ptt"
+msgid "Intercom push-to-talk (hold)"
+msgstr "Intercom Push-to-Talk (halten)"
+
+msgctxt "binding.channel-up"
+msgid "Channel up (server presets)"
+msgstr "Kanal hoch (Server-Presets)"
+
+msgctxt "binding.channel-down"
+msgid "Channel down (server presets)"
+msgstr "Kanal runter (Server-Presets)"
+
+msgctxt "status.counters"
+msgid "Sent {0} frames • Played {1} mixed frames"
+msgstr "Gesendete Frames {0} • Gespielte gemischte Frames {1}"
