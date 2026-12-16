@@ -236,6 +236,91 @@ async fn http_disabled_by_default_and_key_required() {
 }
 
 #[tokio::test]
+async fn client_export_file_writes_roster_periodically() {
+    let dir = temp_dir("export");
+    let path = dir.join("nested").join("clients-list.json");
+    let config = srs_server::Config {
+        bind: std::net::IpAddr::from([127, 0, 0, 1]),
+        port: 0,
+        eam_enabled: true,
+        blue_password: "bluepw".into(),
+        red_password: "redpw".into(),
+        client_export_enabled: true,
+        client_export_path: path.clone(),
+        ..srs_server::Config::default()
+    };
+    let (server, addr) = srs_server::Server::bind(config).await.unwrap();
+    let handle = tokio::spawn(server.run());
+
+    let mut a = Session::connect(addr, identity(A_ID, "Alpha"), options())
+        .await
+        .unwrap();
+    a.authenticate("bluepw").await.unwrap();
+
+    // Poll (the writer runs immediately, then every 5 s); parent
+    // directories are created by the writer itself.
+    let text = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&path)
+                && text.contains(A_ID)
+            {
+                break text;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("client export file never contained the connected client");
+    let export: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(export["ServerVersion"], "2.4.1.0");
+    assert_eq!(export["Clients"][0]["Name"], "Alpha");
+    assert!(text.ends_with('\n'), "export ends with a newline");
+    drop(a);
+    handle.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn client_export_disabled_writes_nothing() {
+    let dir = temp_dir("export-off");
+    let path = dir.join("clients-list.json");
+    let config = srs_server::Config {
+        bind: std::net::IpAddr::from([127, 0, 0, 1]),
+        port: 0,
+        client_export_enabled: false,
+        client_export_path: path.clone(),
+        ..srs_server::Config::default()
+    };
+    let (server, addr) = srs_server::Server::bind(config).await.unwrap();
+    let handle = tokio::spawn(server.run());
+    let _session = Session::connect(addr, identity(A_ID, "Alpha"), options())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !path.exists(),
+        "disabled client export must not write the file"
+    );
+
+    // Typed config keys land on the fields (and leave the
+    // passthrough overrides).
+    let parsed = srs_server::parse_config_str(
+        "CLIENT_EXPORT_ENABLED = true\nCLIENT_EXPORT_FILE_PATH = out/list.json\n",
+        srs_server::Config::default(),
+    )
+    .unwrap();
+    assert!(parsed.client_export_enabled);
+    assert_eq!(parsed.client_export_path, PathBuf::from("out/list.json"));
+    assert!(
+        !parsed
+            .settings_overrides
+            .contains_key("CLIENT_EXPORT_ENABLED")
+    );
+    handle.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn preseeded_banned_file_refuses_connect() {
     let dir = temp_dir("preseeded");
     std::fs::write(dir.join("banned.txt"), "127.0.0.1\nnot-an-ip\n").unwrap();
