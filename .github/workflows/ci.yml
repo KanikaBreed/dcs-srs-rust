@@ -89,6 +89,9 @@ jobs:
           git -C "$srs_reference" checkout --detach FETCH_HEAD
           cargo run --locked -p srs-protocol --example roundtrip_fixtures -- crates/srs-protocol/tests/fixtures "$RUNNER_TEMP/rust-wire"
           python scripts/reference_fixtures.py --reference "$srs_reference" --verify-dir "$RUNNER_TEMP/rust-wire"
+      - name: Verify upstream stock-wire handlers against Rust srs-server (loopback)
+        if: matrix.os == 'ubuntu-latest'
+        run: python scripts/test_stock_client.py --reference "$RUNNER_TEMP/srs-reference"
       - name: Verify Opus with original C# wrappers
         if: matrix.os == 'ubuntu-latest'
         shell: bash

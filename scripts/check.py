@@ -62,7 +62,7 @@ def check_pins():
     scripts, CI and docs; fail if a future bump touches only some copies."""
     errors = []
     revisions = set()
-    for relative in ("scripts/reference_fixtures.py", "scripts/test_reference_codec.py"):
+    for relative in ("scripts/reference_fixtures.py", "scripts/test_reference_codec.py", "scripts/test_stock_client.py"):
         text = (ROOT / relative).read_text(encoding="utf-8")
         revisions.update(re.findall(r'REVISION\s*=\s*"([0-9a-f]{40})"', text))
     if len(revisions) != 1:
