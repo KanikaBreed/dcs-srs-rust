@@ -4547,6 +4547,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sori-mp3-core"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a4c81f60a070f85752de3799f3581fab4dfa35fa6b04ce579ff901430eba281"
+
+[[package]]
+name = "sori-mp3-enc"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc7afdd1b03ff3b02555a331bac0617d3c70c9116a9f69c79a7c6f904a34f1ba"
+dependencies = [
+ "sori-mp3-core",
+]
+
+[[package]]
 name = "spin_on"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4682,6 +4697,7 @@ dependencies = [
  "crossterm",
  "nnnoiseless",
  "serde_json",
+ "sori-mp3-enc",
  "srs-audio",
  "srs-client",
  "srs-core",

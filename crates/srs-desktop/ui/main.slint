@@ -142,7 +142,7 @@ export component MainWindow inherits Window {
     in-out property<bool> recording-allow-me: false;
     in-out property<bool> recording-tone: false;
     in-out property<bool> recording-mixdown: false;
-    in-out property<bool> recording-opus: false;
+    in-out property<int> recording-format: 0;
     in-out property<float> recording-bitrate: 64;
     in-out property<bool> recording-per-speaker: false;
     in property<string> recording-dir-display;
@@ -728,8 +728,13 @@ export component MainWindow inherits Window {
                     Label { text: root.recording-dir-display; color: Theme.text; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
                     Button { text: Strings.choose-folder; clicked => { root.choose-recording-dir(); } }
                 }
-                CheckBox { text: Strings.recording-opus; checked <=> root.recording-opus; toggled => { root.recording-action(); } }
-                if root.recording-opus: HorizontalLayout { spacing: 12px;
+                HorizontalLayout { spacing: 12px;
+                    Label { text: Strings.recording-format; color: Theme.text; vertical-alignment: center; }
+                    ComboBox { model: [Strings.recording-wav, Strings.recording-opus, Strings.recording-mp3]; current-index <=> root.recording-format; accessible-label: Strings.recording-format;
+                        selected(value) => { root.recording-action(); }
+                    }
+                }
+                if root.recording-format != 0: HorizontalLayout { spacing: 12px;
                     Label { text: Strings.recording-bitrate; vertical-alignment: center; }
                     Slider { minimum: 16; maximum: 256; step: 1; value <=> root.recording-bitrate; accessible-label: Strings.recording-bitrate;
                         changed(value) => { root.recording-action(); }

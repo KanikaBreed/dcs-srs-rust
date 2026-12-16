@@ -5,8 +5,10 @@
 //! consent-filtered (the worker substitutes the disallowed-speaker
 //! tone before sending). Files are created lazily per active radio
 //! under `<base_dir>/recording-<epoch-seconds>/radio-<n>.wav`
-//! (48 kHz mono 16-bit PCM) or `.opus` (Ogg/Opus, 64 kbit/s mono)
-//! when the Opus format is selected; mixdown uses `mixdown.<ext>`.
+//! (48 kHz mono 16-bit PCM), `.opus` (Ogg/Opus) when Opus is
+//! selected, or `.mp3` (raw MPEG Layer III, ABR clamped to the
+//! MPEG-1 table range) when MP3 is selected; mixdown uses
+//! `mixdown.<ext>`.
 //! On channel close the thread patches WAV header sizes / writes
 //! the Ogg end-of-stream page and exits; dropping the sender at
 //! worker shutdown finalizes files asynchronously. Queue-full
@@ -46,12 +48,14 @@ pub enum RecordingFormat {
     #[default]
     Wav,
     Opus,
+    Mp3,
 }
 impl RecordingFormat {
     fn extension(self) -> &'static str {
         match self {
             Self::Wav => "wav",
             Self::Opus => "opus",
+            Self::Mp3 => "mp3",
         }
     }
 }
@@ -266,9 +270,67 @@ impl OpusFile {
     }
 }
 
+/// MP3 output file (`sori-mp3-enc` streaming encoder): samples are
+/// pushed as they arrive and confirmed frames drained to disk, so
+/// memory stays bounded for long recordings. The encoder starts
+/// with a placeholder Info tag frame; `finalize` flushes and
+/// overwrites it with the completed gapless tag (seekable file, as
+/// with the WAV header patch). The configured bitrate is clamped
+/// to 32–256 kbit/s and snapped to the nearest MPEG-1 Layer III
+/// table entry for 48 kHz (CBR; the shared 16–256 slider
+/// therefore floors at 32 for MP3).
+struct Mp3File {
+    file: std::fs::File,
+    encoder: sori_mp3_enc::Encoder,
+    out: Vec<u8>,
+}
+impl Mp3File {
+    fn create(path: &std::path::Path, bitrate_kbps: u16) -> Option<Self> {
+        // CBR snapped to the MPEG-1 Layer III table (ABR overshoots
+        // its mean on short clips; CBR sizes predictably).
+        const TABLE: [u16; 13] = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256];
+        let requested = bitrate_kbps.clamp(32, 256);
+        let snapped = TABLE
+            .iter()
+            .min_by_key(|&&entry| entry.abs_diff(requested))
+            .copied()
+            .unwrap_or(64);
+        let settings = sori_mp3_enc::Settings::new(RATE, 1, sori_mp3_enc::Quality::Cbr(snapped));
+        let encoder = sori_mp3_enc::Encoder::from_settings_with_tag(&settings).ok()?;
+        let file = std::fs::File::create(path).ok()?;
+        Some(Self {
+            file,
+            encoder,
+            out: Vec::new(),
+        })
+    }
+    fn append(&mut self, samples: &[i16]) {
+        if self.encoder.push_i16(samples).is_ok() {
+            self.out.clear();
+            self.encoder.drain_into(&mut self.out);
+            let _ = self.file.write_all(&self.out);
+        }
+    }
+    fn finalize(&mut self) {
+        self.out.clear();
+        if let Ok(finished) = self.encoder.finish_with_tag(&mut self.out) {
+            let _ = self.file.write_all(&self.out);
+            if let Some(tag) = finished.tag
+                && !tag.is_empty()
+            {
+                let _ = self.file.seek(SeekFrom::Start(0));
+                let _ = self.file.write_all(&tag);
+            }
+        }
+        let _ = self.file.flush();
+    }
+}
+
 enum RadioFile {
     Wav(WavFile),
     Opus(OpusFile),
+    // Boxed: the encoder state is by far the largest variant.
+    Mp3(Box<Mp3File>),
 }
 impl RadioFile {
     /// `serial_seed` distinguishes Ogg streams (radio index;
@@ -284,18 +346,23 @@ impl RadioFile {
         match format {
             RecordingFormat::Wav => WavFile::create(path).map(Self::Wav),
             RecordingFormat::Opus => OpusFile::create(path, serial, bitrate_kbps).map(Self::Opus),
+            RecordingFormat::Mp3 => Mp3File::create(path, bitrate_kbps)
+                .map(Box::new)
+                .map(Self::Mp3),
         }
     }
     fn append(&mut self, samples: &[i16]) {
         match self {
             Self::Wav(file) => file.append(samples),
             Self::Opus(file) => file.append(samples),
+            Self::Mp3(file) => file.append(samples),
         }
     }
     fn finalize(&mut self) {
         match self {
             Self::Wav(file) => file.finalize(),
             Self::Opus(file) => file.finalize(),
+            Self::Mp3(file) => file.finalize(),
         }
     }
 }
@@ -795,6 +862,75 @@ mod tests {
             let rms = (pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / 1920.0).sqrt();
             assert!(rms > 2000.0, "32 kbit/s tone still audible: rms {rms}");
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn mp3_mode_writes_valid_frame_stream() {
+        let base = temp_base("mp3");
+        let mut writer = RecordingWriter::spawn(
+            base.to_str().unwrap(),
+            false,
+            RecordingFormat::Mp3,
+            64,
+            false,
+        )
+        .unwrap();
+        let dir = writer.dir.clone();
+        let sine = |n: usize| {
+            (0..n)
+                .map(|i| {
+                    (12000.0 * (std::f64::consts::TAU * 700.0 * i as f64 / 48_000.0).sin()) as i16
+                })
+                .collect::<Vec<_>>()
+        };
+        // One second of tone in 40 ms frames.
+        for _ in 0..25 {
+            assert!(matches!(
+                writer.try_send(RecordFrame {
+                    radio: 1,
+                    speaker: speaker_a(),
+                    samples: sine(1920),
+                }),
+                SendOutcome::Sent
+            ));
+        }
+        writer.stop();
+        let dir_path = std::path::Path::new(&dir);
+        assert!(!dir_path.join("radio-1.wav").exists(), "no WAV in MP3 mode");
+        let bytes = std::fs::read(dir_path.join("radio-1.mp3")).unwrap();
+        // Walk MPEG-1 Layer III frames independently of the encoder:
+        // header sync/version/layer, bitrate + sample-rate indexes,
+        // padding; frame length 144*bitrate/rate + padding must tile
+        // the file exactly.
+        const BITRATES: [u32; 15] = [
+            0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+        ];
+        const RATES: [u32; 4] = [44100, 48000, 32000, 0];
+        let mut pos = 0;
+        let mut frames = 0;
+        while pos < bytes.len() {
+            assert!(pos + 4 <= bytes.len(), "truncated frame header at {pos}");
+            let header = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap());
+            assert_eq!(header >> 21, 0x7FF, "frame sync at {pos}");
+            assert_eq!((header >> 19) & 0b11, 0b11, "MPEG-1 at {pos}");
+            assert_eq!((header >> 17) & 0b11, 0b01, "Layer III at {pos}");
+            let bitrate = BITRATES[((header >> 12) & 0xF) as usize] * 1000;
+            let rate = RATES[((header >> 10) & 0b11) as usize];
+            assert!(bitrate > 0 && rate > 0, "free-format/reserved at {pos}");
+            let padding = ((header >> 9) & 1) as usize;
+            let frame_len = (144 * bitrate / rate) as usize + padding;
+            assert!(frame_len >= 4, "frame length at {pos}");
+            pos += frame_len;
+            frames += 1;
+        }
+        assert_eq!(pos, bytes.len(), "frames exactly tile the file");
+        assert!(frames >= 40, "1 s at 48 kHz is >= 40 frames, got {frames}");
+        let avg_kbps = bytes.len() as f64 * 8.0 / 1000.0;
+        assert!(
+            (51.2..76.8).contains(&avg_kbps),
+            "64 kbit/s ABR sizes within 20%: {avg_kbps:.1} kbit/s"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

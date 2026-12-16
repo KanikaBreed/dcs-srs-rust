@@ -580,10 +580,10 @@ impl App {
             enabled: ui.get_recording_enabled(),
             disallowed_tone: ui.get_recording_tone(),
             mixdown: ui.get_recording_mixdown(),
-            format: if ui.get_recording_opus() {
-                srs_toc::RecordingFormat::Opus
-            } else {
-                srs_toc::RecordingFormat::Wav
+            format: match ui.get_recording_format() {
+                1 => srs_toc::RecordingFormat::Opus,
+                2 => srs_toc::RecordingFormat::Mp3,
+                _ => srs_toc::RecordingFormat::Wav,
             },
             bitrate_kbps: ui.get_recording_bitrate().round().clamp(
                 f32::from(srs_toc::RECORDING_BITRATE_MIN_KBPS),
@@ -797,7 +797,8 @@ impl App {
             recording_allow_me: ui.get_recording_allow_me(),
             recording_disallowed_tone: ui.get_recording_tone(),
             recording_mixdown: ui.get_recording_mixdown(),
-            recording_opus: ui.get_recording_opus(),
+            recording_opus: ui.get_recording_format() == 1,
+            recording_mp3: ui.get_recording_format() == 2,
             recording_bitrate_kbps: ui.get_recording_bitrate().round().clamp(
                 f32::from(srs_toc::RECORDING_BITRATE_MIN_KBPS),
                 f32::from(srs_toc::RECORDING_BITRATE_MAX_KBPS),
@@ -1585,7 +1586,8 @@ impl App {
             config.recording_enabled = ui.get_recording_enabled();
             config.recording_disallowed_tone = ui.get_recording_tone();
             config.recording_mixdown = ui.get_recording_mixdown();
-            config.recording_opus = ui.get_recording_opus();
+            config.recording_opus = ui.get_recording_format() == 1;
+            config.recording_mp3 = ui.get_recording_format() == 2;
             config.recording_bitrate_kbps = ui.get_recording_bitrate().round().clamp(
                 f32::from(srs_toc::RECORDING_BITRATE_MIN_KBPS),
                 f32::from(srs_toc::RECORDING_BITRATE_MAX_KBPS),
@@ -2619,7 +2621,13 @@ impl App {
                     ui.set_recording_allow_me(prefs.recording_allow_me);
                     ui.set_recording_tone(prefs.recording_disallowed_tone);
                     ui.set_recording_mixdown(prefs.recording_mixdown);
-                    ui.set_recording_opus(prefs.recording_opus);
+                    ui.set_recording_format(if prefs.recording_mp3 {
+                        2
+                    } else if prefs.recording_opus {
+                        1
+                    } else {
+                        0
+                    });
                     ui.set_recording_bitrate(f32::from(prefs.recording_bitrate_kbps));
                     ui.set_recording_per_speaker(prefs.recording_per_speaker);
                     self.recording_base_dir = if prefs.recording_dir.is_empty() {
