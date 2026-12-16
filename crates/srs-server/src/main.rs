@@ -14,7 +14,8 @@ Usage: srs-server [--config <server.cfg>] [--bind <ip>] [--port <n>] [--eam] [--
                   [--strict-encryption] [--spectators-audio-disabled]
                   [--http] [--http-bind <ip|localhost>] [--http-port <n>]
                   [--http-api-key <key>] [--banned-file <path>]
-                  [--client-export] [--client-export-file <path>] [--help]
+                  [--client-export] [--client-export-file <path>]
+                  [--lotatc-export] [--lotatc-ip <ip>] [--lotatc-port <n>] [--help]
 
 Defaults match upstream server-setting defaults: bind 0.0.0.0,
 port 5002, External AWACS Mode disabled, declared version 2.4.1.0.
@@ -108,6 +109,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--banned-file" => {
                 config.banned_file =
                     std::path::PathBuf::from(args.next().ok_or("missing value for --banned-file")?);
+            }
+            "--lotatc-export" => config.lotatc_export_enabled = true,
+            "--lotatc-ip" => {
+                let value = args.next().ok_or("missing value for --lotatc-ip")?;
+                config.lotatc_export_ip = IpAddr::from_str(&value)?;
+            }
+            "--lotatc-port" => {
+                config.lotatc_export_port = args
+                    .next()
+                    .ok_or("missing value for --lotatc-port")?
+                    .parse()?;
             }
             "--client-export" => config.client_export_enabled = true,
             "--client-export-file" => {
