@@ -37,6 +37,17 @@
 //! per connection in broadcasts, like upstream's per-session
 //! multicast) and are skipped as voice recipients.
 //!
+//! Transmission logging (upstream `TransmissionLoggingQueue`):
+//! opt-in (`TRANSMISSION_LOG_ENABLED`); forwarded original
+//! transmissions (hop count 0, first frequency > 0) open/extend a
+//! per-client transmission record that completes after 0.4 s of
+//! quiet and is appended as a `TRANSMISSION, ...` line to the
+//! daily `{yyyy-MM-dd}-transmissionlog.csv` file (enable/disable
+//! transitions log `EVENT, ...` lines). Retention prunes day
+//! files older than the configured day count. Timestamps are UTC
+//! (upstream NLog longdate is local time); day-file pruning replaces
+//! upstream's archive-file rotation.
+//!
 //! Deliberate limits:
 //! a slow client's bounded
 //! outbox (256 frames) disconnects it instead of upstream's 50 MB
@@ -44,7 +55,7 @@
 //! but an oversized (>1 MiB) frame disconnects (fail-closed here,
 //! upstream has no cap); coalition passwords are never sent in the
 //! settings dict (upstream's `ToDictionary` includes them — we send
-//! empty strings instead); no UPnP or transmission logging.
+//! empty strings instead); no UPnP.
 
 use serde_json::{Map, Value, json};
 use srs_protocol::control::{ControlMessage, MAX_FRAME_BYTES, MessageType};
@@ -141,6 +152,17 @@ pub struct Config {
     /// used as given relative to the working directory). Parent
     /// directories are created as needed.
     pub client_export_path: std::path::PathBuf,
+    /// Transmission logging enabled (upstream
+    /// `TRANSMISSION_LOG_ENABLED`, default false).
+    pub transmission_log_enabled: bool,
+    /// Transmission-log retention in days (upstream
+    /// `TRANSMISSION_LOG_RETENTION`, default 2): day files older
+    /// than this many days are pruned when logging enables.
+    pub transmission_log_retention_days: u16,
+    /// Directory holding the daily `*-transmissionlog.csv` files
+    /// (upstream writes beside the executable; ours is this path,
+    /// default the working directory).
+    pub transmission_log_dir: std::path::PathBuf,
 }
 
 impl Default for Config {
@@ -165,6 +187,9 @@ impl Default for Config {
             http_api_key: String::new(),
             banned_file: std::path::PathBuf::from("banned.txt"),
             client_export_enabled: false,
+            transmission_log_enabled: false,
+            transmission_log_retention_days: 2,
+            transmission_log_dir: std::path::PathBuf::from("."),
             lotatc_export_enabled: false,
             lotatc_export_ip: IpAddr::from([127, 0, 0, 1]),
             lotatc_export_port: 10712,
@@ -203,6 +228,21 @@ struct Shared {
     /// Banned peer IPs (upstream `_bannedIps`, loaded from
     /// `banned.txt` at bind and appended on HTTP ban).
     banned: Mutex<HashSet<IpAddr>>,
+    /// In-flight transmission records by guid (upstream
+    /// `_currentTransmissionLog`); completed by the drain task.
+    transmissions: Mutex<BTreeMap<String, TransmissionEntry>>,
+}
+
+/// One in-progress transmission (upstream `TransmissionLog` plus
+/// the sender identity snapshot refreshed per packet, which
+/// upstream reads live from the client object at log time).
+struct TransmissionEntry {
+    start: std::time::SystemTime,
+    end: std::time::SystemTime,
+    frequency: String,
+    name: String,
+    coalition: i64,
+    endpoint: Option<SocketAddr>,
 }
 
 /// Load the ban list (upstream `PopulateBanList`): each trimmed
@@ -279,6 +319,7 @@ impl Server {
                     clients: Mutex::new(BTreeMap::new()),
                     voice: Mutex::new(BTreeMap::new()),
                     banned,
+                    transmissions: Mutex::new(BTreeMap::new()),
                 }),
             },
             addr,
@@ -345,6 +386,7 @@ impl Server {
         });
         spawn_client_export(self.shared.clone());
         spawn_lotatc_export(self.shared.clone());
+        spawn_transmission_log(self.shared.clone());
         if let Some(http) = self.http_listener {
             let shared = self.shared.clone();
             tokio::spawn(async move {
@@ -804,6 +846,237 @@ fn spawn_lotatc_export(shared: Arc<Shared>) {
                 }
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    });
+}
+
+/// Days-from-civil inverse pair (Howard Hinnant's algorithms) for
+/// UTC date stamps without a date library.
+fn civil_from_days(z_in: i64) -> (i64, u32, u32) {
+    let z = z_in + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn days_from_civil(y_in: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y_in - 1 } else { y_in };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Split a SystemTime into (days since epoch, seconds of day,
+/// millis) in UTC.
+fn utc_parts(t: std::time::SystemTime) -> (i64, u32, u32) {
+    let duration = t
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    (
+        (duration.as_secs() / 86_400) as i64,
+        (duration.as_secs() % 86_400) as u32,
+        duration.subsec_millis(),
+    )
+}
+
+/// NLog-longdate-shaped UTC stamp (`yyyy-MM-dd HH:mm:ss.fff`).
+fn format_longdate(t: std::time::SystemTime) -> String {
+    let (days, secs, millis) = utc_parts(t);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}.{:03}",
+        secs / 3600,
+        (secs / 60) % 60,
+        secs % 60,
+        millis
+    )
+}
+
+/// Daily transmission-log file name for an instant (UTC date).
+fn transmission_day_file_name(t: std::time::SystemTime) -> String {
+    let (year, month, day) = civil_from_days(utc_parts(t).0);
+    format!("{year:04}-{month:02}-{day:02}-transmissionlog.csv")
+}
+
+/// Parse the leading `yyyy-MM-dd` of a day-file name to epoch days.
+fn transmission_day_from_name(name: &str) -> Option<i64> {
+    let mut parts = name.splitn(4, '-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: u32 = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.split('-').next()?.parse().ok()?;
+    (1..=12)
+        .contains(&month)
+        .then(|| days_from_civil(year, month, day))
+}
+
+fn modulation_name(value: u8) -> String {
+    match value {
+        0 => "AM".into(),
+        1 => "FM".into(),
+        2 => "INTERCOM".into(),
+        3 => "DISABLED".into(),
+        4 => "HAVEQUICK".into(),
+        5 => "SATCOM".into(),
+        6 => "MIDS".into(),
+        7 => "SINCGARS".into(),
+        other => other.to_string(),
+    }
+}
+
+/// Append lines to today's transmission-log file, creating the
+/// directory if needed. Failures are logged and lines dropped
+/// (upstream's async wrapper discards on overflow similarly).
+fn append_transmission_lines(dir: &std::path::Path, lines: &[String], now: std::time::SystemTime) {
+    if lines.is_empty() {
+        return;
+    }
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        eprintln!(
+            "srs-server: could not create transmission log directory {}: {error}",
+            dir.display()
+        );
+        return;
+    }
+    let path = dir.join(transmission_day_file_name(now));
+    let mut text = String::new();
+    for line in lines {
+        text.push_str(&format!("{}, {}\n", format_longdate(now), line));
+    }
+    if let Err(error) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| {
+            use std::io::Write as _;
+            file.write_all(text.as_bytes())
+        })
+    {
+        eprintln!(
+            "srs-server: could not write transmission log {}: {error}",
+            path.display()
+        );
+    }
+}
+
+/// Delete day files older than the retention window (whole days
+/// including today; upstream keeps MaxArchiveFiles archive files).
+fn prune_transmission_files(
+    dir: &std::path::Path,
+    retention_days: u16,
+    now: std::time::SystemTime,
+) {
+    let today = utc_parts(now).0;
+    let keep_from = today - i64::from(retention_days.saturating_sub(1));
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(day) = transmission_day_from_name(&name)
+            && day < keep_from
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Transmission-log drain task (upstream `LogCompleteTransmissions`
+/// poll): syncs the enabled flag from live config (logging EVENT
+/// transitions), completes records quiet for >0.4 s, and prunes
+/// old day files when logging enables.
+fn spawn_transmission_log(shared: Arc<Shared>) {
+    tokio::spawn(async move {
+        let mut enabled = false;
+        loop {
+            let config = config_snapshot(&shared);
+            if config.transmission_log_enabled != enabled {
+                enabled = config.transmission_log_enabled;
+                let now = std::time::SystemTime::now();
+                append_transmission_lines(
+                    &config.transmission_log_dir,
+                    &[format!(
+                        "EVENT, TRANSMISSION LOGGING {}",
+                        if enabled { "ENABLED" } else { "DISABLED" }
+                    )],
+                    now,
+                );
+                if enabled {
+                    prune_transmission_files(
+                        &config.transmission_log_dir,
+                        config.transmission_log_retention_days,
+                        now,
+                    );
+                }
+            }
+            if enabled {
+                let now = std::time::SystemTime::now();
+                let completed: Vec<(String, TransmissionEntry)> = {
+                    let mut txs = shared.transmissions.lock().await;
+                    let guids: Vec<String> = txs
+                        .iter()
+                        .filter(|(_, entry)| {
+                            now.duration_since(entry.end)
+                                .is_ok_and(|idle| idle > Duration::from_millis(400))
+                        })
+                        .map(|(guid, _)| guid.clone())
+                        .collect();
+                    guids
+                        .into_iter()
+                        .filter_map(|guid| txs.remove(&guid).map(|e| (guid, e)))
+                        .collect()
+                };
+                if !completed.is_empty() {
+                    let mut lines = Vec::with_capacity(completed.len());
+                    for (guid, entry) in completed {
+                        // Refresh identity from the live roster when
+                        // still connected (upstream reads the live
+                        // client object at log time).
+                        let (name, coalition, endpoint) = {
+                            let clients = shared.clients.lock().await;
+                            match clients.get(&guid) {
+                                Some(state) => (
+                                    state
+                                        .client
+                                        .get("Name")
+                                        .and_then(Value::as_str)
+                                        .map_or_else(|| entry.name.clone(), str::to_owned),
+                                    state
+                                        .client
+                                        .get("Coalition")
+                                        .and_then(Value::as_i64)
+                                        .unwrap_or(entry.coalition),
+                                    shared
+                                        .voice
+                                        .lock()
+                                        .await
+                                        .get(&guid)
+                                        .copied()
+                                        .or(entry.endpoint),
+                                ),
+                                None => (entry.name.clone(), entry.coalition, entry.endpoint),
+                            }
+                        };
+                        lines.push(format!(
+                            "TRANSMISSION, {guid}, {name}, {coalition}, {}. {}, {}, {}",
+                            entry.frequency,
+                            format_longdate(entry.start),
+                            format_longdate(entry.end),
+                            endpoint.map_or_else(|| "None".to_owned(), |ep| ep.to_string()),
+                        ));
+                    }
+                    append_transmission_lines(&config.transmission_log_dir, &lines, now);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
         }
     });
 }
@@ -1635,7 +1908,7 @@ async fn route_voice_packet(
     from: SocketAddr,
 ) {
     let guid = String::from_utf8_lossy(&raw[raw.len() - 22..]).into_owned();
-    let (sender_coalition, gateway_client, muted) = {
+    let (sender_coalition, sender_name, gateway_client, muted) = {
         let clients = shared.clients.lock().await;
         let Some(state) = clients.get(&guid) else {
             return;
@@ -1646,6 +1919,12 @@ async fn route_voice_packet(
                 .get("Coalition")
                 .and_then(Value::as_i64)
                 .unwrap_or(0),
+            state
+                .client
+                .get("Name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
             flag(&state.client, "GatewayClient"),
             flag(&state.client, "Muted"),
         )
@@ -1736,8 +2015,50 @@ async fn route_voice_packet(
             targets.insert(*endpoint);
         }
     }
+    let has_targets = !targets.is_empty();
     for endpoint in targets {
         let _ = socket.send_to(raw, endpoint).await;
+    }
+    // Transmission logging (upstream `LogTransmission` call site):
+    // only received transmissions (someone got the packet) with a
+    // real first frequency and hop count 0 open/extend a record.
+    if has_targets
+        && packet.retransmission_count == 0
+        && let Some(first) = packet.frequencies.first()
+        && first.hz > 0.0
+    {
+        let frequency = if first.modulation == srs_protocol::voice::Modulation::INTERCOM {
+            "INTERCOM".to_owned()
+        } else {
+            format!(
+                "{:.3} {}",
+                first.hz / 1e6,
+                modulation_name(first.modulation.0)
+            )
+        };
+        let now = std::time::SystemTime::now();
+        let mut transmissions = shared.transmissions.lock().await;
+        match transmissions.get_mut(&guid) {
+            Some(entry) => {
+                entry.end = now;
+                entry.name.clone_from(&sender_name);
+                entry.coalition = sender_coalition;
+                entry.endpoint = Some(from);
+            }
+            None => {
+                transmissions.insert(
+                    guid.clone(),
+                    TransmissionEntry {
+                        start: now,
+                        end: now,
+                        frequency,
+                        name: sender_name,
+                        coalition: sender_coalition,
+                        endpoint: Some(from),
+                    },
+                );
+            }
+        }
     }
 }
 
@@ -1850,6 +2171,16 @@ pub fn parse_config_str(text: &str, base: Config) -> Result<Config, String> {
             "LOTATC_EXPORT_PORT" => {
                 config.lotatc_export_port = value.parse().map_err(|_| {
                     format!("line {line_no}: LOTATC_EXPORT_PORT is not a port: {value:?}")
+                })?;
+            }
+            "TRANSMISSION_LOG_ENABLED" => {
+                config.transmission_log_enabled = parse_bool(key, value, line_no)?;
+            }
+            "TRANSMISSION_LOG_RETENTION" => {
+                config.transmission_log_retention_days = value.parse().map_err(|_| {
+                    format!(
+                        "line {line_no}: TRANSMISSION_LOG_RETENTION is not a day count: {value:?}"
+                    )
                 })?;
             }
             _ => {
@@ -1981,5 +2312,49 @@ fn settings_dict(shared: &Arc<Shared>) -> BTreeMap<String, String> {
         "LOTATC_EXPORT_PORT".into(),
         config.lotatc_export_port.to_string(),
     );
+    dict.insert(
+        "TRANSMISSION_LOG_ENABLED".into(),
+        config.transmission_log_enabled.to_string(),
+    );
+    dict.insert(
+        "TRANSMISSION_LOG_RETENTION".into(),
+        config.transmission_log_retention_days.to_string(),
+    );
     dict
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        civil_from_days, days_from_civil, format_longdate, transmission_day_file_name,
+        transmission_day_from_name,
+    };
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn civil_conversions_roundtrip_known_dates() {
+        for (days, ymd) in [
+            (0, (1970, 1, 1)),
+            (19_782, (2024, 2, 29)),
+            (20_000, (2024, 10, 4)),
+            (20_803, (2026, 12, 16)),
+        ] {
+            assert_eq!(civil_from_days(days), ymd, "civil_from_days({days})");
+            assert_eq!(days_from_civil(ymd.0, ymd.1, ymd.2), days);
+        }
+        let epoch = SystemTime::UNIX_EPOCH;
+        assert_eq!(format_longdate(epoch), "1970-01-01 00:00:00.000");
+        let t = epoch + Duration::from_secs(1_700_000_000);
+        assert_eq!(format_longdate(t), "2023-11-14 22:13:20.000");
+        assert_eq!(
+            transmission_day_file_name(t),
+            "2023-11-14-transmissionlog.csv"
+        );
+        assert_eq!(
+            transmission_day_from_name("2023-11-14-transmissionlog.csv"),
+            Some(days_from_civil(2023, 11, 14))
+        );
+        assert_eq!(transmission_day_from_name("not-a-date.csv"), None);
+        assert_eq!(transmission_day_from_name("2023-13-01-x.csv"), None);
+    }
 }
