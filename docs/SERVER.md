@@ -17,14 +17,14 @@ Defaults match upstream server-setting defaults: bind `0.0.0.0`, port `5002`, Ex
 
 ## Control-plane behaviour (phase A)
 
-- First-message registration with upstream's minimum-version gate (`1.9.0.0`): unversioned clients are disconnected; older versions receive `VERSION_MISMATCH` (flushed before close) and are disconnected. At most 1024 registered clients.
+- First-message registration with upstream's minimum-version gate (`1.9.0.0`): unversioned clients are disconnected; older versions receive `VERSION_MISMATCH` (flushed before close) and are disconnected; a malformed version string drops only that message and keeps the session (upstream's `Version.Parse` throw path). At most 1024 registered clients.
 - `SYNC` replies carry the full roster (stored client JSON verbatim-curated like upstream), the settings dictionary (upstream defaults with this server's port/EAM overrides), and the declared version; the joining client's state is rebroadcast to everyone.
-- `UPDATE` metadata merges and `RADIO_UPDATE` merges follow upstream change detection (metadata fields; radio equality with upstream's 500 Hz frequency tolerance, name excluded) with the 175 s forced-refresh suppression window (`CLIENT_UPDATE_INTERVAL_LIMIT - 5`).
+- `UPDATE` metadata merges and `RADIO_UPDATE` merges follow upstream change detection (metadata fields; radio equality is upstream `PlayerRadioInfoBase.Equals` — 500 Hz frequency tolerance, and retransmit/name plus iff mic/control-only changes do not count as changes) with the 175 s forced-refresh suppression window (`CLIENT_UPDATE_INTERVAL_LIMIT - 5`).
 - EAM passwords map to coalitions exactly like upstream (Blue `2`, Red `1`, anything else `0`/spectator); replies carry coalition only, then an `UPDATE` broadcast. EAM disconnect resets coalition/name and broadcasts empty radios to everyone except the sender.
 - TCP disconnect removes the client and broadcasts `CLIENT_DISCONNECT`; `SERVER_SETTINGS` requests from clients rebroadcast the dictionary to all.
 - Frames are bounded at 1 MiB (oversized disconnects — a deliberate fail-closed divergence; upstream has no cap but drops malformed lines, which we also do). Each session has a bounded 256-frame outbox; a slow consumer is evicted instead of upstream's 50 MB pending-buffer rule.
 
-Deliberate divergences (documented in the crate docs): gateway message types are ignored; coalition passwords and the HTTP API key are sent empty in the settings dictionary rather than broadcast to every connecting client; duplicate-guid connections register only once (their meta/radio updates no-op, as upstream).
+Deliberate divergences (documented in the crate docs): gateway message types are ignored (gateway-proxied clients are still skipped as voice recipients, as upstream); coalition passwords and the HTTP API key are sent empty in the settings dictionary rather than broadcast to every connecting client; duplicate-guid connections register only once (their meta/radio updates no-op, as upstream); a below-minimum-version message closes the session without processing that message (upstream disconnects too, but its handler switch still runs the message). Parity audit evidence (equality-gated broadcasts, gateway-recipient skip, malformed-version drop) is in `crates/srs-server/tests/parity.rs`.
 
 ## Voice relay (phase B)
 
