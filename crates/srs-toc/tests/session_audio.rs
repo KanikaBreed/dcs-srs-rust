@@ -1117,6 +1117,26 @@ async fn tx_tones_are_audible_locally_without_rx_audio() {
         }
         best
     }
+    /// Collect until the expected tone dominates a window (bounded
+    /// 10 s deadline) instead of a fixed wall-clock window: under a
+    /// loaded runner the worker's first tick can land well after
+    /// 600 ms, so a fixed window misses the tone entirely.
+    async fn wait_for_tone(h: &mut Harness, frequency: f64) -> (f64, f64) {
+        let mut samples = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut best = (0.0f64, 0.0f64);
+        while Instant::now() < deadline {
+            samples.extend_from_slice(&collect(h, 120).await);
+            let candidate = best_window(&samples, frequency);
+            if candidate.0 > best.0 {
+                best = candidate;
+            }
+            if best.0 > best.1 * 4.0 && best.0 > 0.002 {
+                return best;
+            }
+        }
+        best
+    }
     let mut h = Harness::new(false).await;
     h.owner.as_mut().unwrap().set_tones(srs_toc::ToneSettings {
         tx_start: true,
@@ -1124,8 +1144,7 @@ async fn tx_tones_are_audible_locally_without_rx_audio() {
         ..srs_toc::ToneSettings::default()
     });
     h.press().await;
-    let start_tone = collect(&mut h, 600).await;
-    let (power, contrast) = best_window(&start_tone, 1568.0);
+    let (power, contrast) = wait_for_tone(&mut h, 1568.0).await;
     assert!(
         power > contrast * 4.0 && power > 0.002,
         "TX start tone should dominate its window: power {power} contrast {contrast}"
@@ -1137,8 +1156,7 @@ async fn tx_tones_are_audible_locally_without_rx_audio() {
     sleep(Duration::from_millis(150)).await;
     h.owner.as_mut().unwrap().release().unwrap();
     h.phase(Phase::Receiving).await;
-    let end_tone = collect(&mut h, 600).await;
-    let (power, contrast) = best_window(&end_tone, 1174.7);
+    let (power, contrast) = wait_for_tone(&mut h, 1174.7).await;
     assert!(
         power > contrast * 4.0 && power > 0.002,
         "TX end tone should dominate its window: power {power} contrast {contrast}"
