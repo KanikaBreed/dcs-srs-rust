@@ -388,6 +388,36 @@ fn channel_picker_index(
         .unwrap_or(-1)
 }
 
+/// Apply the persisted language choice (0 = system default,
+/// 1 = English, 2 = Deutsch) to Slint's bundled translations.
+/// System default follows the locale environment (LC_ALL /
+/// LC_MESSAGES / LANGUAGE / LANG, primary subtag `de` → Deutsch,
+/// anything else → English source strings). Selection errors
+/// (no bundled catalogue for a language) leave the current
+/// language untouched.
+fn apply_language_choice(choice: u8) {
+    let language = match choice {
+        2 => "de",
+        1 => "en",
+        _ => {
+            let locale = std::env::var_os("LC_ALL")
+                .filter(|v| !v.is_empty())
+                .or_else(|| std::env::var_os("LC_MESSAGES").filter(|v| !v.is_empty()))
+                .or_else(|| std::env::var_os("LANGUAGE").filter(|v| !v.is_empty()))
+                .or_else(|| std::env::var_os("LANG"))
+                .map(|v| v.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            let primary = locale
+                .split(['.', '_', ':', ';'])
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(|c: char| !c.is_ascii_alphabetic());
+            if primary == "de" { "de" } else { "en" }
+        }
+    };
+    let _ = slint::select_bundled_translation(language);
+}
+
 fn names(values: impl Iterator<Item = String>) -> ModelRc<SharedString> {
     Rc::new(VecModel::from(
         values.map(SharedString::from).collect::<Vec<_>>(),
@@ -799,6 +829,7 @@ impl App {
             recording_mixdown: ui.get_recording_mixdown(),
             recording_opus: ui.get_recording_format() == 1,
             recording_mp3: ui.get_recording_format() == 2,
+            language: ui.get_language().clamp(0, 2) as u8,
             recording_bitrate_kbps: ui.get_recording_bitrate().round().clamp(
                 f32::from(srs_toc::RECORDING_BITRATE_MIN_KBPS),
                 f32::from(srs_toc::RECORDING_BITRATE_MAX_KBPS),
@@ -2628,6 +2659,8 @@ impl App {
                     } else {
                         0
                     });
+                    ui.set_language(i32::from(prefs.language));
+                    apply_language_choice(prefs.language);
                     ui.set_recording_bitrate(f32::from(prefs.recording_bitrate_kbps));
                     ui.set_recording_per_speaker(prefs.recording_per_speaker);
                     self.recording_base_dir = if prefs.recording_dir.is_empty() {
@@ -3683,6 +3716,18 @@ fn setup(profile_path: Option<std::path::PathBuf>) -> Result<Application, slint:
     callback!(on_recording_action, |state, window| {
         state.recording_action(&window);
     });
+    {
+        // Immutable borrow: language selection touches no App state.
+        let state = app.clone();
+        let weak = ui.as_weak();
+        ui.on_language_action(move || {
+            if let Some(window) = weak.upgrade()
+                && state.try_borrow().is_ok()
+            {
+                apply_language_choice(u8::try_from(window.get_language().clamp(0, 2)).unwrap_or(0));
+            }
+        });
+    }
     callback!(on_ambient_action, |state, window| {
         state.ambient_action(&window);
     });
