@@ -29,7 +29,15 @@ async fn send(peer: &mut BufReader<TcpStream>, value: Value) {
     bytes.push(b'\n');
     peer.get_mut().write_all(&bytes).await.unwrap();
 }
+/// Serializes the heavy session tests within this binary: each worker
+/// enforces a deliberate 250 ms wall-clock stall guard, and running
+/// all of these audio/timing loops concurrently on a 2-core CI runner
+/// starves worker threads past that guard (seen as `Interrupted` or
+/// missed timing windows on windows-latest). Tests remain independent;
+/// only their execution is serialized.
+static HARNESS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 struct Harness {
+    _serial: tokio::sync::MutexGuard<'static, ()>,
     owner: Option<Controller>,
     status: watch::Receiver<Status>,
     radios: watch::Receiver<[Radio; srs_client::RADIO_COUNT]>,
@@ -57,6 +65,7 @@ impl Harness {
         Self::build(held_before_ready, channels, false, false).await
     }
     async fn build(held_before_ready: bool, channels: u16, intercom: bool, simul: bool) -> Self {
+        let serial = HARNESS_LOCK.lock().await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let udp = UdpSocket::bind(address).await.unwrap();
@@ -122,6 +131,7 @@ impl Harness {
         assert_eq!(&bytes[..n], ID);
         udp.send_to(&bytes[..n], address).await.unwrap();
         let mut h = Self {
+            _serial: serial,
             owner: Some(owner),
             status,
             radios,
