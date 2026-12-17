@@ -396,26 +396,37 @@ fn channel_picker_index(
 /// (no bundled catalogue for a language) leave the current
 /// language untouched.
 fn apply_language_choice(choice: u8) {
-    let language = match choice {
+    let locale = std::env::var_os("LC_ALL")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("LC_MESSAGES").filter(|v| !v.is_empty()))
+        .or_else(|| std::env::var_os("LANGUAGE").filter(|v| !v.is_empty()))
+        .or_else(|| std::env::var_os("LANG"))
+        .map(|v| v.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let _ = slint::select_bundled_translation(resolved_language(choice, &locale));
+}
+
+/// Locale tag to bundled language: primary subtag `de` → German,
+/// anything else → English source strings.
+fn locale_language(locale: &str) -> &'static str {
+    let primary = locale
+        .to_ascii_lowercase()
+        .split(['.', '_', '-', ':', ';'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(|c: char| !c.is_ascii_alphabetic())
+        .to_owned();
+    if primary == "de" { "de" } else { "en" }
+}
+
+/// Effective bundled language for a stored choice (0 system,
+/// 1 English, 2 Deutsch) and locale environment value.
+fn resolved_language(choice: u8, locale: &str) -> &'static str {
+    match choice {
         2 => "de",
         1 => "en",
-        _ => {
-            let locale = std::env::var_os("LC_ALL")
-                .filter(|v| !v.is_empty())
-                .or_else(|| std::env::var_os("LC_MESSAGES").filter(|v| !v.is_empty()))
-                .or_else(|| std::env::var_os("LANGUAGE").filter(|v| !v.is_empty()))
-                .or_else(|| std::env::var_os("LANG"))
-                .map(|v| v.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            let primary = locale
-                .split(['.', '_', ':', ';'])
-                .next()
-                .unwrap_or_default()
-                .trim_end_matches(|c: char| !c.is_ascii_alphabetic());
-            if primary == "de" { "de" } else { "en" }
-        }
-    };
-    let _ = slint::select_bundled_translation(language);
+        _ => locale_language(locale),
+    }
 }
 
 fn names(values: impl Iterator<Item = String>) -> ModelRc<SharedString> {
@@ -4678,7 +4689,7 @@ mod device_tests {
 mod pure_tests {
     use super::{
         App, DEFAULT_MONITOR, RADIO_COUNT, RadioRow, assign_binding, binding_model, binding_text,
-        channel_picker_index, channel_signature, rows,
+        channel_picker_index, channel_signature, locale_language, resolved_language, rows,
     };
     use crate::profiles::{BINDING_COUNT, BindingKey, KeyBinding};
     use slint::Model;
@@ -4693,6 +4704,26 @@ mod pure_tests {
             alt: false,
         }
     }
+    #[test]
+    fn language_choice_and_locale_resolution() {
+        // Explicit choices win over any system locale.
+        assert_eq!(resolved_language(1, "de_DE.UTF-8"), "en");
+        assert_eq!(resolved_language(2, "en_US.UTF-8"), "de");
+        assert_eq!(resolved_language(1, ""), "en");
+        assert_eq!(resolved_language(2, ""), "de");
+        // System default follows the locale primary subtag.
+        assert_eq!(resolved_language(0, "de_DE.UTF-8"), "de");
+        assert_eq!(resolved_language(0, "de"), "de");
+        assert_eq!(resolved_language(0, "DE-at"), "de");
+        assert_eq!(resolved_language(0, "de_DE:de;q=0.9"), "de");
+        assert_eq!(resolved_language(0, "english"), "en");
+        assert_eq!(resolved_language(0, "fr_FR.UTF-8"), "en");
+        assert_eq!(resolved_language(0, ""), "en");
+        // Out-of-range stored choices fall back to system resolution.
+        assert_eq!(resolved_language(9, "de_DE.UTF-8"), "de");
+        assert_eq!(locale_language("C"), "en");
+    }
+
     #[test]
     fn channel_picker_helpers_match_and_sign() {
         let channels = vec![
