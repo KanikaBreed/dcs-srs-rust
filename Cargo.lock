@@ -4672,6 +4672,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "srs-mobile"
+version = "0.1.0"
+
+[[package]]
 name = "srs-protocol"
 version = "0.1.0"
 dependencies = [
