@@ -7,7 +7,7 @@ use crate::{
 };
 use cpal::{FromSample, Sample};
 use rtrb::{Consumer, Producer, RingBuffer};
-use srs_audio::{INPUT_SAMPLES, OUTPUT_SAMPLES};
+use srs_audio::{INPUT_SAMPLES, OUTPUT_SAMPLES, jitter::FRAME_DURATION};
 use std::{
     sync::{
         Arc,
@@ -36,6 +36,8 @@ pub const CAPTURE_STALL: Duration = Duration::from_millis(250);
 pub const CAPTURE_LEASE: Duration = Duration::from_millis(250);
 pub const CAPTURE_MAX_AGE: Duration = Duration::from_millis(80);
 pub const PLAYBACK_MAX_AGE: Duration = Duration::from_millis(80);
+/// The 97-tap speech decimator has 48 input samples of group delay at 48 kHz.
+const DECIMATOR_DELAY: Duration = Duration::from_micros(1_000);
 
 struct Shared {
     origin: Instant,
@@ -159,7 +161,7 @@ pub struct CapturedFrame {
 #[derive(Clone, Copy)]
 struct CaptureBlock {
     samples: [f32; BLOCK_SAMPLES],
-    /// Valid prefix. 480 at 48 kHz (10 ms); 441 at 44.1 kHz.
+    /// Valid prefix. About 10 ms at the device rate, capped at 480 samples.
     count: u16,
     at: Instant,
     generation: u64,
@@ -186,13 +188,13 @@ pub struct CaptureReader {
     armed: bool,
     began_at_ms: u64,
     decimator: Decimator,
-    /// Worker-side 44.1 -> 48 kHz stage. Absent at 48 kHz, so that path
-    /// never touches the converter.
+    /// Worker-side device-rate -> 48 kHz stage. Absent at 48 kHz, so that
+    /// path never touches the converter.
     upsampler: Option<RateConverter>,
+    sample_rate: u32,
     samples: [i16; INPUT_SAMPLES],
     used: usize,
     expected: Option<u64>,
-    first_at: Instant,
 }
 fn millis(origin: Instant, now: Instant) -> Result<u64, Error> {
     let elapsed = now
@@ -207,6 +209,23 @@ fn aged_out(at: Instant, now: Instant, max_age: Duration) -> bool {
         Some(age) => age >= max_age,
         None => at.duration_since(now) > AUDIO_FUTURE_TOLERANCE,
     }
+}
+fn offset_time(at: Instant, offset: usize, rate: u32) -> Instant {
+    at + Duration::from_micros(offset as u64 * 1_000_000 / u64::from(rate))
+}
+fn frame_start(sample_at: Instant, sample_rate: u32, resampled: bool) -> Instant {
+    // A codec frame is 40 ms. Subtract the decimator's group delay and, when
+    // present, the converter's 24-input-sample lookahead. This keeps the
+    // timestamp from becoming younger than the represented audio while still
+    // tracking the audio timeline across non-aligned capture blocks.
+    let converter_delay = if resampled {
+        Duration::from_micros(24 * 1_000_000 / u64::from(sample_rate))
+    } else {
+        Duration::ZERO
+    };
+    sample_at
+        .checked_sub(FRAME_DURATION + DECIMATOR_DELAY + converter_delay)
+        .unwrap_or(sample_at)
 }
 fn bump(shared: &Shared) -> Result<u64, Error> {
     // CAS loop, not load+store: `Shared` sits behind an `Arc`, so a future
@@ -295,10 +314,10 @@ pub fn capture_bridge_rated(
             began_at_ms: 0,
             decimator: Decimator::new(),
             upsampler,
+            sample_rate,
             samples: [0; INPUT_SAMPLES],
             used: 0,
             expected: None,
-            first_at: now,
         },
         StopSignal(shared),
     ))
@@ -374,9 +393,15 @@ impl CaptureCallback {
             self.used = 0;
             self.generation = generation;
         }
-        for frame in input.chunks_exact(self.channels) {
+        for (frame_index, frame) in input.chunks_exact(self.channels).enumerate() {
             if self.used == 0 {
-                self.first_at = stamp;
+                // A chunk can contain several capture blocks. Stamp each
+                // block at its own position instead of giving the whole
+                // chunk the timestamp of its first sample.
+                self.first_at = stamp
+                    + Duration::from_micros(
+                        frame_index as u64 * 1_000_000 / u64::from(self.sample_rate),
+                    );
             }
             if self.used >= self.block_len {
                 // Invariant guard: `used` resets at block_len below.
@@ -533,16 +558,13 @@ impl CaptureReader {
                 self.reset_partial();
             }
             self.expected = block.sequence.checked_add(1);
-            if self.used == 0 {
-                self.first_at = block.at;
-            }
-            // 44.1 kHz can complete a codec frame mid-block (the 48 kHz
-            // path completes on a block boundary). Keep feeding the rest
-            // of the block into the next partial frame before returning.
+            // Any rate can complete a codec frame mid-block. Keep feeding
+            // the rest of the block into the next partial frame before
+            // returning, and timestamp from the completing sample position.
             let mut ready = None;
             let count = usize::from(block.count).min(BLOCK_SAMPLES);
             if self.upsampler.is_some() {
-                for sample in block.samples.into_iter().take(count) {
+                for (index, sample) in block.samples.into_iter().take(count).enumerate() {
                     let mut produced = [0.0f32; 16];
                     let mut n = 0;
                     self.upsampler.as_mut().unwrap().push(sample, |y| {
@@ -559,21 +581,17 @@ impl CaptureReader {
                         break;
                     }
                     for sample in produced.into_iter().take(n) {
-                        if let Some(frame) = self.accept_48k(sample, permit, now)? {
-                            self.first_at = block.at;
-                            if ready.is_none() {
-                                ready = Some(frame);
-                            }
+                        let frame = self.accept_48k(sample, permit, now, block.at, index)?;
+                        if ready.is_none() {
+                            ready = frame;
                         }
                     }
                 }
             } else {
-                for sample in block.samples.into_iter().take(count) {
-                    if let Some(frame) = self.accept_48k(sample, permit, now)? {
-                        self.first_at = block.at;
-                        if ready.is_none() {
-                            ready = Some(frame);
-                        }
+                for (index, sample) in block.samples.into_iter().take(count).enumerate() {
+                    let frame = self.accept_48k(sample, permit, now, block.at, index)?;
+                    if ready.is_none() {
+                        ready = frame;
                     }
                 }
             }
@@ -590,6 +608,8 @@ impl CaptureReader {
         sample: f32,
         permit: &CapturePermit,
         now: Instant,
+        block_at: Instant,
+        index: usize,
     ) -> Result<Option<CapturedFrame>, Error> {
         if let Some(sample) = self.decimator.sample(sample) {
             // Invariant guard: `used` resets at INPUT_SAMPLES below.
@@ -605,9 +625,14 @@ impl CaptureReader {
             return Ok(None);
         }
         self.used = 0;
+        let captured_at = frame_start(
+            offset_time(block_at, index, self.sample_rate),
+            self.sample_rate,
+            self.upsampler.is_some(),
+        );
         let frame = CapturedFrame {
             samples: self.samples,
-            captured_at: self.first_at,
+            captured_at,
             permit: permit.clone(),
         };
         self.check(permit, now)?;
@@ -637,7 +662,7 @@ pub struct PlaybackWriter {
     channels: u16,
     producer: Producer<PlaybackFrame>,
     shared: Arc<Shared>,
-    /// Worker-side 48 -> 44.1 kHz stages, one per ear. Absent at 48 kHz.
+    /// Worker-side 48 kHz -> device-rate stages, one per ear. Absent at 48 kHz.
     left: Option<RateConverter>,
     right: Option<RateConverter>,
     pending_left: [i16; DEVICE_FRAME_SAMPLES],
