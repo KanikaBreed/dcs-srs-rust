@@ -29,8 +29,9 @@ flowchart TB
 | `srs-toc` (integrated worker/console) | Owned session/audio orchestration, input leases, mono/stereo mixing, live radio edits and timed/foreground keyboard console | Global/HID PTT, UI, reconnect and mobile lifecycle |
 | `srs-desktop` (desktop preview) | Slint setup menus, refreshed devices and hostname connections, saved servers/presets and radio-only transfers, foreground function-key/focused Space/pointer and explicit background PTT, offline diagnostics, per-radio receive volume/mute/routing/RX, read-only session details and bounded opt-in recovery; mobile UI later | Codec and routing decisions in callbacks |
 | `srs-input` (desktop adapters) | Windows/X11 selected-key state, Wayland GlobalShortcuts, SDL 3 joystick state; owned bounded worker, no stored enabled/held state | Audio, text input, broad keyboard-device access, mobile input |
+| `srs-mobile` (lifecycle preparation) | Platform-neutral permission/lifecycle/audio-focus/network/device events and PTT release policy; native adapters and physical spikes pending | Android/iOS SDK calls, mobile UI, device/network access, gateway deployment |
 | DCS adapter | Existing Lua export/update interfaces, later cockpit support | Rewriting every aircraft script at bootstrap |
-| Optional server/gateway | Later compatible Rust relay; separate iOS wake-up service if required | Dependency for the first desktop/Android client |
+| Optional server/gateway | Compatible Rust relay with `stock`, `mixed`, and `modern-only` registration policies; separate iOS wake-up service if required | Dependency for the first desktop/Android client |
 
 Add crates when they have a concrete responsibility and implementation. Do not create empty packages for every planned box.
 
@@ -67,6 +68,7 @@ DCS cockpit/terrain state belongs to a later adapter. A phone in TOC mode does n
 - `crates/srs-device/`: native device ownership, bounded callback bridges, FIR conversion, local audio probe, and simulated load probe.
 - `crates/srs-toc/`: integrated session/audio worker, input ownership, live radio commands, timed/foreground keyboard console and synthetic stock-server probe.
 - `crates/srs-input/`: owned native desktop keyboard/joystick adapters and independent freshness gate.
+- `crates/srs-mobile/`: platform-neutral mobile lifecycle and PTT policy preparation; no native app or device access.
 - `crates/srs-desktop/`: desktop UI, localization strings, session/profile worker ownership, bounded configuration persistence and synthetic preview.
 - `crates/srs-server/`: optional SRS-compatible server (control plane, UDP voice relay, stock-format config with live reload, opt-in HTTP administration; see [server](docs/SERVER.md)).
 - `scripts/test_desktop.py`: private-display/native-null GUI-session integration check.

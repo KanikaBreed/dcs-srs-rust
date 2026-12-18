@@ -1,0 +1,12 @@
+[package]
+name = "srs-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Platform-neutral mobile lifecycle and PTT policy preparation"
+
+[lints]
+workspace = true

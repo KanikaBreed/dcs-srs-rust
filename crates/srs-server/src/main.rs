@@ -9,6 +9,8 @@ const USAGE: &str = "\
 Usage: srs-server [--config <server.cfg>] [--bind <ip>] [--port <n>] [--eam] [--no-eam]
                   [--blue-password <pw>] [--red-password <pw>]
                   [--version <srs-version>]
+                  [--compatibility-mode <stock|mixed|modern-only>]
+                  [--modern-client-version <srs-version>]
                   [--test-frequencies <csv-mhz>] [--global-frequencies <csv-mhz>]
                   [--retransmission-node-limit <n>] [--coalition-security]
                   [--strict-encryption] [--spectators-audio-disabled]
@@ -81,6 +83,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--version" => {
                 config.version = args.next().ok_or("missing value for --version")?;
+            }
+            "--compatibility-mode" => {
+                let value = args
+                    .next()
+                    .ok_or("missing value for --compatibility-mode")?;
+                config.compatibility_mode = value.parse()?;
+            }
+            "--modern-client-version" => {
+                let value = args
+                    .next()
+                    .ok_or("missing value for --modern-client-version")?;
+                if srs_server::version_parts(&value).is_none() {
+                    return Err("--modern-client-version must be a dotted numeric version".into());
+                }
+                config.modern_client_version = value;
             }
             "--test-frequencies" => {
                 let value = args.next().ok_or("missing value for --test-frequencies")?;
