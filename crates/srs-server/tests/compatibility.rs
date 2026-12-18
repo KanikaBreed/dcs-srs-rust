@@ -1,6 +1,6 @@
 //! Server-side compatibility policy: stock, mixed, and modern-only.
 use serde_json::{Map, Value, json};
-use srs_client::{Error, Identity, Options, Session};
+use srs_client::{Error, Identity, Options, Session, State};
 use srs_protocol::control::{ControlMessage, MessageType};
 use srs_protocol::voice::ClientId;
 use srs_server::CompatibilityMode;
@@ -10,6 +10,7 @@ use tokio::net::TcpStream;
 
 const LEGACY_ID: &str = "AAAAAAAAAAAAAAAAAAAAAA";
 const CURRENT_ID: &str = "BBBBBBBBBBBBBBBBBBBBBB";
+const RELOAD_LEGACY_ID: &str = "CCCCCCCCCCCCCCCCCCCCCC";
 
 fn identity(id: &str) -> Identity {
     Identity::new(ClientId::from_bytes(id.as_bytes()).unwrap(), id)
@@ -174,6 +175,92 @@ async fn modern_only_rejects_malformed_versions_and_gateway_clients() {
     server.abort();
 }
 
+#[tokio::test]
+async fn config_reload_applies_modern_only_to_new_registrations_only() {
+    let dir = std::env::temp_dir().join(format!(
+        "srs-server-compatibility-reload-test-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("server.cfg");
+    let initial = "[Server Settings]\nSERVER_PORT = 0\nSERVER_IP = 127.0.0.1\n\
+                   SRS_COMPATIBILITY_MODE = mixed\nSRS_MODERN_CLIENT_VERSION = 2.4.1.0\n\
+                   SHOW_TRANSMITTER_NAME = false\n";
+    std::fs::write(&path, initial).unwrap();
+    let config = srs_server::parse_config_str(initial, srs_server::Config::default()).unwrap();
+    let (server, addr) = srs_server::Server::bind(config).await.unwrap();
+    server.watch_config(path.clone());
+    let handle = tokio::spawn(server.run());
+
+    let mut existing = Session::connect(addr, identity(LEGACY_ID), options("2.3.8.0"))
+        .await
+        .unwrap();
+    std::fs::write(
+        &path,
+        initial
+            .replace(
+                "SRS_COMPATIBILITY_MODE = mixed",
+                "SRS_COMPATIBILITY_MODE = modern-only",
+            )
+            .replace(
+                "SHOW_TRANSMITTER_NAME = false",
+                "SHOW_TRANSMITTER_NAME = true",
+            ),
+    )
+    .unwrap();
+
+    // Do not cancel next_event: cancellation closes the client transport.
+    // The settings broadcast is the reload acknowledgement for this test.
+    let updated = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            existing.next_event().await?;
+            if existing
+                .settings()
+                .get("SHOW_TRANSMITTER_NAME")
+                .map(String::as_str)
+                == Some("true")
+            {
+                return Ok::<(), Error>(());
+            }
+        }
+    })
+    .await;
+    assert!(
+        updated.is_ok_and(|result| result.is_ok()),
+        "compatibility reload was not rebroadcast"
+    );
+    assert_eq!(existing.state(), State::Connected);
+
+    assert!(matches!(
+        Session::connect(addr, identity(RELOAD_LEGACY_ID), options("2.3.8.0")).await,
+        Err(Error::IncompatibleVersion)
+    ));
+    let current = Session::connect(addr, identity(CURRENT_ID), options("2.4.1.0"))
+        .await
+        .unwrap();
+    // A new current client also produces traffic on the already registered
+    // legacy session, proving that reload did not silently disconnect it.
+    let observed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            existing.next_event().await?;
+            if existing.clients().contains_key(CURRENT_ID) {
+                return Ok::<(), Error>(());
+            }
+        }
+    })
+    .await;
+    assert!(
+        observed.is_ok_and(|result| result.is_ok()),
+        "existing session disconnected after compatibility reload"
+    );
+    assert_eq!(existing.state(), State::Connected);
+
+    drop(current);
+    drop(existing);
+    handle.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn compatibility_config_is_typed_and_not_broadcast_as_an_override() {
     let base = srs_server::Config {
@@ -210,6 +297,13 @@ fn compatibility_config_is_typed_and_not_broadcast_as_an_override() {
     assert!(
         srs_server::parse_config_str(
             "SRS_MODERN_CLIENT_VERSION = latest\n",
+            srs_server::Config::default()
+        )
+        .is_err()
+    );
+    assert!(
+        srs_server::parse_config_str(
+            "SRS_COMPATIBILITY_MODE = modern-only\nSRS_MODERN_CLIENT_VERSION = 1.0.0.0\n",
             srs_server::Config::default()
         )
         .is_err()
