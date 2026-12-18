@@ -84,7 +84,7 @@ Local verification includes the full workspace checks, the private stock-server 
 
 ## Remaining validation
 
-Physical Windows/Linux headsets, listening, device removal, actual foreground keys/mouse, screen lock/sleep, Wayland focus behavior and full stock desktop-client voice exchange remain pending. Accessibility APIs and labels are present; screen-reader navigation, long translations and a broader display/scaling matrix still need human validation. Physical native file chooser interaction, continuous balance, broader hardware/network soak and installers follow separately. Mobile work is deferred until the desktop milestone.
+Physical Windows/Linux headsets, listening, device removal, actual foreground keys/mouse, screen lock/sleep, Wayland focus behavior and full stock desktop-client voice exchange remain pending. Accessibility APIs and labels are present; screen-reader navigation, long translations and a broader display/scaling matrix still need human validation. Physical native file chooser interaction, continuous per-radio pan validation, broader hardware/network soak and installers follow separately; continuous per-radio pan is implemented in U23. Mobile work is deferred until the desktop milestone.
 
 For a hardware check, start this build on an authorized test server alongside stock SRS. Tune matching coalition/radio settings, verify intelligible voice in both directions, then test release, changing focus, moving outside the pad, closing the window and unplugging each device. Confirm no held transmission resumes. Record OS, device, routing, source revision and listening results using [DEVICES.md](DEVICES.md).
 
