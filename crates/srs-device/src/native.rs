@@ -74,9 +74,9 @@ pub fn choose_config(
     direction: Direction,
 ) -> Result<SupportedStreamConfig, Error> {
     let ranges: Vec<_> = ranges.collect();
-    // 48 kHz is the mix rate. 44.1 kHz is accepted only when no 48 kHz
-    // mono/stereo f32/i16/u16 config exists, so a device that offers both
-    // is never silently opened at the lower rate.
+    // 48 kHz is the mix rate. Other supported rates are accepted only when
+    // no 48 kHz mono/stereo f32/i16/u16 config exists, so a device that
+    // offers 48 kHz is never silently opened at another rate.
     for rate in crate::resample::PREFERRED_RATES {
         if let Some(best) = best_config(ranges.iter().copied(), direction, rate) {
             return Ok(best);
@@ -140,7 +140,8 @@ fn stream_config(supported: &SupportedStreamConfig) -> StreamConfig {
     let mut config = supported.config();
     // Request 10 ms only if the backend advertises that exact size. Otherwise
     // use its default; the bridge processes oversized well-formed callbacks
-    // in bounded chunks rather than rejecting them. 48 kHz → 480, 44.1 → 441.
+    // in bounded chunks rather than rejecting them. The period is 10 ms at
+    // the selected rate, subject to the backend's advertised range.
     let period = supported.sample_rate() / 100;
     if let cpal::SupportedBufferSize::Range { min, max } = *supported.buffer_size()
         && min <= period

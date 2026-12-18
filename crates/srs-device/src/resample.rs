@@ -3,11 +3,10 @@
 //! outside callbacks.
 //!
 //! The decimator is the 48 -> 16 kHz speech lowpass. `RateConverter` is the
-//! 44.1 <-> 48 kHz device bridge: upstream `AudioManager` at `d01f540c`
+//! device-rate <-> 48 kHz bridge: upstream `AudioManager` at `d01f540c`
 //! resamples whatever WASAPI capture format it is given to 16 kHz and plays
 //! a 48 kHz mix into shared-mode WASAPI (the engine resamples to the device).
-//! This converter covers the one extra rate we open ourselves, on the worker,
-//! so a 44.1-only device is not rejected.
+//! This converter covers the fallback rates we open ourselves, on the worker.
 const TAPS: usize = 97;
 pub(crate) struct Decimator {
     taps: [f32; TAPS],
