@@ -1,5 +1,13 @@
-//! New fixed-ratio low-pass decimator. Coefficients are generated once outside
-//! callbacks: 97-tap Blackman-windowed sinc, 7 kHz cutoff, 48 -> 16 kHz.
+//! Fixed-ratio filters, both original (not a port of upstream
+//! `EventDrivenResampler` / `WdlResampler`). Coefficients are generated once
+//! outside callbacks.
+//!
+//! The decimator is the 48 -> 16 kHz speech lowpass. `RateConverter` is the
+//! 44.1 <-> 48 kHz device bridge: upstream `AudioManager` at `d01f540c`
+//! resamples whatever WASAPI capture format it is given to 16 kHz and plays
+//! a 48 kHz mix into shared-mode WASAPI (the engine resamples to the device).
+//! This converter covers the one extra rate we open ourselves, on the worker,
+//! so a 44.1-only device is not rejected.
 const TAPS: usize = 97;
 pub(crate) struct Decimator {
     taps: [f32; TAPS],
@@ -48,5 +56,215 @@ impl Decimator {
             sample += coefficient * self.delay[(self.position + TAPS - 1 - i) % TAPS];
         }
         Some((sample.clamp(-1.0, 1.0) * 32767.0).round() as i16)
+    }
+}
+
+/// Streaming 44.1 kHz <-> 48 kHz converter. 48-tap Blackman-windowed sinc,
+/// cutoff just under the lower Nyquist (~19.8 kHz). Phases are the exact
+/// 147:160 ratio, precomputed once. `push` emits every output that has a
+/// full window; the first outputs wait out the 24-sample group delay.
+const CONV_TAPS: usize = 48;
+const CONV_HALF: usize = CONV_TAPS / 2;
+const CONV_PHASES: usize = 160;
+const CONV_DELAY: usize = 128;
+pub(crate) struct RateConverter {
+    in_per: u64,
+    out_per: u64,
+    coeffs: Box<[[f32; CONV_TAPS]; CONV_PHASES]>,
+    delay: [f32; CONV_DELAY],
+    write: usize,
+    pushed: u64,
+    next_out: u64,
+}
+impl RateConverter {
+    /// `from`/`to` must be the pair `(44_100, 48_000)` or `(48_000, 44_100)`.
+    pub fn new(from: u32, to: u32) -> Option<Self> {
+        let (in_per, out_per) = match (from, to) {
+            (44_100, 48_000) => (147, 160),
+            (48_000, 44_100) => (160, 147),
+            _ => return None,
+        };
+        let cutoff = 0.45 * (f64::from(from.min(to)) / f64::from(from));
+        let mut coeffs = Box::new([[0.0f32; CONV_TAPS]; CONV_PHASES]);
+        for phase in 0..out_per {
+            let frac = phase as f64 / out_per as f64;
+            let mut sum = 0.0f64;
+            let mut row = [0.0f64; CONV_TAPS];
+            for (k, coeff) in row.iter_mut().enumerate() {
+                let offset = k as f64 - CONV_HALF as f64 - frac;
+                *coeff = windowed_sinc(offset, cutoff);
+                sum += *coeff;
+            }
+            if sum != 0.0 {
+                for (dst, src) in coeffs[phase].iter_mut().zip(row) {
+                    *dst = (src / sum) as f32;
+                }
+            }
+        }
+        Some(Self {
+            in_per,
+            out_per: out_per as u64,
+            coeffs,
+            delay: [0.0; CONV_DELAY],
+            write: 0,
+            pushed: 0,
+            next_out: 0,
+        })
+    }
+    pub fn reset(&mut self) {
+        self.delay.fill(0.0);
+        self.write = 0;
+        self.pushed = 0;
+        self.next_out = 0;
+    }
+    /// Store one input sample and emit every output whose window is full.
+    /// The closure runs on the caller thread (the worker), never a callback.
+    pub fn push(&mut self, sample: f32, mut emit: impl FnMut(f32)) {
+        self.delay[self.write] = sample;
+        self.write = (self.write + 1) % CONV_DELAY;
+        self.pushed += 1;
+        while let Some(output) = self.pull() {
+            emit(output);
+        }
+    }
+    fn at(&self, index: u64) -> f32 {
+        self.delay[(index as usize) % CONV_DELAY]
+    }
+    fn pull(&mut self) -> Option<f32> {
+        let numer = self.next_out * self.in_per;
+        let center = numer / self.out_per;
+        if center + CONV_HALF as u64 >= self.pushed {
+            return None;
+        }
+        let phase = (numer % self.out_per) as usize;
+        let coeffs = &self.coeffs[phase];
+        let mut acc = 0.0f32;
+        for (k, coeff) in coeffs.iter().enumerate() {
+            let index = center as i64 + k as i64 - CONV_HALF as i64;
+            if index < 0 {
+                continue;
+            }
+            let index = index as u64;
+            if index >= self.pushed || self.pushed - index > CONV_DELAY as u64 {
+                continue;
+            }
+            acc += coeff * self.at(index);
+        }
+        self.next_out += 1;
+        Some(acc)
+    }
+}
+fn windowed_sinc(offset: f64, cutoff: f64) -> f64 {
+    let n = CONV_TAPS as f64;
+    let x = offset + n / 2.0;
+    if !(0.0..=n).contains(&x) {
+        return 0.0;
+    }
+    let angle = std::f64::consts::TAU * x / n;
+    let window = 0.42 - 0.5 * angle.cos() + 0.08 * (2.0 * angle).cos();
+    let sinc = if offset.abs() < 1e-12 {
+        2.0 * cutoff
+    } else {
+        (2.0 * std::f64::consts::PI * cutoff * offset).sin() / (std::f64::consts::PI * offset)
+    };
+    sinc * window
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RateConverter;
+
+    fn tone(freq: f64, rate: f64, n: usize, phase: f64) -> Vec<f32> {
+        (0..n)
+            .map(|i| (std::f64::consts::TAU * freq * (i as f64 / rate) + phase).sin() as f32)
+            .collect()
+    }
+    fn convert(from: u32, to: u32, input: &[f32]) -> Vec<f32> {
+        let mut converter = RateConverter::new(from, to).unwrap();
+        let mut out = Vec::new();
+        for &sample in input {
+            converter.push(sample, |y| out.push(y));
+        }
+        out
+    }
+    /// Least-squares sine fit SNR, in dB. A pure tone of `freq` scores high
+    /// even if the converter's group delay shifts the phase.
+    fn tone_snr(samples: &[f32], freq: f64, rate: f64) -> f64 {
+        let mut ss = 0.0;
+        let mut sc = 0.0;
+        let mut cc = 0.0;
+        let mut sy = 0.0;
+        let mut cy = 0.0;
+        for (i, &y) in samples.iter().enumerate() {
+            let t = i as f64 / rate;
+            let s = (std::f64::consts::TAU * freq * t).sin();
+            let c = (std::f64::consts::TAU * freq * t).cos();
+            ss += s * s;
+            sc += s * c;
+            cc += c * c;
+            sy += s * f64::from(y);
+            cy += c * f64::from(y);
+        }
+        let det = ss * cc - sc * sc;
+        let a = (sy * cc - cy * sc) / det;
+        let b = (ss * cy - sc * sy) / det;
+        let mut err = 0.0;
+        let mut sig = 0.0;
+        for (i, &y) in samples.iter().enumerate() {
+            let t = i as f64 / rate;
+            let fit = a * (std::f64::consts::TAU * freq * t).sin()
+                + b * (std::f64::consts::TAU * freq * t).cos();
+            err += (f64::from(y) - fit).powi(2);
+            sig += fit * fit;
+        }
+        10.0 * (sig / err).log10()
+    }
+
+    #[test]
+    fn ratio_44100_to_48000_preserves_a_1khz_tone() {
+        let input = tone(1000.0, 44100.0, 44100, 0.3);
+        let output = convert(44_100, 48_000, &input);
+        // 1 s of input, minus the 24-sample group delay, at 160/147.
+        assert!(output.len() > 47_000, "len {}", output.len());
+        let snr = tone_snr(&output[2000..], 1000.0, 48000.0);
+        assert!(snr > 60.0, "snr {snr}");
+    }
+
+    #[test]
+    fn ratio_48000_to_44100_preserves_a_1khz_tone_and_frame_count() {
+        let mut converter = RateConverter::new(48_000, 44_100).unwrap();
+        let mut counts = Vec::new();
+        for frame in 0..4 {
+            let input = tone(1000.0, 48000.0, 1920, frame as f64 * 1920.0);
+            let mut n = 0;
+            for sample in input {
+                converter.push(sample, |_| n += 1);
+            }
+            counts.push(n);
+        }
+        // First frame is short by the group delay; each later 1920-sample
+        // frame is exactly 40 ms at 44.1 kHz (1764 samples).
+        assert!(counts[0] < 1764, "{counts:?}");
+        assert_eq!(&counts[1..], &[1764, 1764, 1764]);
+        let input = tone(1000.0, 48000.0, 48000, 0.0);
+        let output = convert(48_000, 44_100, &input);
+        let snr = tone_snr(&output[2000..], 1000.0, 44100.0);
+        assert!(snr > 60.0, "snr {snr}");
+    }
+
+    #[test]
+    fn converter_rejects_other_rates_and_resets() {
+        assert!(RateConverter::new(48_000, 16_000).is_none());
+        assert!(RateConverter::new(22_050, 48_000).is_none());
+        let mut converter = RateConverter::new(44_100, 48_000).unwrap();
+        let mut n = 0;
+        for sample in tone(440.0, 44100.0, 441, 0.0) {
+            converter.push(sample, |_| n += 1);
+        }
+        assert!(n > 0);
+        converter.reset();
+        let mut after = 0;
+        converter.push(0.0, |_| after += 1);
+        assert_eq!(after, 0);
     }
 }

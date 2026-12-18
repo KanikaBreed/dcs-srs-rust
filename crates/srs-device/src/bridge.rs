@@ -1,7 +1,10 @@
 //! Fixed-size SPSC exchanges. Data callbacks do format conversion, bounded
 //! copying, atomic loads/stores, and queue operations only. No codec, I/O,
 //! allocation, logging, mutex, or runtime entry occurs in these callbacks.
-use crate::{Error, resample::Decimator};
+use crate::{
+    Error,
+    resample::{Decimator, RateConverter},
+};
 use cpal::{FromSample, Sample};
 use rtrb::{Consumer, Producer, RingBuffer};
 use srs_audio::{INPUT_SAMPLES, OUTPUT_SAMPLES};
@@ -152,6 +155,8 @@ pub struct CapturedFrame {
 #[derive(Clone, Copy)]
 struct CaptureBlock {
     samples: [f32; BLOCK_SAMPLES],
+    /// Valid prefix. 480 at 48 kHz (10 ms); 441 at 44.1 kHz.
+    count: u16,
     at: Instant,
     generation: u64,
     sequence: u64,
@@ -161,6 +166,8 @@ pub struct CaptureCallback {
     shared: Arc<Shared>,
     origin: Instant,
     channels: usize,
+    sample_rate: u32,
+    block_len: usize,
     partial: [f32; BLOCK_SAMPLES],
     used: usize,
     generation: u64,
@@ -175,6 +182,9 @@ pub struct CaptureReader {
     armed: bool,
     began_at_ms: u64,
     decimator: Decimator,
+    /// Worker-side 44.1 -> 48 kHz stage. Absent at 48 kHz, so that path
+    /// never touches the converter.
+    upsampler: Option<RateConverter>,
     samples: [i16; INPUT_SAMPLES],
     used: usize,
     expected: Option<u64>,
@@ -227,9 +237,29 @@ pub fn capture_bridge(
     channels: u16,
     now: Instant,
 ) -> Result<(CaptureCallback, CaptureReader, StopSignal), Error> {
+    capture_bridge_rated(channels, 48_000, now)
+}
+/// `sample_rate` is 48_000, or 44_100 when that is the only rate the device
+/// offers. 44.1 kHz blocks are 441 samples; the reader resamples them to
+/// 48 kHz before the speech decimator. Callbacks do not run the converter.
+pub fn capture_bridge_rated(
+    channels: u16,
+    sample_rate: u32,
+    now: Instant,
+) -> Result<(CaptureCallback, CaptureReader, StopSignal), Error> {
+    let block_len = match sample_rate {
+        48_000 => BLOCK_SAMPLES,
+        44_100 => 441,
+        _ => return Err(Error::UnsupportedConfig),
+    };
     if !(1..=2).contains(&channels) {
         return Err(Error::UnsupportedConfig);
     }
+    let upsampler = if sample_rate == 44_100 {
+        Some(RateConverter::new(44_100, 48_000).ok_or(Error::UnsupportedConfig)?)
+    } else {
+        None
+    };
     let (producer, consumer) = RingBuffer::new(CAPTURE_BLOCKS);
     let shared = Arc::new(Shared::new(now));
     Ok((
@@ -238,6 +268,8 @@ pub fn capture_bridge(
             shared: shared.clone(),
             origin: now,
             channels: channels as usize,
+            sample_rate,
+            block_len,
             partial: [0.0; BLOCK_SAMPLES],
             used: 0,
             generation: 0,
@@ -252,6 +284,7 @@ pub fn capture_bridge(
             armed: false,
             began_at_ms: 0,
             decimator: Decimator::new(),
+            upsampler,
             samples: [0; INPUT_SAMPLES],
             used: 0,
             expected: None,
@@ -294,7 +327,9 @@ impl CaptureCallback {
         {
             let remaining = total_frames - index as u64 * MAX_CALLBACK_FRAMES as u64;
             let stamp = now
-                .checked_sub(Duration::from_micros(remaining * 1_000_000 / 48_000))
+                .checked_sub(Duration::from_micros(
+                    remaining * 1_000_000 / u64::from(self.sample_rate),
+                ))
                 .unwrap_or(now);
             self.process_chunk(chunk, stamp, now);
             if self.shared.stopped.load(Ordering::Acquire) {
@@ -333,8 +368,8 @@ impl CaptureCallback {
             if self.used == 0 {
                 self.first_at = stamp;
             }
-            if self.used >= BLOCK_SAMPLES {
-                // Invariant guard: `used` resets at BLOCK_SAMPLES below.
+            if self.used >= self.block_len {
+                // Invariant guard: `used` resets at block_len below.
                 // Fail closed rather than panicking on the realtime thread.
                 self.shared.stopped.store(true, Ordering::Release);
                 self.used = 0;
@@ -346,9 +381,10 @@ impl CaptureCallback {
                 .sum::<f32>()
                 / self.channels as f32;
             self.used += 1;
-            if self.used == BLOCK_SAMPLES {
+            if self.used == self.block_len {
                 let block = CaptureBlock {
                     samples: self.partial,
+                    count: self.block_len as u16,
                     at: self.first_at,
                     generation,
                     sequence: self.sequence,
@@ -369,6 +405,9 @@ impl CaptureCallback {
 impl CaptureReader {
     fn reset_partial(&mut self) {
         self.decimator.reset();
+        if let Some(upsampler) = self.upsampler.as_mut() {
+            upsampler.reset();
+        }
         self.used = 0;
         self.expected = None;
     }
@@ -487,34 +526,85 @@ impl CaptureReader {
             if self.used == 0 {
                 self.first_at = block.at;
             }
-            for sample in block.samples {
-                if let Some(sample) = self.decimator.sample(sample) {
-                    // Invariant guard: `used` resets at INPUT_SAMPLES below
-                    // and each block yields a fixed decimator output count.
-                    // Resynchronize instead of ever panicking here.
-                    let Some(slot) = self.samples.get_mut(self.used) else {
+            // 44.1 kHz can complete a codec frame mid-block (the 48 kHz
+            // path completes on a block boundary). Keep feeding the rest
+            // of the block into the next partial frame before returning.
+            let mut ready = None;
+            let count = usize::from(block.count).min(BLOCK_SAMPLES);
+            if self.upsampler.is_some() {
+                for sample in block.samples.into_iter().take(count) {
+                    let mut produced = [0.0f32; 8];
+                    let mut n = 0;
+                    self.upsampler.as_mut().unwrap().push(sample, |y| {
+                        if n < produced.len() {
+                            produced[n] = y;
+                            n += 1;
+                        }
+                    });
+                    // 441 -> 480 is less than 2 outputs per input once the
+                    // window is full (160/147 ≈ 1.09). Eight is a bound,
+                    // not a normal count; overflow resynchronizes.
+                    if n == produced.len() {
                         self.reset_partial();
                         break;
-                    };
-                    *slot = sample;
-                    self.used += 1;
+                    }
+                    for sample in produced.into_iter().take(n) {
+                        if let Some(frame) = self.accept_48k(sample, permit, now)? {
+                            self.first_at = block.at;
+                            if ready.is_none() {
+                                ready = Some(frame);
+                            }
+                        }
+                    }
+                }
+            } else {
+                for sample in block.samples.into_iter().take(count) {
+                    if let Some(frame) = self.accept_48k(sample, permit, now)? {
+                        self.first_at = block.at;
+                        if ready.is_none() {
+                            ready = Some(frame);
+                        }
+                    }
                 }
             }
-            if self.used == INPUT_SAMPLES {
-                self.used = 0;
-                let frame = CapturedFrame {
-                    samples: self.samples,
-                    captured_at: self.first_at,
-                    permit: permit.clone(),
-                };
-                self.check(permit, now)?;
-                if aged_out(frame.captured_at, now, CAPTURE_MAX_AGE) {
-                    return Err(Error::StaleFrame);
-                }
+            if let Some(frame) = ready {
                 return Ok(Some(frame));
             }
         }
         Ok(None)
+    }
+    /// Feed one 48 kHz sample to the speech decimator. Returns a completed
+    /// codec frame, after which further samples start the next frame.
+    fn accept_48k(
+        &mut self,
+        sample: f32,
+        permit: &CapturePermit,
+        now: Instant,
+    ) -> Result<Option<CapturedFrame>, Error> {
+        if let Some(sample) = self.decimator.sample(sample) {
+            // Invariant guard: `used` resets at INPUT_SAMPLES below.
+            // Resynchronize instead of ever panicking here.
+            let Some(slot) = self.samples.get_mut(self.used) else {
+                self.reset_partial();
+                return Ok(None);
+            };
+            *slot = sample;
+            self.used += 1;
+        }
+        if self.used != INPUT_SAMPLES {
+            return Ok(None);
+        }
+        self.used = 0;
+        let frame = CapturedFrame {
+            samples: self.samples,
+            captured_at: self.first_at,
+            permit: permit.clone(),
+        };
+        self.check(permit, now)?;
+        if aged_out(frame.captured_at, now, CAPTURE_MAX_AGE) {
+            return Err(Error::StaleFrame);
+        }
+        Ok(Some(frame))
     }
 }
 impl Drop for CaptureReader {
@@ -526,6 +616,10 @@ impl Drop for CaptureReader {
 #[derive(Clone, Copy)]
 struct PlaybackFrame {
     samples: [[i16; OUTPUT_SAMPLES]; 2],
+    /// Valid prefix. 1920 at 48 kHz; 1764 at 44.1 kHz once the converter
+    /// is primed (the first frame after open/flush is shorter by the
+    /// group delay).
+    len: u16,
     at: Instant,
     generation: u64,
 }
@@ -533,6 +627,11 @@ pub struct PlaybackWriter {
     channels: u16,
     producer: Producer<PlaybackFrame>,
     shared: Arc<Shared>,
+    /// Worker-side 48 -> 44.1 kHz stages, one per ear. Absent at 48 kHz.
+    left: Option<RateConverter>,
+    right: Option<RateConverter>,
+    pending_left: [i16; OUTPUT_SAMPLES],
+    pending_right: [i16; OUTPUT_SAMPLES],
 }
 pub struct PlaybackCallback {
     consumer: Consumer<PlaybackFrame>,
@@ -544,9 +643,26 @@ pub struct PlaybackCallback {
 pub fn playback_bridge(
     channels: u16,
 ) -> Result<(PlaybackWriter, PlaybackCallback, StopSignal), Error> {
-    if !(1..=2).contains(&channels) {
+    playback_bridge_rated(channels, 48_000)
+}
+/// `sample_rate` is 48_000, or 44_100 when that is the only rate the device
+/// offers. The writer resamples 48 kHz frames before they are queued, so the
+/// callback only copies device-rate samples.
+pub fn playback_bridge_rated(
+    channels: u16,
+    sample_rate: u32,
+) -> Result<(PlaybackWriter, PlaybackCallback, StopSignal), Error> {
+    if !(1..=2).contains(&channels) || !matches!(sample_rate, 48_000 | 44_100) {
         return Err(Error::UnsupportedConfig);
     }
+    let (left, right) = if sample_rate == 44_100 {
+        (
+            Some(RateConverter::new(48_000, 44_100).ok_or(Error::UnsupportedConfig)?),
+            Some(RateConverter::new(48_000, 44_100).ok_or(Error::UnsupportedConfig)?),
+        )
+    } else {
+        (None, None)
+    };
     let (producer, consumer) = RingBuffer::new(PLAYBACK_FRAMES);
     let shared = Arc::new(Shared::new(Instant::now()));
     Ok((
@@ -554,6 +670,10 @@ pub fn playback_bridge(
             channels,
             producer,
             shared: shared.clone(),
+            left,
+            right,
+            pending_left: [0; OUTPUT_SAMPLES],
+            pending_right: [0; OUTPUT_SAMPLES],
         },
         PlaybackCallback {
             consumer,
@@ -573,6 +693,12 @@ impl PlaybackWriter {
         StopSignal(self.shared.clone())
     }
     pub fn flush(&mut self) -> Result<(), Error> {
+        if let Some(left) = self.left.as_mut() {
+            left.reset();
+        }
+        if let Some(right) = self.right.as_mut() {
+            right.reset();
+        }
         bump(&self.shared).map(|_| ())
     }
     /// All-or-nothing 40 ms frame enqueue; overflow invalidates the backlog.
@@ -588,10 +714,29 @@ impl PlaybackWriter {
         now: Instant,
     ) -> Result<(), Error> {
         self.shared.check_health(now)?;
-        let frame = PlaybackFrame {
-            samples: [*left, *right],
-            at: now,
-            generation: self.shared.generation.load(Ordering::Acquire),
+        let frame = if self.left.is_some() {
+            let len = self.resample_frame(left, right);
+            if len == 0 {
+                // Group delay still filling. The next enqueue emits these
+                // samples; queueing a zero-length frame would underrun.
+                return Ok(());
+            }
+            let mut samples = [[0; OUTPUT_SAMPLES]; 2];
+            samples[0][..len].copy_from_slice(&self.pending_left[..len]);
+            samples[1][..len].copy_from_slice(&self.pending_right[..len]);
+            PlaybackFrame {
+                samples,
+                len: len as u16,
+                at: now,
+                generation: self.shared.generation.load(Ordering::Acquire),
+            }
+        } else {
+            PlaybackFrame {
+                samples: [*left, *right],
+                len: OUTPUT_SAMPLES as u16,
+                at: now,
+                generation: self.shared.generation.load(Ordering::Acquire),
+            }
         };
         if self.producer.push(frame).is_err() {
             self.shared.dropped.fetch_add(1, Ordering::Relaxed);
@@ -600,6 +745,43 @@ impl PlaybackWriter {
         }
         Ok(())
     }
+    /// 48 kHz planar frame -> device-rate pending buffers. Returns the
+    /// number of samples ready to queue (0 while the window fills).
+    fn resample_frame(
+        &mut self,
+        left: &[i16; OUTPUT_SAMPLES],
+        right: &[i16; OUTPUT_SAMPLES],
+    ) -> usize {
+        let mut left_conv = self.left.take();
+        let mut right_conv = self.right.take();
+        let n = match (left_conv.as_mut(), right_conv.as_mut()) {
+            (Some(left_conv), Some(right_conv)) => {
+                let left_n = convert_channel(left_conv, left, &mut self.pending_left);
+                let right_n = convert_channel(right_conv, right, &mut self.pending_right);
+                left_n.min(right_n)
+            }
+            _ => 0,
+        };
+        self.left = left_conv;
+        self.right = right_conv;
+        n
+    }
+}
+fn convert_channel(
+    converter: &mut RateConverter,
+    input: &[i16; OUTPUT_SAMPLES],
+    output: &mut [i16; OUTPUT_SAMPLES],
+) -> usize {
+    let mut n = 0;
+    for &sample in input {
+        converter.push(sample as f32 / 32768.0, |y| {
+            if n < OUTPUT_SAMPLES {
+                output[n] = (y.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+                n += 1;
+            }
+        });
+    }
+    n
 }
 impl Drop for PlaybackWriter {
     fn drop(&mut self) {
@@ -696,13 +878,13 @@ impl PlaybackCallback {
             // Invariant guard: `position` resets at OUTPUT_SAMPLES when a
             // frame completes. Fail closed to prefilled silence instead of
             // ever panicking on this thread if that ever breaks.
-            let sample = self.current.as_ref().map(|current| {
-                (
-                    current.samples[0].get(self.position).copied(),
-                    current.samples[1].get(self.position).copied(),
-                )
+            let sample = self.current.as_ref().and_then(|current| {
+                (self.position < usize::from(current.len)).then_some((
+                    current.samples[0][self.position],
+                    current.samples[1][self.position],
+                ))
             });
-            if let Some((Some(left), Some(right))) = sample {
+            if let Some((left, right)) = sample {
                 let left = i32::from(left);
                 let right = i32::from(right);
                 if self.channels == 1 {
@@ -712,7 +894,11 @@ impl PlaybackCallback {
                     frame[1] = T::from_sample(right as f32 / 32768.0);
                 }
                 self.position += 1;
-                if self.position == OUTPUT_SAMPLES {
+                if self
+                    .current
+                    .as_ref()
+                    .is_some_and(|current| self.position == usize::from(current.len))
+                {
                     self.current = None;
                 }
             } else {

@@ -374,15 +374,36 @@ fn device_config_selection_has_no_silent_rate_or_channel_fallback() {
     }
     let mono = choose_config([range(1, 48000, F::F32)].into_iter(), Direction::Output).unwrap();
     assert_eq!(mono.channels(), 1);
+    // 44.1 kHz is not a silent fallback when a usable 48 kHz config exists
+    // (covered above). It is accepted when 48 kHz is absent or unusable.
+    let fallback = choose_config(
+        [
+            range(2, 44100, F::F32),
+            range(8, 48000, F::F32),
+            range(1, 48000, F::I24),
+        ]
+        .into_iter(),
+        Direction::Output,
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            fallback.channels(),
+            fallback.sample_rate(),
+            fallback.sample_format()
+        ),
+        (2, 44100, F::F32)
+    );
     assert!(
         choose_config(
             [
-                range(2, 44100, F::F32),
+                range(2, 22050, F::F32),
+                range(1, 96000, F::F32),
                 range(8, 48000, F::F32),
-                range(1, 48000, F::I24)
+                range(1, 48000, F::I24),
             ]
             .into_iter(),
-            Direction::Output
+            Direction::Input
         )
         .is_err()
     );
@@ -551,4 +572,79 @@ fn native_watchdog_bounds_startup_and_late_callback_cannot_revive_output() {
     output.process(&mut pcm, time(now, 1250));
     assert!(signal.is_stopped());
     assert!(pcm.iter().all(|s| *s == 0.0));
+}
+
+#[test]
+fn rated_bridges_reject_rates_other_than_48k_and_44100() {
+    let now = Instant::now();
+    assert!(capture_bridge_rated(1, 22_050, now).is_err());
+    assert!(capture_bridge_rated(1, 96_000, now).is_err());
+    assert!(playback_bridge_rated(1, 22_050).is_err());
+    assert!(playback_bridge_rated(2, 96_000).is_err());
+}
+
+#[test]
+fn capture_at_44100_reaches_a_16khz_codec_frame() {
+    let start = Instant::now();
+    let (mut callback, mut reader, _) = capture_bridge_rated(1, 44_100, start).unwrap();
+    let permit = reader.begin(start).unwrap();
+    reader.renew(&permit, time(start, 10)).unwrap();
+    let mut frame = None;
+    // Five 10 ms blocks cover one 40 ms codec frame plus the converter delay.
+    for block in 0..5 {
+        let now = time(start, block * 10);
+        reader.renew(&permit, now).unwrap();
+        let pcm: Vec<f32> = (0..441)
+            .map(|i| {
+                let n = block * 441 + i;
+                (std::f32::consts::TAU * 700.0 * n as f32 / 44_100.0).sin() * 0.5
+            })
+            .collect();
+        callback.process(&pcm, now);
+        if let Some(ready) = reader.next_frame(&permit, now).unwrap() {
+            frame = Some(ready);
+            break;
+        }
+    }
+    let frame = frame.expect("44.1 kHz capture did not yield a codec frame");
+    let energy = frame
+        .samples
+        .iter()
+        .map(|s| i64::from(*s) * i64::from(*s))
+        .sum::<i64>()
+        / INPUT_SAMPLES as i64;
+    assert!(energy > 1_000_000, "energy {energy}");
+    let crossings = frame
+        .samples
+        .windows(2)
+        .filter(|w| (w[0] >= 0) != (w[1] >= 0))
+        .count();
+    // 700 Hz over 40 ms is 28 cycles, about 56 zero crossings.
+    assert!((40..=70).contains(&crossings), "crossings {crossings}");
+}
+
+#[test]
+fn playback_at_44100_emits_device_rate_frames_without_allocating() {
+    let start = Instant::now();
+    let (mut writer, mut callback, _) = playback_bridge_rated(2, 44_100).unwrap();
+    let tone: [i16; OUTPUT_SAMPLES] = std::array::from_fn(|i| {
+        (0.4 * (std::f32::consts::TAU * 700.0 * i as f32 / 48_000.0).sin() * 32767.0) as i16
+    });
+    let enqueue = allocation_counter::measure(|| {
+        writer.enqueue(&tone, start).unwrap();
+        writer.enqueue(&tone, time(start, 40)).unwrap();
+    });
+    assert_eq!((enqueue.count_total, enqueue.count_current), (0, 0));
+    // Second frame is the steady 40 ms device quantum: 1764 stereo frames.
+    let mut output = [0.0f32; 1764 * 2];
+    let playback = allocation_counter::measure(|| {
+        callback.process(&mut output, start);
+    });
+    assert_eq!((playback.count_total, playback.count_current), (0, 0));
+    // The first queued frame is short by the group delay, so this callback
+    // finishes it and starts the full second frame. Energy must be the tone,
+    // not silence and not a stretched 48 kHz buffer.
+    let energy = output.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / output.len() as f64;
+    assert!(energy > 0.02, "energy {energy}");
+    assert!(output.as_chunks::<2>().0.iter().all(|f| f[0] == f[1]));
 }
