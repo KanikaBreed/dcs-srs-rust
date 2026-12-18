@@ -77,6 +77,12 @@ def main() -> None:
     parser.add_argument("--reference", type=Path,
                         help="clean pinned upstream checkout "
                              "(default: $SRS_REFERENCE_ROOT or a sibling DCS-SRS-reference)")
+    parser.add_argument("--compatibility-mode", choices=["stock", "mixed", "modern-only"],
+                        default="stock", help="server compatibility policy to test")
+    parser.add_argument("--client-assembly-version", default="2.4.1.0",
+                        help="assembly version declared by the stock client probe")
+    parser.add_argument("--expect-rejection", action="store_true",
+                        help="expect the legacy client to be rejected with VERSION_MISMATCH")
     args = parser.parse_args()
     if args.reference is None:
         candidates = [os.environ.get("SRS_REFERENCE_ROOT"),
@@ -101,7 +107,8 @@ def main() -> None:
                    cwd=ROOT, check=True)
     project = ROOT / "tools/stock-client-probe/StockClientProbe.csproj"
     subprocess.run(["dotnet", "build", str(project),
-                    f"-p:SrsReferenceRoot={reference}"],
+                    f"-p:SrsReferenceRoot={reference}",
+                    f"-p:AssemblyVersion={args.client_assembly_version}"],
                    cwd=ROOT, env=env, check=True)
     probe_dll = ROOT / "tools/stock-client-probe/bin/Debug/net10.0/StockClientProbe.dll"
     if not probe_dll.exists():
@@ -115,6 +122,7 @@ def main() -> None:
         server = subprocess.Popen(
             [str(ROOT / "target/debug/srs-server"), "--bind", "127.0.0.1",
              "--port", str(port), "--eam",
+             "--compatibility-mode", args.compatibility_mode,
              "--blue-password", BLUE_PASSWORD,
              "--red-password", RED_PASSWORD,
              "--coalition-security"],
@@ -122,11 +130,13 @@ def main() -> None:
         processes.append(server)
         wait_connectable(port, server, logs["server"])
 
-        peer = subprocess.Popen(
-            [str(ROOT / "target/debug/examples/stock_interop_peer"),
-             f"127.0.0.1:{port}", STOCK_GUID, BLUE_PASSWORD],
-            cwd=ROOT, stdout=handles["peer"], stderr=subprocess.STDOUT)
-        processes.append(peer)
+        peer = None
+        if not args.expect_rejection:
+            peer = subprocess.Popen(
+                [str(ROOT / "target/debug/examples/stock_interop_peer"),
+                 f"127.0.0.1:{port}", STOCK_GUID, BLUE_PASSWORD],
+                cwd=ROOT, stdout=handles["peer"], stderr=subprocess.STDOUT)
+            processes.append(peer)
         stock = subprocess.Popen(
             ["dotnet", str(probe_dll), f"127.0.0.1:{port}", STOCK_GUID,
              "StockProbe", BLUE_PASSWORD, PEER_GUID],
@@ -135,8 +145,8 @@ def main() -> None:
 
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
-            peer_done = peer.poll() is not None
             stock_done = stock.poll() is not None
+            peer_done = True if args.expect_rejection else peer.poll() is not None
             if peer_done and stock_done:
                 break
             if server.poll() is not None:
@@ -144,6 +154,15 @@ def main() -> None:
             time.sleep(0.1)
         else:
             raise RuntimeError("probe timed out after 90 seconds")
+
+        if args.expect_rejection:
+            if stock.returncode == 0:
+                raise RuntimeError("legacy client unexpectedly connected")
+            stock_log = logs["stock"].read_text(errors="replace")
+            if "version mismatch" not in stock_log.lower():
+                raise RuntimeError("legacy client failed without VERSION_MISMATCH:\n" + tail(logs["stock"]))
+            print(f"PASS: legacy client {args.client_assembly_version} rejected by {args.compatibility_mode} server with VERSION_MISMATCH.")
+            return
 
         for name, proc in (("stock", stock), ("peer", peer)):
             if proc.returncode != 0:
