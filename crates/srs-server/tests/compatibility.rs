@@ -1,8 +1,12 @@
 //! Server-side compatibility policy: stock, mixed, and modern-only.
+use serde_json::{Map, Value, json};
 use srs_client::{Error, Identity, Options, Session};
+use srs_protocol::control::{ControlMessage, MessageType};
 use srs_protocol::voice::ClientId;
 use srs_server::CompatibilityMode;
 use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
 
 const LEGACY_ID: &str = "AAAAAAAAAAAAAAAAAAAAAA";
 const CURRENT_ID: &str = "BBBBBBBBBBBBBBBBBBBBBB";
@@ -28,6 +32,30 @@ async fn start(mode: CompatibilityMode) -> (std::net::SocketAddr, tokio::task::J
     };
     let (server, addr) = srs_server::Server::bind(config).await.unwrap();
     (addr, tokio::spawn(server.run()))
+}
+
+async fn write_message<W: tokio::io::AsyncWrite + Unpin>(writer: &mut W, message: &ControlMessage) {
+    writer.write_all(&message.encode().unwrap()).await.unwrap();
+}
+
+async fn read_message<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R) -> ControlMessage {
+    let mut line = String::new();
+    let count = tokio::time::timeout(Duration::from_secs(2), reader.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(count > 0, "connection closed before a control message");
+    ControlMessage::decode_json(line.as_bytes()).unwrap()
+}
+
+fn client_message(message_type: MessageType, version: &str, guid: &str) -> ControlMessage {
+    let mut message = ControlMessage::new(message_type, version);
+    message.client = Some(Map::from_iter([
+        ("ClientGuid".into(), Value::String(guid.into())),
+        ("Name".into(), Value::String("fixture".into())),
+        ("GatewayClient".into(), json!(true)),
+    ]));
+    message
 }
 
 #[tokio::test]
@@ -90,6 +118,53 @@ async fn modern_threshold_is_configurable_and_validated() {
         ..srs_server::Config::default()
     };
     assert!(srs_server::Server::bind(invalid).await.is_err());
+}
+
+#[tokio::test]
+async fn modern_only_rejects_malformed_versions_and_gateway_clients() {
+    let (addr, server) = start(CompatibilityMode::ModernOnly).await;
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let (read, mut write) = stream.into_split();
+    let mut reader = BufReader::new(read);
+    write_message(
+        &mut write,
+        &client_message(MessageType::SYNC, "not-a-version", LEGACY_ID),
+    )
+    .await;
+    let mismatch = read_message(&mut reader).await;
+    assert_eq!(mismatch.message_type, MessageType::VERSION_MISMATCH);
+    drop(reader);
+    server.abort();
+
+    let (addr, server) = start(CompatibilityMode::ModernOnly).await;
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let (read, mut write) = stream.into_split();
+    let mut reader = BufReader::new(read);
+    write_message(
+        &mut write,
+        &client_message(MessageType::SYNC, "2.4.1.0", CURRENT_ID),
+    )
+    .await;
+    write_message(
+        &mut write,
+        &client_message(
+            MessageType::GATEWAY_CLIENT_FULL_UPDATE,
+            "2.4.1.0",
+            LEGACY_ID,
+        ),
+    )
+    .await;
+    let mut saw_mismatch = false;
+    for _ in 0..20 {
+        let message = read_message(&mut reader).await;
+        if message.message_type == MessageType::VERSION_MISMATCH {
+            saw_mismatch = true;
+            break;
+        }
+    }
+    assert!(saw_mismatch, "gateway client was not rejected");
+    drop(reader);
+    server.abort();
 }
 
 #[test]

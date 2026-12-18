@@ -27,7 +27,7 @@ The server has an explicit, server-side compatibility policy. It does not change
 | `mixed` | Accept both legacy and current clients meeting that baseline. Legacy clients remain on the stock path; modern extensions can be enabled only for clients meeting `SRS_MODERN_CLIENT_VERSION` when those extensions are added. |
 | `modern-only` | Require clients to meet `SRS_MODERN_CLIENT_VERSION` (default `2.4.1.0`, and never below the `1.9.0.0` baseline). Older clients receive the existing `VERSION_MISMATCH` control message before disconnect, rather than a silent failure. |
 
-Set the policy with `--compatibility-mode stock|mixed|modern-only` or `SRS_COMPATIBILITY_MODE` in `server.cfg`. Set the modern threshold with `--modern-client-version` or `SRS_MODERN_CLIENT_VERSION`. These are typed server-only keys, not settings broadcast to clients. The policy is checked when a client registers; a config reload affects new registrations and does not silently disconnect already registered sessions.
+Set the policy with `--compatibility-mode stock|mixed|modern-only` or `SRS_COMPATIBILITY_MODE` in `server.cfg`. Set the modern threshold with `--modern-client-version` or `SRS_MODERN_CLIENT_VERSION`. These are typed server-only keys, not settings broadcast to clients. The policy is checked when a client registers; a config reload affects new registrations and does not silently disconnect already registered sessions. `modern-only` also rejects malformed versions and gateway-proxied registrations, because those clients' individual versions cannot be established; use `mixed` or `stock` when gateway proxying is required.
 
 ## Control-plane behaviour (phase A)
 

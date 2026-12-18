@@ -1325,6 +1325,13 @@ async fn handle_message(shared: &Arc<Shared>, conn: &mut Conn, message: ControlM
         message.message_type,
         MessageType::GATEWAY_CLIENT_FULL_UPDATE | MessageType::GATEWAY_CLIENT_METADATA_UPDATE
     ) {
+        if config_snapshot(shared).compatibility_mode == CompatibilityMode::ModernOnly {
+            // A gateway update does not carry an independently verifiable
+            // version for each proxied client. Fail closed rather than
+            // letting a modern gateway smuggle legacy clients through.
+            send_conn(conn, &outgoing(shared, MessageType::VERSION_MISMATCH));
+            return false;
+        }
         let msg_client = message.client.clone().unwrap_or_default();
         let msg_guid = msg_client
             .get("ClientGuid")
@@ -1541,7 +1548,10 @@ async fn register(
                 send_conn(conn, &outgoing(shared, MessageType::VERSION_MISMATCH));
                 return Ok(Register::Close);
             }
-            (Some(_), None) => return Ok(Register::Drop),
+            (Some(_), None) => {
+                send_conn(conn, &outgoing(shared, MessageType::VERSION_MISMATCH));
+                return Ok(Register::Close);
+            }
             (Some(_), Some(parts)) if parts < required => {
                 send_conn(conn, &outgoing(shared, MessageType::VERSION_MISMATCH));
                 return Ok(Register::Close);
