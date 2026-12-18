@@ -678,8 +678,8 @@ msgid "The coalition password is too long (maximum 1024 bytes)."
 msgstr "Das Koalitionspasswort ist zu lang (maximal 1024 Bytes)."
 
 msgctxt "error.device"
-msgid "Audio device unavailable or unsupported. Select a 48 kHz mono/stereo device and reconnect."
-msgstr "Audiogerät nicht verfügbar oder nicht unterstützt. Ein 48-kHz-Mono-/Stereo-Gerät wählen und erneut verbinden."
+msgid "Audio device unavailable or unsupported. Select a 48 kHz or 44.1 kHz mono/stereo device and reconnect."
+msgstr "Audiogerät nicht verfügbar oder nicht unterstützt. Ein 48-kHz- oder 44,1-kHz-Mono-/Stereo-Gerät wählen und erneut verbinden."
 
 msgctxt "error.connect"
 msgid "Connection failed. Check the address, server availability and SRS version."

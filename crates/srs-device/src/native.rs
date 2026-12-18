@@ -73,6 +73,22 @@ pub fn choose_config(
     ranges: impl Iterator<Item = SupportedStreamConfigRange>,
     direction: Direction,
 ) -> Result<SupportedStreamConfig, Error> {
+    let ranges: Vec<_> = ranges.collect();
+    // 48 kHz is the mix rate. 44.1 kHz is accepted only when no 48 kHz
+    // mono/stereo f32/i16/u16 config exists, so a device that offers both
+    // is never silently opened at the lower rate.
+    for rate in [48_000, 44_100] {
+        if let Some(best) = best_config(ranges.iter().copied(), direction, rate) {
+            return Ok(best);
+        }
+    }
+    Err(Error::UnsupportedConfig)
+}
+fn best_config(
+    ranges: impl Iterator<Item = SupportedStreamConfigRange>,
+    direction: Direction,
+    rate: u32,
+) -> Option<SupportedStreamConfig> {
     ranges
         .filter(|r| (1..=2).contains(&r.channels()))
         .filter(|r| {
@@ -81,7 +97,7 @@ pub fn choose_config(
                 SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16
             )
         })
-        .filter_map(|r| r.try_with_sample_rate(48_000))
+        .filter_map(|r| r.try_with_sample_rate(rate))
         .max_by_key(|r| {
             let preferred_channels = match direction {
                 Direction::Input => 1,
@@ -97,10 +113,10 @@ pub fn choose_config(
             // bridge chunk bound. Unknown sizes rank last. (Oversized
             // well-formed callbacks are chunked by the bridge, so an
             // infeasible range is a preference, never a rejection.)
+            let period = r.sample_rate() / 100;
             let buffer_rank = match r.buffer_size() {
                 cpal::SupportedBufferSize::Range { min, max }
-                    if *min <= bridge::BLOCK_SAMPLES as u32
-                        && *max >= bridge::BLOCK_SAMPLES as u32 =>
+                    if *min <= period && *max >= period =>
                 {
                     2
                 }
@@ -119,18 +135,18 @@ pub fn choose_config(
                 format + u8::from(r.channels() == preferred_channels),
             )
         })
-        .ok_or(Error::UnsupportedConfig)
 }
 fn stream_config(supported: &SupportedStreamConfig) -> StreamConfig {
     let mut config = supported.config();
     // Request 10 ms only if the backend advertises that exact size. Otherwise
     // use its default; the bridge processes oversized well-formed callbacks
-    // in bounded chunks rather than rejecting them.
+    // in bounded chunks rather than rejecting them. 48 kHz → 480, 44.1 → 441.
+    let period = supported.sample_rate() / 100;
     if let cpal::SupportedBufferSize::Range { min, max } = *supported.buffer_size()
-        && min <= bridge::BLOCK_SAMPLES as u32
-        && max >= bridge::BLOCK_SAMPLES as u32
+        && min <= period
+        && max >= period
     {
-        config.buffer_size = cpal::BufferSize::Fixed(bridge::BLOCK_SAMPLES as u32);
+        config.buffer_size = cpal::BufferSize::Fixed(period);
     }
     config
 }
@@ -157,7 +173,7 @@ impl Input {
         let supported = choose_config(device.supported_input_configs()?, Direction::Input)?;
         let config = stream_config(&supported);
         let (mut callback, reader, signal) =
-            bridge::capture_bridge(config.channels, Instant::now())?;
+            bridge::capture_bridge_rated(config.channels, supported.sample_rate(), Instant::now())?;
         let error_signal = signal.clone();
         let on_error = move |_error: cpal::Error| error_signal.stop();
         let timeout = Some(Duration::from_secs(3));
@@ -246,7 +262,8 @@ impl Output {
         let device = select(selection, Direction::Output)?;
         let supported = choose_config(device.supported_output_configs()?, Direction::Output)?;
         let config = stream_config(&supported);
-        let (writer, mut callback, signal) = bridge::playback_bridge(config.channels)?;
+        let (writer, mut callback, signal) =
+            bridge::playback_bridge_rated(config.channels, supported.sample_rate())?;
         let error_signal = signal.clone();
         let on_error = move |_error: cpal::Error| error_signal.stop();
         let timeout = Some(Duration::from_secs(3));
