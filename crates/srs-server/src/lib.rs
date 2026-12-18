@@ -237,6 +237,22 @@ impl Default for Config {
     }
 }
 
+/// Validate the compatibility fields for both startup and config reloads.
+/// Keep the baseline invariant even when a stock-format file is edited live.
+fn validate_compatibility(config: &Config) -> Result<(), String> {
+    let modern = version_parts(&config.modern_client_version)
+        .ok_or_else(|| "SRS_MODERN_CLIENT_VERSION must be a dotted numeric version".to_owned())?;
+    if config.compatibility_mode == CompatibilityMode::ModernOnly {
+        let minimum = version_parts(MINIMUM_VERSION).unwrap_or([0; 4]);
+        if modern < minimum {
+            return Err(format!(
+                "SRS_MODERN_CLIENT_VERSION must be >= {MINIMUM_VERSION}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// One physical connection's outbox plus the roster guids on it.
 type OutboxGroup = (Arc<mpsc::Sender<Vec<u8>>>, Vec<String>);
 
@@ -329,21 +345,8 @@ pub struct Server {
 
 impl Server {
     pub async fn bind(config: Config) -> std::io::Result<(Self, SocketAddr)> {
-        let modern = version_parts(&config.modern_client_version).ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "SRS_MODERN_CLIENT_VERSION must be a dotted numeric version",
-            )
-        })?;
-        if config.compatibility_mode == CompatibilityMode::ModernOnly {
-            let minimum = version_parts(MINIMUM_VERSION).unwrap_or([0; 4]);
-            if modern < minimum {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    format!("SRS_MODERN_CLIENT_VERSION must be >= {MINIMUM_VERSION}"),
-                ));
-            }
-        }
+        validate_compatibility(&config)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
         let listener = TcpListener::bind((config.bind, config.port)).await?;
         let addr = listener.local_addr()?;
         // SRS voice shares the control port number (UDP).
@@ -2298,6 +2301,7 @@ pub fn parse_config_str(text: &str, base: Config) -> Result<Config, String> {
             }
         }
     }
+    validate_compatibility(&config)?;
     Ok(config)
 }
 
