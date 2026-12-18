@@ -30,7 +30,7 @@ flowchart TB
 | `srs-desktop` (desktop preview) | Slint setup menus, refreshed devices and hostname connections, saved servers/presets and radio-only transfers, foreground function-key/focused Space/pointer and explicit background PTT, offline diagnostics, per-radio receive volume/mute/routing/RX, read-only session details and bounded opt-in recovery; mobile UI later | Codec and routing decisions in callbacks |
 | `srs-input` (desktop adapters) | Windows/X11 selected-key state, Wayland GlobalShortcuts, SDL 3 joystick state; owned bounded worker, no stored enabled/held state | Audio, text input, broad keyboard-device access, mobile input |
 | DCS adapter | Existing Lua export/update interfaces, later cockpit support | Rewriting every aircraft script at bootstrap |
-| Optional server/gateway | Later compatible Rust relay; separate iOS wake-up service if required | Dependency for the first desktop/Android client |
+| Optional server/gateway | Compatible Rust relay with `stock`, `mixed`, and `modern-only` registration policies; separate iOS wake-up service if required | Dependency for the first desktop/Android client |
 
 Add crates when they have a concrete responsibility and implementation. Do not create empty packages for every planned box.
 
