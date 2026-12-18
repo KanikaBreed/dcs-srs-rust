@@ -430,7 +430,8 @@ impl Session {
     /// non-finite frequencies are dropped, where upstream keeps the
     /// raw values and filters per-radio at refresh time. The server
     /// only populates the setting when `SERVER_PRESETS_ENABLED` is
-    /// on. Selection/channel commands are not implemented yet.
+    /// on. Selection/channel commands are implemented by desktop/TOC
+    /// adapters, not by this crate's `Session` API.
     pub fn server_preset_channels(&self) -> Vec<(String, Vec<ServerPresetChannel>)> {
         const MAX_RADIOS: usize = 64;
         const MAX_CHANNELS: usize = 256;

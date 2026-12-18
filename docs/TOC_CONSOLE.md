@@ -1,6 +1,6 @@
 # Integrated desktop TOC development console
 
-`srs-toc` connects an authenticated SRS session to capture, Opus, UDP, receive policy/jitter, a bounded mono/stereo mix, and playback. `toc_console` is an interactive development tool with default timed transmit commands, live radio edits, and opt-in [foreground held-key PTT](KEYBOARD.md). Global/HID PTT remains pending. Physical headset listening and stock desktop-client exchange remain pending. There is no installer or mobile UI yet.
+`srs-toc` connects an authenticated SRS session to capture, Opus, UDP, receive policy/jitter, a bounded mono/stereo mix, and playback. `toc_console` is an interactive development tool with default timed transmit commands, live radio edits, and opt-in [foreground held-key PTT](KEYBOARD.md). The console remains foreground-only; desktop global/HID adapters are implemented separately in `srs-input`/`srs-desktop`, with physical validation pending. Physical headset listening and stock desktop-client exchange remain pending. There is no installer or mobile UI yet.
 
 ## Build and explicit use
 
@@ -62,6 +62,6 @@ A local Linux x86-64 debug run delivered 25 frames each way, produced 27 mixed f
 
 The runner also launches the actual console with a process-local ALSA configuration containing only a null PCM and synthetic credentials. It checks receive-only startup, timed TX release, explicit `rx`, `quit`, native stream lifetime, and a nonzero transmitted frame count. The helper `scripts/test_toc_console.py` is invoked inside that runner; it is not a standalone command. Null PCM is unpaced, so these checks do not establish native latency or audio quality.
 
-Physical follow-up: use two authorized SRS endpoints and selected headsets, verify intelligibility both ways, timed TX ending and early `rx`, then interrupt input, disconnect TCP, revoke coalition access and unplug each active device. Confirm local TX stops, old audio does not replay, and reopening needs explicit action. Record Windows/Linux OS, device format, listening/delay observations, counters and failures. Global keyboard/HID PTT, physical headset checks, full stock desktop-client exchange, UI and Android/iOS lifecycle behavior remain pending.
+Physical follow-up: use two authorized SRS endpoints and selected headsets, verify intelligibility both ways, timed TX ending and early `rx`, then interrupt input, disconnect TCP, revoke coalition access and unplug each active device. Confirm local TX stops, old audio does not replay, and reopening needs explicit action. Record Windows/Linux OS, device format, listening/delay observations, counters and failures. Physical desktop keyboard/HID PTT validation, physical headset checks, full stock desktop-client exchange, UI, and Android/iOS application lifecycle behavior remain pending.
 
 Foreground keyboard mode has a release-event calibration, focus/cancellation rules and a per-press hold cap; see [keyboard contract and validation](KEYBOARD.md). Live edits use a bounded control queue and preserve partially received TCP frames.

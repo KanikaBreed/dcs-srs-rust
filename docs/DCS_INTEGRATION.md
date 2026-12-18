@@ -1,11 +1,12 @@
 # DCS integration scoping
 
-Status: **phases 1–4 implemented, phase 5 partially** (opt-in loopback
+Status: **all five scoped phases implemented** (opt-in loopback
 listener applying cockpit radio state/selection, outbound combined
 state to 7080/7082, cockpit PTT as a lease input source, LOS/distance
 gating+scaling when the server enables them, and the external
-command listener subset on 9040; see TASKS U30–U33/U37). Game GUI and
-auto-connect below remain unimplemented. This document
+command listener subset on 9040; see TASKS U30–U39/U95). Game GUI
+callsign updates and auto-connect semantics are implemented; real
+DCS/aircraft validation remains pending. This document
 scopes a DCS World adapter for the standalone TOC client (TASKS D01),
 based on the pinned upstream reference
 `d01f540ce5e363e9ac841775c8f7e2253138cd81` (inspected read-only via
@@ -165,13 +166,13 @@ freshness — must be documented before enabling by default).
    simultaneous writes the toggle watch the 9084 listener also
    feeds; intercom channel retargets the session unit id to
    `100000000 + chan`, gated on a current DCS link whose Lua unit
-   id is already at/above that offset, upstream `SetIntercom`).
-   Channel up/down steps the server preset list (U84, HOTAS gate;
-   client file presets remain pending). Nothing else is ignored. Game GUI (5068) applies sanitized callsign
+   id is already at/above that offset, upstream `SetIntercom`; seat persistence landed in U106).
+   Channel up/down steps the effective client+server preset list
+   (U84/U86/U90, with preset-source selection and HOTAS gate). Game GUI (5068) applies sanitized callsign
    updates (coalition stays server-assigned; seat ignored) that
    propagate on the next periodic refresh; auto-connect (5069)
-   fills the server field with validated suggestions while
-   disconnected (never auto-connects). VAICOM/LotATC-shaped
+   follows the Settings auto-connect and switch-prompt policy (U95).
+   VAICOM/LotATC-shaped
    integrations are separate adapters, not this.
 
 Each phase is its own increment with tests first; phases 1–2 need no
