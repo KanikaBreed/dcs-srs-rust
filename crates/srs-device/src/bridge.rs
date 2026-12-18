@@ -3,7 +3,7 @@
 //! allocation, logging, mutex, or runtime entry occurs in these callbacks.
 use crate::{
     Error,
-    resample::{Decimator, RateConverter},
+    resample::{Decimator, RateConverter, supported_rate},
 };
 use cpal::{FromSample, Sample};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -17,6 +17,10 @@ use std::{
 };
 
 pub const BLOCK_SAMPLES: usize = 480;
+/// One 40 ms playback frame at the highest supported device rate (96 kHz).
+/// The worker still enqueues 48 kHz `OUTPUT_SAMPLES`; the writer resamples
+/// into this bound before the callback copies.
+pub const DEVICE_FRAME_SAMPLES: usize = 3840;
 pub const CAPTURE_BLOCKS: usize = 8;
 pub const PLAYBACK_FRAMES: usize = 3;
 /// Chunk bound for one callback processing pass, not a rejection limit:
@@ -233,32 +237,38 @@ fn clean(sample: f32) -> f32 {
     }
 }
 
+fn capture_block_len(rate: u32) -> Option<usize> {
+    if !supported_rate(rate) {
+        return None;
+    }
+    let ten_ms = (rate / 100) as usize;
+    Some(ten_ms.clamp(1, BLOCK_SAMPLES))
+}
 pub fn capture_bridge(
     channels: u16,
     now: Instant,
 ) -> Result<(CaptureCallback, CaptureReader, StopSignal), Error> {
     capture_bridge_rated(channels, 48_000, now)
 }
-/// `sample_rate` is 48_000, or 44_100 when that is the only rate the device
-/// offers. 44.1 kHz blocks are 441 samples; the reader resamples them to
-/// 48 kHz before the speech decimator. Callbacks do not run the converter.
+/// `sample_rate` is 48 kHz, or another supported device rate when that is
+/// all the device offers. Non-48 blocks are about 10 ms (capped at
+/// [`BLOCK_SAMPLES`], so 96 kHz is 5 ms). The reader resamples them to 48 kHz
+/// before the speech decimator. Callbacks do not run the converter.
 pub fn capture_bridge_rated(
     channels: u16,
     sample_rate: u32,
     now: Instant,
 ) -> Result<(CaptureCallback, CaptureReader, StopSignal), Error> {
-    let block_len = match sample_rate {
-        48_000 => BLOCK_SAMPLES,
-        44_100 => 441,
-        _ => return Err(Error::UnsupportedConfig),
+    let Some(block_len) = capture_block_len(sample_rate) else {
+        return Err(Error::UnsupportedConfig);
     };
     if !(1..=2).contains(&channels) {
         return Err(Error::UnsupportedConfig);
     }
-    let upsampler = if sample_rate == 44_100 {
-        Some(RateConverter::new(44_100, 48_000).ok_or(Error::UnsupportedConfig)?)
-    } else {
+    let upsampler = if sample_rate == 48_000 {
         None
+    } else {
+        Some(RateConverter::new(sample_rate, 48_000).ok_or(Error::UnsupportedConfig)?)
     };
     let (producer, consumer) = RingBuffer::new(CAPTURE_BLOCKS);
     let shared = Arc::new(Shared::new(now));
@@ -533,7 +543,7 @@ impl CaptureReader {
             let count = usize::from(block.count).min(BLOCK_SAMPLES);
             if self.upsampler.is_some() {
                 for sample in block.samples.into_iter().take(count) {
-                    let mut produced = [0.0f32; 8];
+                    let mut produced = [0.0f32; 16];
                     let mut n = 0;
                     self.upsampler.as_mut().unwrap().push(sample, |y| {
                         if n < produced.len() {
@@ -541,9 +551,9 @@ impl CaptureReader {
                             n += 1;
                         }
                     });
-                    // 441 -> 480 is less than 2 outputs per input once the
-                    // window is full (160/147 ≈ 1.09). Eight is a bound,
-                    // not a normal count; overflow resynchronizes.
+                    // The widest upsample is 8 → 48 kHz (6 outputs per input).
+                    // Sixteen is a bound, not a normal count; overflow
+                    // resynchronizes.
                     if n == produced.len() {
                         self.reset_partial();
                         break;
@@ -615,10 +625,10 @@ impl Drop for CaptureReader {
 
 #[derive(Clone, Copy)]
 struct PlaybackFrame {
-    samples: [[i16; OUTPUT_SAMPLES]; 2],
-    /// Valid prefix. 1920 at 48 kHz; 1764 at 44.1 kHz once the converter
-    /// is primed (the first frame after open/flush is shorter by the
-    /// group delay).
+    samples: [[i16; DEVICE_FRAME_SAMPLES]; 2],
+    /// Valid prefix. 1920 at 48 kHz. Other rates are 40 ms at the device
+    /// rate once the converter is primed (the first frame after open/flush
+    /// is shorter by the group delay). 96 kHz is 3840, the array bound.
     len: u16,
     at: Instant,
     generation: u64,
@@ -630,8 +640,8 @@ pub struct PlaybackWriter {
     /// Worker-side 48 -> 44.1 kHz stages, one per ear. Absent at 48 kHz.
     left: Option<RateConverter>,
     right: Option<RateConverter>,
-    pending_left: [i16; OUTPUT_SAMPLES],
-    pending_right: [i16; OUTPUT_SAMPLES],
+    pending_left: [i16; DEVICE_FRAME_SAMPLES],
+    pending_right: [i16; DEVICE_FRAME_SAMPLES],
 }
 pub struct PlaybackCallback {
     consumer: Consumer<PlaybackFrame>,
@@ -645,23 +655,23 @@ pub fn playback_bridge(
 ) -> Result<(PlaybackWriter, PlaybackCallback, StopSignal), Error> {
     playback_bridge_rated(channels, 48_000)
 }
-/// `sample_rate` is 48_000, or 44_100 when that is the only rate the device
-/// offers. The writer resamples 48 kHz frames before they are queued, so the
-/// callback only copies device-rate samples.
+/// `sample_rate` is 48 kHz, or another supported device rate when that is
+/// all the device offers. The writer resamples 48 kHz frames before they
+/// are queued, so the callback only copies device-rate samples.
 pub fn playback_bridge_rated(
     channels: u16,
     sample_rate: u32,
 ) -> Result<(PlaybackWriter, PlaybackCallback, StopSignal), Error> {
-    if !(1..=2).contains(&channels) || !matches!(sample_rate, 48_000 | 44_100) {
+    if !(1..=2).contains(&channels) || !supported_rate(sample_rate) {
         return Err(Error::UnsupportedConfig);
     }
-    let (left, right) = if sample_rate == 44_100 {
-        (
-            Some(RateConverter::new(48_000, 44_100).ok_or(Error::UnsupportedConfig)?),
-            Some(RateConverter::new(48_000, 44_100).ok_or(Error::UnsupportedConfig)?),
-        )
-    } else {
+    let (left, right) = if sample_rate == 48_000 {
         (None, None)
+    } else {
+        (
+            Some(RateConverter::new(48_000, sample_rate).ok_or(Error::UnsupportedConfig)?),
+            Some(RateConverter::new(48_000, sample_rate).ok_or(Error::UnsupportedConfig)?),
+        )
     };
     let (producer, consumer) = RingBuffer::new(PLAYBACK_FRAMES);
     let shared = Arc::new(Shared::new(Instant::now()));
@@ -672,8 +682,8 @@ pub fn playback_bridge_rated(
             shared: shared.clone(),
             left,
             right,
-            pending_left: [0; OUTPUT_SAMPLES],
-            pending_right: [0; OUTPUT_SAMPLES],
+            pending_left: [0; DEVICE_FRAME_SAMPLES],
+            pending_right: [0; DEVICE_FRAME_SAMPLES],
         },
         PlaybackCallback {
             consumer,
@@ -721,7 +731,7 @@ impl PlaybackWriter {
                 // samples; queueing a zero-length frame would underrun.
                 return Ok(());
             }
-            let mut samples = [[0; OUTPUT_SAMPLES]; 2];
+            let mut samples = [[0; DEVICE_FRAME_SAMPLES]; 2];
             samples[0][..len].copy_from_slice(&self.pending_left[..len]);
             samples[1][..len].copy_from_slice(&self.pending_right[..len]);
             PlaybackFrame {
@@ -731,8 +741,11 @@ impl PlaybackWriter {
                 generation: self.shared.generation.load(Ordering::Acquire),
             }
         } else {
+            let mut samples = [[0; DEVICE_FRAME_SAMPLES]; 2];
+            samples[0][..OUTPUT_SAMPLES].copy_from_slice(left);
+            samples[1][..OUTPUT_SAMPLES].copy_from_slice(right);
             PlaybackFrame {
-                samples: [*left, *right],
+                samples,
                 len: OUTPUT_SAMPLES as u16,
                 at: now,
                 generation: self.shared.generation.load(Ordering::Acquire),
@@ -770,12 +783,12 @@ impl PlaybackWriter {
 fn convert_channel(
     converter: &mut RateConverter,
     input: &[i16; OUTPUT_SAMPLES],
-    output: &mut [i16; OUTPUT_SAMPLES],
+    output: &mut [i16; DEVICE_FRAME_SAMPLES],
 ) -> usize {
     let mut n = 0;
     for &sample in input {
         converter.push(sample as f32 / 32768.0, |y| {
-            if n < OUTPUT_SAMPLES {
+            if n < DEVICE_FRAME_SAMPLES {
                 output[n] = (y.clamp(-1.0, 1.0) * 32767.0).round() as i16;
                 n += 1;
             }

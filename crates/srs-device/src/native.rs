@@ -77,7 +77,7 @@ pub fn choose_config(
     // 48 kHz is the mix rate. 44.1 kHz is accepted only when no 48 kHz
     // mono/stereo f32/i16/u16 config exists, so a device that offers both
     // is never silently opened at the lower rate.
-    for rate in [48_000, 44_100] {
+    for rate in crate::resample::PREFERRED_RATES {
         if let Some(best) = best_config(ranges.iter().copied(), direction, rate) {
             return Ok(best);
         }
