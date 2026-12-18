@@ -186,7 +186,9 @@ def main():
                         measured_probe([str(ROOT / "target/debug/examples/session_audio_probe"), f"127.0.0.1:{port}"])
                         if args.soak_seconds:
                             measured_probe([str(ROOT / "target/debug/examples/session_audio_probe"), f"127.0.0.1:{port}", str(args.soak_seconds)], args.soak_seconds + 15)
-                        verify_console(f"127.0.0.1:{port}")
+                        # Exercise the console's shared hostname resolver in
+                        # addition to the numeric-address probes above.
+                        verify_console(f"localhost:{port}")
                         verify_keyboard(f"127.0.0.1:{port}")
                         verify_desktop(f"127.0.0.1:{port}", args.desktop_test_binary)
                 finally:
