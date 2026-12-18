@@ -12,6 +12,7 @@
 
 pub mod commands;
 mod effects;
+pub mod endpoint;
 mod model;
 pub mod receive;
 mod transport;

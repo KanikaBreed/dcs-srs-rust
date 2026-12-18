@@ -2,14 +2,13 @@
 #[path = "../console/keyboard.rs"]
 mod keyboard;
 use srs_client::commands::RadioChange;
-use srs_client::{Identity, Options, Radio, Session, disabled_radios};
+use srs_client::{Identity, Options, Radio, Session, disabled_radios, endpoint::Endpoint};
 use srs_device::native::{Input, Output};
 use srs_protocol::voice::{ClientId, Modulation};
 use srs_toc::{Controller, Phase, Status};
 use std::{
     error::Error,
     io::{self, Read, Write},
-    net::SocketAddr,
     time::Duration,
 };
 use tokio::{
@@ -18,7 +17,7 @@ use tokio::{
 };
 
 const HELP: &str = "Usage:
-  toc_console --server <IP:port> --id <unique-22-character-SRS-ID> --name <callsign> --mhz <frequency> --mode <am|fm> --input <device-id|default> --output <device-id|default> --seconds <1..3600> [--ptt <timed|keyboard>]
+  toc_console --server <hostname-or-IP:port> --id <unique-22-character-SRS-ID> --name <callsign> --mhz <frequency> --mode <am|fm> --input <device-id|default> --output <device-id|default> --seconds <1..3600> [--ptt <timed|keyboard>]
 
 Requires SRS_EAM_PASSWORD in this process's environment. Never pass it as an argument.
 This explicitly opens the selected microphone/output and connects to the selected server.
@@ -28,7 +27,7 @@ TX is a bounded microphone transmission; rx releases it early. Use headphones.
 Keyboard mode requires key-release reporting and remains foreground-only. No global/HID PTT, automatic reconnect, or recording.
 Startup/help opens no devices or sockets. Only connect to servers you may use.";
 struct Config {
-    address: SocketAddr,
+    address: Endpoint,
     id: ClientId,
     name: String,
     hz: f64,
@@ -79,7 +78,7 @@ fn parse(args: &[String]) -> Result<Config, &'static str> {
     Ok(Config {
         address: get("--server")?
             .parse()
-            .map_err(|_| "server must be an IP address and port")?,
+            .map_err(|_| "server must be a hostname or IP address and port")?,
         id: ClientId::from_bytes(get("--id")?.as_bytes()).map_err(|_| "invalid client ID")?,
         name: get("--name")?.to_owned(),
         hz,
@@ -284,6 +283,35 @@ async fn operate(
         }
     }
 }
+fn network(error: srs_client::Error) -> bool {
+    matches!(
+        error,
+        srs_client::Error::Io(_) | srs_client::Error::Timeout | srs_client::Error::Disconnected
+    )
+}
+
+async fn connect_session(config: &Config) -> Result<Session, Box<dyn Error>> {
+    let addresses = config.address.resolve().await?;
+    let mut last_network_error = None;
+    for address in addresses {
+        match Session::connect(
+            address,
+            Identity::new(config.id, config.name.clone()),
+            Options::default(),
+        )
+        .await
+        {
+            Ok(session) => return Ok(session),
+            Err(error) if network(error) => last_network_error = Some(error),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if let Some(error) = last_network_error {
+        return Err(error.into());
+    }
+    Err(io::Error::other("endpoint resolution returned no addresses").into())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -301,12 +329,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         None
     };
     announce("CONNECT: opening the selected SRS session. Audio will start after authentication.")?;
-    let mut session = Session::connect(
-        config.address,
-        Identity::new(config.id, config.name),
-        Options::default(),
-    )
-    .await?;
+    let mut session = connect_session(&config).await?;
     session.authenticate(password.as_str()).await?;
     // Zeroize the environment copy now; the session runs long after this.
     drop(password);
@@ -369,6 +392,12 @@ mod tests {
         assert!(parse(&[]).is_err());
         let args = "--server 127.0.0.1:5002 --id ZZZZZZZZZZZZZZZZZZZZZZ --name Test --mhz 251 --mode am --input default --output default --seconds 30".split_whitespace().map(str::to_owned).collect::<Vec<_>>();
         assert!(parse(&args).is_ok());
+        let mut hostname_args = args.clone();
+        hostname_args[1] = "localhost:5002".into();
+        assert!(parse(&hostname_args).is_ok());
+        let mut invalid_args = args.clone();
+        invalid_args[1] = "bad host:5002".into();
+        assert!(parse(&invalid_args).is_err());
         assert!(parse(&args[..args.len() - 2]).is_err());
     }
 }

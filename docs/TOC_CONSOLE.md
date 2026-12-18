@@ -19,7 +19,7 @@ Provide a unique 22-character SRS client ID per concurrent endpoint. This comman
 python3 -c "import base64, uuid; print(base64.urlsafe_b64encode(uuid.uuid4().bytes).decode().rstrip('='))"
 ```
 
-Replace the example ID, address, callsign, frequency and device selections. IPv4/IPv6 socket addresses are accepted; DNS lookup is not implemented. This example deliberately activates microphone/output for at most five minutes, starting receive-only:
+Replace the example ID, address, callsign, frequency and device selections. IPv4, bracketed IPv6, and hostnames are accepted. Hostnames use the shared bounded resolver (five-second deadline, at most four distinct addresses, with network-only fallback to the next address). This example deliberately activates microphone/output for at most five minutes, starting receive-only:
 
 ```sh
 cargo run --locked -p srs-toc --bin toc_console -- --server 127.0.0.1:5002 --id ZZZZZZZZZZZZZZZZZZZZZZ --name TOC --mhz 251 --mode am --input default --output default --seconds 300
