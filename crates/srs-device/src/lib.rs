@@ -23,7 +23,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::UnsupportedConfig => {
-                "device needs 48 kHz or 44.1 kHz mono/stereo f32, i16, or u16 audio"
+                "device needs mono/stereo f32, i16, or u16 at 48 kHz, or 8–96 kHz when 48 kHz is unavailable"
             }
             Self::MissingDevice => "selected audio device is unavailable",
             Self::Backend(_) => "native audio operation failed",

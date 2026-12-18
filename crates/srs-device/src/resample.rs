@@ -59,14 +59,30 @@ impl Decimator {
     }
 }
 
-/// Streaming 44.1 kHz <-> 48 kHz converter. 48-tap Blackman-windowed sinc,
-/// cutoff just under the lower Nyquist (~19.8 kHz). Phases are the exact
-/// 147:160 ratio, precomputed once. `push` emits every output that has a
-/// full window; the first outputs wait out the 24-sample group delay.
+/// Streaming converter between a supported device rate and 48 kHz.
+/// 48-tap Blackman-windowed sinc, cutoff just under the lower Nyquist.
+/// Ratios whose reduced output period fits in the phase table use exact
+/// phases (44.1↔48 is 147:160). Wider ratios quantize the fraction to
+/// 512 phases. `push` emits every output that has a full window; the
+/// first outputs wait out the 24-sample group delay.
 const CONV_TAPS: usize = 48;
 const CONV_HALF: usize = CONV_TAPS / 2;
-const CONV_PHASES: usize = 160;
+const CONV_PHASES: usize = 512;
 const CONV_DELAY: usize = 128;
+/// Rates a device may be opened at. 48 kHz is preferred by `choose_config`;
+/// the others are fallbacks. 192 kHz does not fit a 40 ms playback frame.
+pub(crate) fn supported_rate(rate: u32) -> bool {
+    matches!(
+        rate,
+        8_000 | 16_000 | 22_050 | 24_000 | 32_000 | 44_100 | 48_000 | 88_200 | 96_000
+    )
+}
+/// Preference order: native mix rate, then integer-related higher rates,
+/// then 44.1, then lower rates. A device that offers 48 kHz is never
+/// opened at another rate.
+pub(crate) const PREFERRED_RATES: [u32; 9] = [
+    48_000, 96_000, 88_200, 44_100, 32_000, 24_000, 22_050, 16_000, 8_000,
+];
 pub(crate) struct RateConverter {
     in_per: u64,
     out_per: u64,
@@ -77,17 +93,24 @@ pub(crate) struct RateConverter {
     next_out: u64,
 }
 impl RateConverter {
-    /// `from`/`to` must be the pair `(44_100, 48_000)` or `(48_000, 44_100)`.
+    /// Both rates must be [supported](supported_rate) and different.
+    /// The converter is built once, at stream open, not in a callback.
     pub fn new(from: u32, to: u32) -> Option<Self> {
-        let (in_per, out_per) = match (from, to) {
-            (44_100, 48_000) => (147, 160),
-            (48_000, 44_100) => (160, 147),
-            _ => return None,
-        };
+        if from == to || !supported_rate(from) || !supported_rate(to) {
+            return None;
+        }
+        let g = gcd(from, to);
+        let in_per = u64::from(from / g);
+        let out_per = u64::from(to / g);
         let cutoff = 0.45 * (f64::from(from.min(to)) / f64::from(from));
+        let phases = (out_per as usize).min(CONV_PHASES);
         let mut coeffs = Box::new([[0.0f32; CONV_TAPS]; CONV_PHASES]);
-        for phase in 0..out_per {
-            let frac = phase as f64 / out_per as f64;
+        for phase in 0..phases {
+            let frac = if out_per as usize <= CONV_PHASES {
+                phase as f64 / out_per as f64
+            } else {
+                phase as f64 / CONV_PHASES as f64
+            };
             let mut sum = 0.0f64;
             let mut row = [0.0f64; CONV_TAPS];
             for (k, coeff) in row.iter_mut().enumerate() {
@@ -103,7 +126,7 @@ impl RateConverter {
         }
         Some(Self {
             in_per,
-            out_per: out_per as u64,
+            out_per,
             coeffs,
             delay: [0.0; CONV_DELAY],
             write: 0,
@@ -136,8 +159,12 @@ impl RateConverter {
         if center + CONV_HALF as u64 >= self.pushed {
             return None;
         }
-        let phase = (numer % self.out_per) as usize;
-        let coeffs = &self.coeffs[phase];
+        let phase = if self.out_per as usize <= CONV_PHASES {
+            (numer % self.out_per) as usize
+        } else {
+            ((numer % self.out_per) * CONV_PHASES as u64 / self.out_per) as usize
+        };
+        let coeffs = &self.coeffs[phase.min(CONV_PHASES - 1)];
         let mut acc = 0.0f32;
         for (k, coeff) in coeffs.iter().enumerate() {
             let index = center as i64 + k as i64 - CONV_HALF as i64;
@@ -153,6 +180,14 @@ impl RateConverter {
         self.next_out += 1;
         Some(acc)
     }
+}
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        let next = a % b;
+        a = b;
+        b = next;
+    }
+    a
 }
 fn windowed_sinc(offset: f64, cutoff: f64) -> f64 {
     let n = CONV_TAPS as f64;
@@ -253,9 +288,34 @@ mod tests {
     }
 
     #[test]
-    fn converter_rejects_other_rates_and_resets() {
-        assert!(RateConverter::new(48_000, 16_000).is_none());
-        assert!(RateConverter::new(22_050, 48_000).is_none());
+    fn integer_ratios_preserve_a_1khz_tone_and_steady_frame_count() {
+        for (rate, per_frame) in [(8_000, 320), (16_000, 640), (32_000, 1280), (96_000, 3840)] {
+            let mut converter = RateConverter::new(48_000, rate).unwrap();
+            let mut counts = Vec::new();
+            for frame in 0..3 {
+                let input = tone(1000.0, 48000.0, 1920, frame as f64 * 1920.0);
+                let mut n = 0;
+                for sample in input {
+                    converter.push(sample, |_| n += 1);
+                }
+                counts.push(n);
+            }
+            assert!(counts[0] < per_frame, "{rate} {counts:?}");
+            assert_eq!(&counts[1..], &[per_frame, per_frame], "{rate}");
+            let input = tone(1000.0, rate as f64, rate as usize, 0.2);
+            let output = convert(rate, 48_000, &input);
+            assert!(output.len() > 40_000, "{rate} len {}", output.len());
+            let snr = tone_snr(&output[2000..], 1000.0, 48000.0);
+            assert!(snr > 55.0, "{rate} snr {snr}");
+        }
+    }
+
+    #[test]
+    fn converter_rejects_unsupported_rates_and_resets() {
+        assert!(RateConverter::new(48_000, 48_000).is_none());
+        assert!(RateConverter::new(11_025, 48_000).is_none());
+        assert!(RateConverter::new(192_000, 48_000).is_none());
+        assert!(RateConverter::new(16_000, 48_000).is_some());
         let mut converter = RateConverter::new(44_100, 48_000).unwrap();
         let mut n = 0;
         for sample in tone(440.0, 44100.0, 441, 0.0) {

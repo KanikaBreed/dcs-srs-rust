@@ -394,16 +394,28 @@ fn device_config_selection_has_no_silent_rate_or_channel_fallback() {
         ),
         (2, 44100, F::F32)
     );
+    // 96 kHz outranks 22.05 when 48 kHz is unusable. Unlisted rates stay rejected.
+    let higher = choose_config(
+        [
+            range(2, 22050, F::F32),
+            range(1, 96000, F::F32),
+            range(8, 48000, F::F32),
+            range(1, 48000, F::I24),
+        ]
+        .into_iter(),
+        Direction::Input,
+    )
+    .unwrap();
+    assert_eq!((higher.channels(), higher.sample_rate()), (1, 96000));
     assert!(
         choose_config(
             [
-                range(2, 22050, F::F32),
-                range(1, 96000, F::F32),
+                range(1, 11025, F::F32),
+                range(2, 192000, F::F32),
                 range(8, 48000, F::F32),
-                range(1, 48000, F::I24),
             ]
             .into_iter(),
-            Direction::Input
+            Direction::Output
         )
         .is_err()
     );
@@ -575,12 +587,16 @@ fn native_watchdog_bounds_startup_and_late_callback_cannot_revive_output() {
 }
 
 #[test]
-fn rated_bridges_reject_rates_other_than_48k_and_44100() {
+fn rated_bridges_accept_the_fallback_set_and_reject_the_rest() {
     let now = Instant::now();
-    assert!(capture_bridge_rated(1, 22_050, now).is_err());
-    assert!(capture_bridge_rated(1, 96_000, now).is_err());
-    assert!(playback_bridge_rated(1, 22_050).is_err());
-    assert!(playback_bridge_rated(2, 96_000).is_err());
+    for rate in [
+        8_000, 16_000, 22_050, 24_000, 32_000, 44_100, 88_200, 96_000,
+    ] {
+        assert!(capture_bridge_rated(1, rate, now).is_ok(), "{rate}");
+        assert!(playback_bridge_rated(2, rate).is_ok(), "{rate}");
+    }
+    assert!(capture_bridge_rated(1, 11_025, now).is_err());
+    assert!(playback_bridge_rated(1, 192_000).is_err());
 }
 
 #[test]
@@ -621,6 +637,40 @@ fn capture_at_44100_reaches_a_16khz_codec_frame() {
         .count();
     // 700 Hz over 40 ms is 28 cycles, about 56 zero crossings.
     assert!((40..=70).contains(&crossings), "crossings {crossings}");
+}
+
+#[test]
+fn capture_at_16khz_and_96khz_reaches_a_codec_frame() {
+    for rate in [16_000u32, 96_000] {
+        let start = Instant::now();
+        let (mut callback, mut reader, _) = capture_bridge_rated(1, rate, start).unwrap();
+        let permit = reader.begin(start).unwrap();
+        let block = (rate / 100).min(480) as usize;
+        let mut frame = None;
+        for index in 0..12u32 {
+            let now = time(start, u64::from(index) * 5);
+            reader.renew(&permit, now).unwrap();
+            let pcm: Vec<f32> = (0..block)
+                .map(|i| {
+                    let n = u64::from(index) * block as u64 + i as u64;
+                    (std::f32::consts::TAU * 700.0 * n as f32 / rate as f32).sin() * 0.5
+                })
+                .collect();
+            callback.process(&pcm, now);
+            if let Some(ready) = reader.next_frame(&permit, now).unwrap() {
+                frame = Some(ready);
+                break;
+            }
+        }
+        let frame = frame.expect("codec frame");
+        let energy = frame
+            .samples
+            .iter()
+            .map(|s| i64::from(*s) * i64::from(*s))
+            .sum::<i64>()
+            / INPUT_SAMPLES as i64;
+        assert!(energy > 1_000_000, "{rate} energy {energy}");
+    }
 }
 
 #[test]
