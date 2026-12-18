@@ -1,6 +1,6 @@
 # Platform implementation plan
 
-The Windows/Linux graphical development preview is implemented; production platform acceptance and mobile delivery remain pending. The shared radio engine, desktop audio probe and integrated [TOC console](TOC_CONSOLE.md) build on host targets. The native Linux adapter is exercised with an isolated null PCM; physical audio and full radio application validation remain pending. See [device guide](DEVICES.md).
+The Windows/Linux graphical development preview is implemented; production platform acceptance and mobile delivery remain pending. The shared radio engine, desktop audio probe and integrated [TOC console](TOC_CONSOLE.md) build on host targets. The native Linux adapter is exercised with an isolated null PCM; physical audio and full radio application validation remain pending. See [device guide](DEVICES.md). The first platform-neutral mobile lifecycle slice and its validation limits are described in [MOBILE.md](MOBILE.md).
 
 | Target | Native responsibilities | Acceptance gate |
 |---|---|---|
