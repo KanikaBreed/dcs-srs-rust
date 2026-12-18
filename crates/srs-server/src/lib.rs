@@ -72,6 +72,39 @@ use tokio::sync::{Mutex, mpsc, watch};
 /// Rust package version, like upstream's `UpdaterChecker.VERSION`).
 pub const DEFAULT_VERSION: &str = "2.4.1.0";
 const MINIMUM_VERSION: &str = "1.9.0.0";
+
+/// Server-side compatibility policy. The wire protocol remains the stock
+/// SRS protocol in every mode; `modern-only` additionally requires clients
+/// to meet `modern_client_version`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CompatibilityMode {
+    Stock,
+    Mixed,
+    ModernOnly,
+}
+impl CompatibilityMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stock => "stock",
+            Self::Mixed => "mixed",
+            Self::ModernOnly => "modern-only",
+        }
+    }
+}
+impl std::str::FromStr for CompatibilityMode {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "stock" => Ok(Self::Stock),
+            "mixed" => Ok(Self::Mixed),
+            "modern-only" | "modern_only" | "modernonly" => Ok(Self::ModernOnly),
+            _ => Err(format!(
+                "unknown compatibility mode {value:?}; expected stock, mixed, or modern-only"
+            )),
+        }
+    }
+}
+
 const MAX_CLIENTS: usize = 1024;
 const OUTBOX_FRAMES: usize = 256;
 /// Upstream `CLIENT_UPDATE_INTERVAL_LIMIT - 5` (180 s - 5 s): a
@@ -86,6 +119,10 @@ pub struct Config {
     pub blue_password: String,
     pub red_password: String,
     pub version: String,
+    /// Server-side compatibility policy (stock, mixed, or modern-only).
+    pub compatibility_mode: CompatibilityMode,
+    /// Minimum client version required by `ModernOnly` mode.
+    pub modern_client_version: String,
     /// Frequencies (Hz) looped back to the sender (upstream
     /// `TEST_FREQUENCIES`).
     pub test_frequencies_hz: Vec<f64>,
@@ -174,6 +211,8 @@ impl Default for Config {
             blue_password: String::new(),
             red_password: String::new(),
             version: DEFAULT_VERSION.into(),
+            compatibility_mode: CompatibilityMode::Stock,
+            modern_client_version: DEFAULT_VERSION.into(),
             test_frequencies_hz: vec![247.2e6, 120.3e6],
             global_frequencies_hz: vec![248.22e6],
             retransmission_node_limit: 0,
@@ -290,6 +329,21 @@ pub struct Server {
 
 impl Server {
     pub async fn bind(config: Config) -> std::io::Result<(Self, SocketAddr)> {
+        let modern = version_parts(&config.modern_client_version).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "SRS_MODERN_CLIENT_VERSION must be a dotted numeric version",
+            )
+        })?;
+        if config.compatibility_mode == CompatibilityMode::ModernOnly {
+            let minimum = version_parts(MINIMUM_VERSION).unwrap_or([0; 4]);
+            if modern < minimum {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("SRS_MODERN_CLIENT_VERSION must be >= {MINIMUM_VERSION}"),
+                ));
+            }
+        }
         let listener = TcpListener::bind((config.bind, config.port)).await?;
         let addr = listener.local_addr()?;
         // SRS voice shares the control port number (UDP).
@@ -1271,6 +1325,13 @@ async fn handle_message(shared: &Arc<Shared>, conn: &mut Conn, message: ControlM
         message.message_type,
         MessageType::GATEWAY_CLIENT_FULL_UPDATE | MessageType::GATEWAY_CLIENT_METADATA_UPDATE
     ) {
+        if config_snapshot(shared).compatibility_mode == CompatibilityMode::ModernOnly {
+            // A gateway update does not carry an independently verifiable
+            // version for each proxied client. Fail closed rather than
+            // letting a modern gateway smuggle legacy clients through.
+            send_conn(conn, &outgoing(shared, MessageType::VERSION_MISMATCH));
+            return false;
+        }
         let msg_client = message.client.clone().unwrap_or_default();
         let msg_guid = msg_client
             .get("ClientGuid")
@@ -1469,6 +1530,35 @@ async fn register(
     let Some(guid) = client.get("ClientGuid").and_then(Value::as_str) else {
         return Ok(Register::Proceed);
     };
+    let config = config_snapshot(shared);
+    let required = match config.compatibility_mode {
+        CompatibilityMode::Stock | CompatibilityMode::Mixed => {
+            version_parts(MINIMUM_VERSION).unwrap_or([0; 4])
+        }
+        CompatibilityMode::ModernOnly => {
+            version_parts(&config.modern_client_version).unwrap_or([i32::MAX; 4])
+        }
+    };
+    let parsed_version = message.version.as_deref().and_then(version_parts);
+    if config.compatibility_mode == CompatibilityMode::ModernOnly {
+        // Check policy before the duplicate-GUID early return, or an old
+        // client could bypass modern-only by reusing a connected GUID.
+        match (message.version.as_deref(), parsed_version) {
+            (None, _) => {
+                send_conn(conn, &outgoing(shared, MessageType::VERSION_MISMATCH));
+                return Ok(Register::Close);
+            }
+            (Some(_), None) => {
+                send_conn(conn, &outgoing(shared, MessageType::VERSION_MISMATCH));
+                return Ok(Register::Close);
+            }
+            (Some(_), Some(parts)) if parts < required => {
+                send_conn(conn, &outgoing(shared, MessageType::VERSION_MISMATCH));
+                return Ok(Register::Close);
+            }
+            _ => {}
+        }
+    }
     {
         let clients = shared.clients.lock().await;
         if clients.contains_key(guid) {
@@ -1478,13 +1568,15 @@ async fn register(
             return Ok(Register::Proceed);
         }
     }
-    let Some(version) = &message.version else {
+    if message.version.is_none() {
         return Ok(Register::Close);
-    };
-    let Some(parts) = version_parts(version) else {
+    }
+    let Some(parts) = parsed_version else {
         return Ok(Register::Drop);
     };
-    if parts < version_parts(MINIMUM_VERSION).unwrap_or([0; 4]) {
+    if parts < required {
+        // VERSION_MISMATCH is the existing stock control message. It gives
+        // legacy clients an explicit upgrade signal before the close.
         send_conn(conn, &outgoing(shared, MessageType::VERSION_MISMATCH));
         return Ok(Register::Close);
     }
@@ -1510,7 +1602,8 @@ async fn register(
     Ok(Register::Proceed)
 }
 
-fn version_parts(value: &str) -> Option<[i32; 4]> {
+/// Parse a dotted numeric SRS version (two to four components).
+pub fn version_parts(value: &str) -> Option<[i32; 4]> {
     let mut result = [-1; 4];
     let mut count = 0;
     for (i, part) in value.split('.').enumerate() {
@@ -2120,6 +2213,21 @@ pub fn parse_config_str(text: &str, base: Config) -> Result<Config, String> {
             "EXTERNAL_AWACS_MODE" => config.eam_enabled = parse_bool(key, value, line_no)?,
             "EXTERNAL_AWACS_MODE_BLUE_PASSWORD" => config.blue_password = value.to_owned(),
             "EXTERNAL_AWACS_MODE_RED_PASSWORD" => config.red_password = value.to_owned(),
+            "SRS_COMPATIBILITY_MODE" => {
+                config.compatibility_mode = value
+                    .parse()
+                    .map_err(|error: String| format!("line {line_no}: {error}"))?;
+                config.settings_overrides.remove(key);
+            }
+            "SRS_MODERN_CLIENT_VERSION" => {
+                if version_parts(value).is_none() {
+                    return Err(format!(
+                        "line {line_no}: SRS_MODERN_CLIENT_VERSION is not a dotted numeric version: {value:?}"
+                    ));
+                }
+                config.modern_client_version = value.to_owned();
+                config.settings_overrides.remove(key);
+            }
             "TEST_FREQUENCIES" => config.test_frequencies_hz = parse_mhz(key, value, line_no)?,
             "GLOBAL_LOBBY_FREQUENCIES" => {
                 config.global_frequencies_hz = parse_mhz(key, value, line_no)?;

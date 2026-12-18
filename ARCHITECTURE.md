@@ -31,7 +31,7 @@ flowchart TB
 | `srs-input` (desktop adapters) | Windows/X11 selected-key state, Wayland GlobalShortcuts, SDL 3 joystick state; owned bounded worker, no stored enabled/held state | Audio, text input, broad keyboard-device access, mobile input |
 | `srs-mobile` (lifecycle preparation) | Platform-neutral permission/lifecycle/audio-focus/network/device events and PTT release policy; native adapters and physical spikes pending | Android/iOS SDK calls, mobile UI, device/network access, gateway deployment |
 | DCS adapter | Existing Lua export/update interfaces, later cockpit support | Rewriting every aircraft script at bootstrap |
-| Optional server/gateway | Later compatible Rust relay; separate iOS wake-up service if required | Dependency for the first desktop/Android client |
+| Optional server/gateway | Compatible Rust relay with `stock`, `mixed`, and `modern-only` registration policies; separate iOS wake-up service if required | Dependency for the first desktop/Android client |
 
 Add crates when they have a concrete responsibility and implementation. Do not create empty packages for every planned box.
 

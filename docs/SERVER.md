@@ -7,13 +7,27 @@
 ```sh
 cargo run -p srs-server -- [--bind <ip>] [--port <n>] [--eam|--no-eam]
     [--blue-password <pw>] [--red-password <pw>] [--version <srs-version>]
+    [--compatibility-mode <stock|mixed|modern-only>]
+    [--modern-client-version <srs-version>]
     [--http [--http-bind <ip|localhost>] [--http-port <n>] [--http-api-key <key>]
      [--banned-file <path>]]
 ```
 
 Defaults match upstream server-setting defaults: bind `0.0.0.0`, port `5002`, External AWACS Mode disabled, declared version `2.4.1.0`. SRS traffic is plaintext JSON/UDP — coalition passwords are join secrets, not transport encryption. Bind loopback (`--bind 127.0.0.1`) for tests.
 
-`--config <server.cfg>` additionally loads a stock-format config file (`[section]` headers, `KEY = value`, `;`/`#` comments — the same sections/keys the stock runner writes). Typed keys (`SERVER_PORT`, `SERVER_IP`, `EXTERNAL_AWACS_MODE`, coalition passwords, `TEST_FREQUENCIES`, `GLOBAL_LOBBY_FREQUENCIES`, `RETRANSMISSION_NODE_LIMIT`, `COALITION_AUDIO_SECURITY`, `STRICT_RADIO_ENCRYPTION`, `SPECTATORS_AUDIO_DISABLED`) map to server fields; every other key is passed through verbatim in the settings dictionary (secret keys are never broadcast). CLI flags override file values; malformed lines or bad typed values fail startup with the line identified. When `--config` is used, the file is also watched (mtime/size poll every 2 s): edits are re-parsed onto the live config (parse failures keep the previous config and log to stderr), swapped in, and rebroadcast as `SERVER_SETTINGS` — live listeners never rebind.
+`--config <server.cfg>` additionally loads a stock-format config file (`[section]` headers, `KEY = value`, `;`/`#` comments — the same sections/keys the stock runner writes). Typed keys (`SERVER_PORT`, `SERVER_IP`, `EXTERNAL_AWACS_MODE`, coalition passwords, `TEST_FREQUENCIES`, `GLOBAL_LOBBY_FREQUENCIES`, `RETRANSMISSION_NODE_LIMIT`, `COALITION_AUDIO_SECURITY`, `STRICT_RADIO_ENCRYPTION`, `SPECTATORS_AUDIO_DISABLED`, `SRS_COMPATIBILITY_MODE`, `SRS_MODERN_CLIENT_VERSION`) map to server fields; every other key is passed through verbatim in the settings dictionary (secret keys are never broadcast). CLI flags override file values; malformed lines or bad typed values fail startup with the line identified. When `--config` is used, the file is also watched (mtime/size poll every 2 s): edits are re-parsed onto the live config (parse failures keep the previous config and log to stderr), swapped in, and rebroadcast as `SERVER_SETTINGS` — live listeners never rebind.
+
+## Compatibility policy
+
+The server has an explicit, server-side compatibility policy. It does not change the SRS wire protocol:
+
+| Mode | Behavior |
+|---|---|
+| `stock` (default) | Accept clients meeting the existing `1.9.0.0` minimum version and use the stock behavior for all of them. |
+| `mixed` | Accept both legacy and current clients meeting that baseline. Legacy clients remain on the stock path; modern extensions can be enabled only for clients meeting `SRS_MODERN_CLIENT_VERSION` when those extensions are added. |
+| `modern-only` | Require clients to meet `SRS_MODERN_CLIENT_VERSION` (default `2.4.1.0`, and never below the `1.9.0.0` baseline). Older clients receive the existing `VERSION_MISMATCH` control message before disconnect, rather than a silent failure. |
+
+Set the policy with `--compatibility-mode stock|mixed|modern-only` or `SRS_COMPATIBILITY_MODE` in `server.cfg`. Set the modern threshold with `--modern-client-version` or `SRS_MODERN_CLIENT_VERSION`. These are typed server-only keys, not settings broadcast to clients. The policy is checked when a client registers; a config reload affects new registrations and does not silently disconnect already registered sessions. `modern-only` also rejects malformed versions and gateway-proxied registrations, because those clients' individual versions cannot be established; use `mixed` or `stock` when gateway proxying is required.
 
 ## Control-plane behaviour (phase A)
 
