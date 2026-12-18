@@ -62,13 +62,20 @@ fn client_message(message_type: MessageType, version: &str, guid: &str) -> Contr
 async fn stock_and_mixed_accept_legacy_and_current_clients() {
     for mode in [CompatibilityMode::Stock, CompatibilityMode::Mixed] {
         let (addr, server) = start(mode).await;
-        for (id, version) in [(LEGACY_ID, "2.3.8.0"), (CURRENT_ID, "2.4.1.0")] {
-            let session = Session::connect(addr, identity(id), options(version))
-                .await
-                .unwrap_or_else(|error| panic!("{mode:?} rejected {version}: {error:?}"));
-            assert_eq!(session.server_version(), Some("2.4.1.0"));
-            drop(session);
-        }
+        let legacy = Session::connect(addr, identity(LEGACY_ID), options("2.3.8.0"))
+            .await
+            .unwrap_or_else(|error| panic!("{mode:?} rejected legacy client: {error:?}"));
+        let current = Session::connect(addr, identity(CURRENT_ID), options("2.4.1.0"))
+            .await
+            .unwrap_or_else(|error| panic!("{mode:?} rejected current client: {error:?}"));
+        assert_eq!(legacy.server_version(), Some("2.4.1.0"));
+        assert_eq!(current.server_version(), Some("2.4.1.0"));
+        assert!(
+            current.clients().contains_key(LEGACY_ID),
+            "{mode:?} did not retain the simultaneous legacy client"
+        );
+        drop(legacy);
+        drop(current);
         server.abort();
     }
 }
