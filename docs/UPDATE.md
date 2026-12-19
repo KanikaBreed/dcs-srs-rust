@@ -1,6 +1,6 @@
 # Update service — design proposal
 
-**Status:** proposal only; no updater code, manifest signing, or automatic download is implemented. [RELEASES.md](RELEASES.md) requires the updater to authenticate artifacts and handle interruption/rollback as a separately reviewed feature. This page records the proposed design and the decisions that need maintainer sign-off before implementation.
+**Status:** check-only first scope selected on 2026-12-19; no updater code, manifest signing, or automatic download is implemented. The selected first slice is manifest fetch + signature verification + user-facing offer only. Exact Ed25519/HTTPS crate choices still require license and dependency approval before implementation. Maintainer-offline signing-key custody was selected; no key material belongs in Git or chat. [RELEASES.md](RELEASES.md) requires the updater to authenticate artifacts and handle interruption/rollback as a separately reviewed feature.
 
 ## Goals
 
@@ -40,7 +40,9 @@ A release attaches one manifest per release, for example `update-manifest.json`:
 - The verifier rejects unknown schema versions, duplicate/missing targets, non-hex hashes, oversized manifests, and signatures that do not verify. Only after verification is the JSON parsed into update decisions.
 - The client compares the manifest version with the running application version using semantic-version ordering (`0.1.0 < 0.2.0`), independent of the SRS compatibility version. Only strictly newer versions are offered.
 
-## Proposed flow (deliberate, never silent)
+## Later, separately approved flow (deliberate, never silent)
+
+The download, staging, restart swap, and rollback steps below are not part of the selected check-only first slice.
 
 1. **Check** — user action (Help → Check for updates). One bounded HTTPS request to the pinned release manifest URL. No identifiers, no telemetry. On failure the UI says so and changes nothing.
 2. **Offer** — show version, release notes link, and archive size. No download without a second explicit action.
@@ -66,7 +68,7 @@ A release attaches one manifest per release, for example `update-manifest.json`:
 
 ## Open decisions for the maintainer
 
-1. Approve this design direction and the Ed25519/HTTPS dependency choices before any code lands.
-2. Signing key ownership and release signing procedure.
-3. Whether the first implementation slice is check-only (manifest fetch + verify + offer, no download) to validate the trust path.
+1. Approve the exact Ed25519/HTTPS crate choices and complete license review before any code lands; the check-only scope is already selected.
+2. Maintainer-offline signing-key custody was selected. Document the manual signing and rotation procedure before any signed release.
+3. Check-only scope was selected: manifest fetch + verify + offer, with no download in the first slice.
 4. Where the check lives in the UI (Help page version line vs Settings).
