@@ -5,11 +5,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU32, Ordering},
 };
-use zbus::{
-    Connection,
-    message::Header,
-    zvariant::{Type, Value},
-};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Type, Variant, message::Header};
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const OBJECT: &str = "/org/freedesktop/portal/desktop";
 const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
@@ -37,7 +33,7 @@ impl MockRegistry {
     async fn register(
         &self,
         app_id: String,
-        _options: HashMap<String, OwnedValue>,
+        _options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
     ) -> zbus::fdo::Result<()> {
         assert_eq!(app_id, crate::APPLICATION_ID);
@@ -56,20 +52,20 @@ impl MockRegistry {
     }
 }
 #[derive(Serialize, Type)]
-#[zvariant(signature = "dict")]
+#[zbus(signature = "dict")]
 struct Created {
-    #[serde(with = "zbus::zvariant::as_value")]
+    #[serde(with = "zbus::as_variant")]
     session_handle: String,
 }
 #[derive(Serialize, Type)]
-#[zvariant(signature = "dict")]
+#[zbus(signature = "dict")]
 struct Bound {
-    #[serde(with = "zbus::zvariant::as_value")]
-    shortcuts: Vec<(String, HashMap<String, Value<'static>>)>,
+    #[serde(with = "zbus::as_variant")]
+    shortcuts: Vec<(String, HashMap<String, Variant<'static>>)>,
 }
 fn path(
     header: &Header<'_>,
-    options: &HashMap<String, OwnedValue>,
+    options: &HashMap<String, OwnedVariant>,
     kind: &str,
     token: &str,
 ) -> String {
@@ -100,7 +96,7 @@ impl Mock {
     }
     async fn create_session(
         &self,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
@@ -150,9 +146,9 @@ impl Mock {
     async fn bind_shortcuts(
         &self,
         session: OwnedObjectPath,
-        shortcuts: Vec<(String, HashMap<String, OwnedValue>)>,
+        shortcuts: Vec<(String, HashMap<String, OwnedVariant>)>,
         _parent: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
@@ -181,8 +177,8 @@ impl Mock {
                             shortcuts: vec![(
                                 "ptt".into(),
                                 HashMap::from([
-                                    ("description".into(), Value::from("Synthetic PTT")),
-                                    ("trigger_description".into(), Value::from("Ctrl+F8")),
+                                    ("description".into(), Variant::from("Synthetic PTT")),
+                                    ("trigger_description".into(), Variant::from("Ctrl+F8")),
                                 ]),
                             )],
                         },
@@ -219,7 +215,7 @@ async fn signal(connection: &Connection, path: &str, id: &str, member: &str) {
                 OwnedObjectPath::try_from(path).unwrap(),
                 id,
                 1u64,
-                HashMap::<String, Value<'_>>::new(),
+                HashMap::<String, Variant<'_>>::new(),
             ),
         )
         .await
@@ -237,13 +233,9 @@ async fn private_portal_order_denial_cancellation_and_disconnect() {
     let shared = Arc::new(Shared::default());
     shared.require_identity.store(true, Ordering::SeqCst);
     let service = zbus::connection::Builder::session()
-        .unwrap()
         .name(PORTAL)
-        .unwrap()
         .serve_at(OBJECT, Mock(shared.clone()))
-        .unwrap()
         .serve_at(OBJECT, MockRegistry(shared.clone()))
-        .unwrap()
         .build()
         .await
         .unwrap();
@@ -277,7 +269,7 @@ async fn private_portal_order_denial_cancellation_and_disconnect() {
             path.as_str(),
             "org.freedesktop.portal.Session",
             "Closed",
-            &(HashMap::<String, Value<'_>>::new(),),
+            &(HashMap::<String, Variant<'_>>::new(),),
         )
         .await
         .unwrap();

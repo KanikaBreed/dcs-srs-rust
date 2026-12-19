@@ -3,9 +3,10 @@ use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use futures_util::StreamExt;
 use std::{
     collections::HashMap,
+    num::NonZeroUsize,
     time::{Duration, Instant, SystemTime},
 };
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 fn registry_missing(error: &ashpd::Error) -> bool {
     match error {
@@ -50,8 +51,8 @@ pub(crate) async fn run(
     // Each attempt owns its D-Bus connection, so cancellation drops its session
     // and outstanding chooser requests instead of retaining a shared proxy.
     let connection = tokio::time::timeout(Duration::from_secs(3), async {
-        zbus::connection::Builder::session()?
-            .max_queued(32)
+        zbus::connection::Builder::session()
+            .max_queued(NonZeroUsize::new(32).unwrap_or(NonZeroUsize::MIN))
             .method_timeout(Duration::from_secs(3))
             .build()
             .await
@@ -180,7 +181,7 @@ pub(crate) async fn run(
                 let header = message.header();
                 let member = header.member().map(|m| m.as_str()).unwrap_or("");
                 if matches!(member, "Activated" | "Deactivated") {
-                    let Ok((session_path, id, _, _)) = message.body().deserialize::<(OwnedObjectPath, String, u64, HashMap<String, OwnedValue>)>() else { break Err(State::Failed) };
+                    let Ok((session_path, id, _, _)) = message.body().deserialize::<(OwnedObjectPath, String, u64, HashMap<String, OwnedVariant>)>() else { break Err(State::Failed) };
                     if session_path.as_str() != path { continue; }
                     let slot = match id.as_str() {
                         "ptt" => 0,
