@@ -1,6 +1,6 @@
 # Update service — design proposal
 
-**Status:** check-only first scope selected on 2026-12-19; no updater code, manifest signing, or automatic download is implemented. The selected first slice is manifest fetch + signature verification + user-facing offer only. Exact Ed25519/HTTPS crate choices still require license and dependency approval before implementation. Maintainer-offline signing-key custody was selected; no key material belongs in Git or chat. [RELEASES.md](RELEASES.md) requires the updater to authenticate artifacts and handle interruption/rollback as a separately reviewed feature.
+**Status:** check-only first scope selected on 2026-12-19, but implementation is deferred because no release public Ed25519 verification key exists. No updater code, manifest signing, automatic download, or new dependencies are implemented. The selected first slice would be manifest fetch + signature verification + user-facing offer only. Maintainer-offline signing-key custody was selected; no key material belongs in Git or chat. [RELEASES.md](RELEASES.md) requires the updater to authenticate artifacts and handle interruption/rollback as a separately reviewed feature.
 
 ## Goals
 
@@ -68,7 +68,7 @@ The download, staging, restart swap, and rollback steps below are not part of th
 
 ## Open decisions for the maintainer
 
-1. Approve the exact Ed25519/HTTPS crate choices and complete license review before any code lands; the check-only scope is already selected.
+1. Provide or approve the release public Ed25519 verification key and the exact Ed25519/HTTPS crate choices, then complete license review before any code lands. Until then, keep the updater design-only.
 2. Maintainer-offline signing-key custody was selected. Document the manual signing and rotation procedure before any signed release.
-3. Check-only scope was selected: manifest fetch + verify + offer, with no download in the first slice.
+3. Check-only scope was selected: manifest fetch + verify + offer, with no download in the first slice. Implementation is deferred until the release public key exists.
 4. Where the check lives in the UI (Help page version line vs Settings).
