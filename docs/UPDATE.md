@@ -36,7 +36,7 @@ A release attaches one manifest per release, for example `update-manifest.json`:
 ```
 
 - The canonical bytes of the manifest (UTF-8, no trailing whitespace) are signed with a detached Ed25519 signature (`update-manifest.json.sig`); the verification key is compiled into the application, not fetched.
-- The release workflow produces the manifest and signature from the already-built archives' `.sha256` sidecars; the signing key is an offline/CI secret that exists only in the release environment and is never in Git. A key rotation ships a new verifier build first.
+- The release workflow prepares the manifest from the already-built archives' `.sha256` sidecars. The maintainer verifies the artifacts and signs offline. Only the detached signature returns to the release workflow. The private key stays outside CI and Git. A key rotation ships a new verifier build first.
 - The verifier rejects unknown schema versions, duplicate/missing targets, non-hex hashes, oversized manifests, and signatures that do not verify. Only after verification is the JSON parsed into update decisions.
 - The client compares the manifest version with the running application version using semantic-version ordering (`0.1.0 < 0.2.0`), independent of the SRS compatibility version. Only strictly newer versions are offered.
 
@@ -61,14 +61,14 @@ The download, staging, restart swap, and rollback steps below are not part of th
 
 ## Dependencies and review items
 
-- Manifest verification needs an Ed25519 implementation; the workspace currently has none. Candidate: `ed25519-dalek` (BSD-3-Clause) with `rand_core` only if key generation is kept out of the client; licence review, pinning, and an independent test-vector check are required before adding it.
-- HTTPS client inside the desktop app: either reuse a narrow blocking HTTP client in the worker (bounded timeout, size, redirect policy) or keep check/download outside the UI process. This is the main new dependency proposal and needs explicit approval.
-- Signing key custody, rotation procedure, and whether the CI release workflow may hold the signing secret (or a maintainer signs manually) are maintainer decisions.
+- Selected for verification: `ed25519-dalek` 3.0.0 (BSD-3-Clause). No client key generation. Validate against independent test vectors.
+- Selected for HTTPS: `ureq` 3.6.0 (MIT OR Apache-2.0) in a worker with explicit time, size and redirect limits.
+- Both selections require final feature, lockfile and transitive license review before adoption.
 - Desktop-only initially; Android/iOS updates go through platform store mechanisms later.
 
 ## Open decisions for the maintainer
 
-1. Provide or approve the release public Ed25519 verification key and the exact Ed25519/HTTPS crate choices, then complete license review before any code lands. Until then, keep the updater design-only.
+1. Approve the release public Ed25519 verification key and complete dependency review before any code lands. Until then, keep the updater design-only.
 2. Maintainer-offline signing-key custody was selected. Document the manual signing and rotation procedure before any signed release.
 3. Check-only scope was selected: manifest fetch + verify + offer, with no download in the first slice. Implementation is deferred until the release public key exists.
 4. Where the check lives in the UI (Help page version line vs Settings).
