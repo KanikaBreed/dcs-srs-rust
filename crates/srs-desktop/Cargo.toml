@@ -27,7 +27,7 @@ directories = "6.0.0"
 # creation is best-effort (headless/no-host desktops simply run without).
 tray-icon = { version = "=0.28.0", default-features = false, features = ["ksni"] }
 tempfile = "3.27.0"
-rfd = "=0.17.2"
+rfd = "=0.18.0"
 
 [build-dependencies]
 slint-build = "=1.19.0"
