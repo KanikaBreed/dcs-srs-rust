@@ -18,7 +18,7 @@ sdl3-sys = { version = "=0.7.4", features = ["no-default-subsystems", "sdl-joyst
 ashpd = { version = "=0.14.3", default-features = false, features = ["tokio", "global_shortcuts"] }
 futures-util = "0.3.32"
 x11rb-async = "=0.14.0"
-zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
+zbus = { version = "6.3.0", default-features = false, features = ["tokio"] }
 serde_json.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]

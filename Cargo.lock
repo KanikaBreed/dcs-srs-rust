@@ -4641,7 +4641,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tray-icon",
- "zbus 5.19.0",
+ "zbus 6.3.0",
  "zeroize",
 ]
 
@@ -4668,7 +4668,7 @@ dependencies = [
  "tokio",
  "windows-sys 0.101.0",
  "x11rb-async",
- "zbus 5.19.0",
+ "zbus 6.3.0",
 ]
 
 [[package]]
@@ -5008,7 +5008,6 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "tracing",
  "windows-sys 0.61.2",
 ]
 
@@ -6237,7 +6236,6 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_repr",
- "tokio",
  "tracing",
  "uds_windows",
  "uuid",

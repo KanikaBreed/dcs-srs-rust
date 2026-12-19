@@ -5,11 +5,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use zbus::{
-    Connection,
-    message::Header,
-    zvariant::{OwnedObjectPath, OwnedValue, Value},
-};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant, message::Header};
 struct Choice {
     save: bool,
     code: u32,
@@ -21,7 +17,7 @@ impl Chooser {
         &self,
         save: bool,
         title: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         header: Header<'_>,
         connection: &Connection,
     ) -> OwnedObjectPath {
@@ -55,7 +51,7 @@ impl Chooser {
                     &signal_path,
                     "org.freedesktop.portal.Request",
                     "Response",
-                    &(choice.code, HashMap::from([("uris", Value::from(uris))])),
+                    &(choice.code, HashMap::from([("uris", Variant::from(uris))])),
                 )
                 .await
                 .unwrap();
@@ -73,7 +69,7 @@ impl Chooser {
         &self,
         _parent: String,
         title: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> OwnedObjectPath {
@@ -83,7 +79,7 @@ impl Chooser {
         &self,
         _parent: String,
         title: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> OwnedObjectPath {
@@ -113,11 +109,8 @@ async fn private_native_chooser_cancel_export_import_and_conflicts() {
     );
     let choices = Arc::new(Mutex::new(VecDeque::new()));
     let _service = zbus::connection::Builder::session()
-        .unwrap()
         .name("org.freedesktop.portal.Desktop")
-        .unwrap()
         .serve_at("/org/freedesktop/portal/desktop", Chooser(choices.clone()))
-        .unwrap()
         .build()
         .await
         .unwrap();

@@ -41,4 +41,4 @@ srs-audio = { path = "../srs-audio" }
 unsafe_code = "deny"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
+zbus = { version = "6.3.0", default-features = false, features = ["tokio"] }
