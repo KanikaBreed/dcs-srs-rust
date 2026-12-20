@@ -383,6 +383,60 @@ async fn version_policy_rejects_missing_malformed_old_and_explicit_mismatch() {
 }
 
 #[tokio::test]
+async fn server_below_default_minimum_is_rejected_unless_overridden() {
+    // A 2.3.8.0 server is below the default 2.4.1.0 floor.
+    let (listener1, address1) = listener().await;
+    let server = tokio::spawn(async move {
+        let mut peer = BufReader::new(listener1.accept().await.unwrap().0);
+        read(&mut peer).await;
+        send(
+            &mut peer,
+            json!({"MsgType":2,"Version":"2.3.8.0","Clients":[],"ServerSettings":{}}),
+        )
+        .await;
+    });
+    assert!(matches!(
+        Session::connect(address1, identity(), options()).await,
+        Err(Error::IncompatibleVersion)
+    ));
+    server.await.unwrap();
+
+    // Lowering the floor to the protocol minimum accepts it.
+    let (listener2, address2) = listener().await;
+    let server = tokio::spawn(async move {
+        let mut peer = BufReader::new(listener2.accept().await.unwrap().0);
+        read(&mut peer).await;
+        send(
+            &mut peer,
+            json!({"MsgType":2,"Version":"2.3.8.0","Clients":[],"ServerSettings":{}}),
+        )
+        .await;
+    });
+    let lowered = Options {
+        minimum_server_version: "1.9.0.0".into(),
+        ..options()
+    };
+    let client = Session::connect(address2, identity(), lowered)
+        .await
+        .unwrap();
+    assert_eq!(client.server_version(), Some("2.3.8.0"));
+    server.await.unwrap();
+
+    // Below the protocol floor, or unparseable, is an options error
+    // before any connection is attempted.
+    for bad in ["1.8.9.9", "not-a-version"] {
+        let bad_options = Options {
+            minimum_server_version: bad.into(),
+            ..options()
+        };
+        assert!(matches!(
+            Session::connect(address2, identity(), bad_options).await,
+            Err(Error::InvalidOptions)
+        ));
+    }
+}
+
+#[tokio::test]
 async fn invalid_authentication_response_closes_connection() {
     for coalition in [json!(-1), json!(3), json!("synthetic-secret"), Value::Null] {
         let (listener, address) = listener().await;
