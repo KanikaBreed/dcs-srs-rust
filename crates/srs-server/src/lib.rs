@@ -55,7 +55,19 @@
 //! but an oversized (>1 MiB) frame disconnects (fail-closed here,
 //! upstream has no cap); coalition passwords are never sent in the
 //! settings dict (upstream's `ToDictionary` includes them — we send
-//! empty strings instead); no UPnP.
+//! empty strings instead); no UPnP. Control connections are capped
+//! (1024, HTTP 256) and reaped after 600 s idle; frame reads are
+//! bounded before the length check so a newline-free stream cannot
+//! grow memory without limit. EAM password/disconnect and gateway
+//! disconnect messages only act for the connection that owns the
+//! guid (registered guid, or the gateway session that announced a
+//! proxied client); messages naming another guid are ignored, so a
+//! peer cannot change another client's coalition. UDP voice
+//! endpoints are learned from the trailing 22-byte guid alone, as
+//! in upstream: SRS datagrams carry no authentication, so anyone
+//! who learns a guid can redirect that client's voice endpoint —
+//! an inherent protocol limitation, not something this server can
+//! fix without breaking stock clients.
 
 use serde_json::{Map, Value, json};
 use srs_protocol::control::{ControlMessage, MAX_FRAME_BYTES, MessageType};
@@ -66,7 +78,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, mpsc, watch};
+use tokio::sync::{Mutex, Semaphore, mpsc, watch};
 
 /// Compatibility version declared to clients (separate from the
 /// Rust package version, like upstream's `UpdaterChecker.VERSION`).
@@ -106,6 +118,16 @@ impl std::str::FromStr for CompatibilityMode {
 }
 
 const MAX_CLIENTS: usize = 1024;
+/// Concurrent control connections, registered or not. Caps task
+/// growth from idle/unregistered peers; `MAX_CLIENTS` only bounds
+/// registered roster entries.
+const MAX_CONNECTIONS: usize = 1024;
+/// Concurrent HTTP administration connections.
+const MAX_HTTP_CONNECTIONS: usize = 256;
+/// Close a control connection with no complete line for this long.
+/// Legitimate clients refresh every 60 s, so this only reaps
+/// abandoned or stalled connections.
+const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 const OUTBOX_FRAMES: usize = 256;
 /// Upstream `CLIENT_UPDATE_INTERVAL_LIMIT - 5` (180 s - 5 s): a
 /// forced full/meta rebroadcast at most this often per client.
@@ -446,24 +468,39 @@ impl Server {
         spawn_transmission_log(self.shared.clone());
         if let Some(http) = self.http_listener {
             let shared = self.shared.clone();
+            let permits = Arc::new(Semaphore::new(MAX_HTTP_CONNECTIONS));
             tokio::spawn(async move {
                 loop {
                     let Ok((stream, _)) = http.accept().await else {
                         continue;
                     };
+                    let Ok(permit) = permits.clone().try_acquire_owned() else {
+                        continue;
+                    };
                     let shared = shared.clone();
                     tokio::spawn(async move {
+                        // Held for the connection's lifetime.
+                        let _permit = permit;
                         handle_http_connection(shared, stream).await;
                     });
                 }
             });
         }
+        let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         loop {
             let Ok((stream, peer)) = self.listener.accept().await else {
                 continue;
             };
+            let Ok(permit) = permits.clone().try_acquire_owned() else {
+                // At capacity: drop the accepted stream so the
+                // peer sees a disconnect instead of a hanging
+                // connection.
+                continue;
+            };
             let shared = self.shared.clone();
             tokio::spawn(async move {
+                // Held for the connection's lifetime.
+                let _permit = permit;
                 let _ = handle_connection(shared, stream, peer).await;
             });
         }
@@ -482,6 +519,42 @@ struct Conn {
     /// Proxied client guids announced through this gateway session
     /// (upstream session `GatewayClients`), cascaded on disconnect.
     gateway_clients: HashSet<String>,
+}
+
+/// Read one newline-terminated line, refusing to accumulate more
+/// than `MAX_FRAME_BYTES + 2` bytes. Returns the number of bytes
+/// read (0 at EOF with no partial line). Oversized input is an
+/// error, not a silently truncated line.
+async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    line: &mut Vec<u8>,
+) -> std::io::Result<usize> {
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return Ok(line.len());
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            if line.len() + pos + 1 > MAX_FRAME_BYTES + 2 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "control frame too large",
+                ));
+            }
+            line.extend_from_slice(&available[..=pos]);
+            reader.consume(pos + 1);
+            return Ok(line.len());
+        }
+        if line.len() + available.len() > MAX_FRAME_BYTES + 2 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "control frame too large",
+            ));
+        }
+        let n = available.len();
+        line.extend_from_slice(available);
+        reader.consume(n);
+    }
 }
 
 async fn handle_connection(
@@ -521,17 +594,22 @@ async fn handle_connection(
         let mut line: Vec<u8> = Vec::new();
         loop {
             line.clear();
-            match reader.read_until(b'\n', &mut line).await {
-                Ok(0) => break,
-                Ok(_) => {
-                    if line.len() > MAX_FRAME_BYTES + 2 {
-                        break;
-                    }
+            // The read itself is bounded (see `read_bounded_line`)
+            // so a newline-free stream cannot grow memory without
+            // limit, and the idle deadline reaps connections that
+            // send nothing.
+            let read = tokio::time::timeout(
+                CONNECTION_IDLE_TIMEOUT,
+                read_bounded_line(&mut reader, &mut line),
+            )
+            .await;
+            match read {
+                Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+                Ok(Ok(_)) => {
                     if line_tx.send(line.clone()).await.is_err() {
                         break;
                     }
                 }
-                Err(_) => break,
             }
         }
     });
@@ -1170,6 +1248,43 @@ fn spawn_client_export(shared: Arc<Shared>) {
     });
 }
 
+/// Constant-time string equality for the HTTP API key: the
+/// comparison always walks the longer input, so timing does not
+/// reveal a matching prefix.
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let mut diff = u8::from(a.len() != b.len());
+    for i in 0..a.len().max(b.len()) {
+        diff |=
+            a.as_bytes().get(i).copied().unwrap_or(0) ^ b.as_bytes().get(i).copied().unwrap_or(0);
+    }
+    diff == 0
+}
+
+/// Percent-decode a route suffix (`%20` → space, etc.) so kick/ban
+/// by name can match callsigns that contain spaces. Invalid `%`
+/// sequences are kept literally; `+` is not a space in a path.
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            )
+        {
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// One bounded HTTP admin request (upstream `HttpServer`): the
 /// `X-API-KEY` header is verified before routing (401), then
 /// `GET /clients` exports the roster and the POST kick/ban routes
@@ -1217,7 +1332,7 @@ async fn handle_http_connection(shared: Arc<Shared>, mut stream: TcpStream) {
                 .then(|| value.trim().to_owned())
         });
     let expected = config_snapshot(&shared).http_api_key.trim().to_owned();
-    if api_key.as_deref() != Some(expected.as_str()) {
+    if !api_key.is_some_and(|key| constant_time_eq(key.as_str(), &expected)) {
         write_http_response(&mut stream, 401, None, &[]).await;
         return;
     }
@@ -1227,26 +1342,26 @@ async fn handle_http_connection(shared: Arc<Shared>, mut stream: TcpStream) {
             (200, body, Some("application/json"))
         }
         ("POST", path) if path.starts_with(HTTP_BAN_GUID) => {
-            let guid = &path[HTTP_BAN_GUID.len()..];
-            let found = ban_client(&shared, guid).await;
+            let guid = percent_decode(&path[HTTP_BAN_GUID.len()..]);
+            let found = ban_client(&shared, &guid).await;
             (if found { 200 } else { 404 }, Vec::new(), None)
         }
         ("POST", path) if path.starts_with(HTTP_BAN_NAME) => {
-            let name = &path[HTTP_BAN_NAME.len()..];
-            let found = match find_guid_by_name(&shared, name).await {
+            let name = percent_decode(&path[HTTP_BAN_NAME.len()..]);
+            let found = match find_guid_by_name(&shared, &name).await {
                 Some(guid) => ban_client(&shared, &guid).await,
                 None => false,
             };
             (if found { 200 } else { 404 }, Vec::new(), None)
         }
         ("POST", path) if path.starts_with(HTTP_KICK_GUID) => {
-            let guid = &path[HTTP_KICK_GUID.len()..];
-            let found = kick_client(&shared, guid).await;
+            let guid = percent_decode(&path[HTTP_KICK_GUID.len()..]);
+            let found = kick_client(&shared, &guid).await;
             (if found { 200 } else { 404 }, Vec::new(), None)
         }
         ("POST", path) if path.starts_with(HTTP_KICK_NAME) => {
-            let name = &path[HTTP_KICK_NAME.len()..];
-            let found = match find_guid_by_name(&shared, name).await {
+            let name = percent_decode(&path[HTTP_KICK_NAME.len()..]);
+            let found = match find_guid_by_name(&shared, &name).await {
                 Some(guid) => kick_client(&shared, &guid).await,
                 None => false,
             };
@@ -1399,13 +1514,30 @@ async fn handle_message(shared: &Arc<Shared>, conn: &mut Conn, message: ControlM
             broadcast(shared, &settings, None).await;
         }
         MessageType::EXTERNAL_AWACS_MODE_PASSWORD => {
-            handle_eam_password(shared, conn, &message, &msg_client, msg_guid.as_deref()).await;
+            // Only the registered connection may change its own
+            // coalition: a message naming another guid (or sent by
+            // an unregistered/duplicate-guid connection) is ignored
+            // entirely, so a peer cannot strip or promote another
+            // client's coalition.
+            if let Some(guid) = &conn.guid
+                && msg_guid.as_deref() == Some(guid.as_str())
+            {
+                handle_eam_password(shared, conn, &message, &msg_client, msg_guid.as_deref()).await;
+            }
         }
         MessageType::EXTERNAL_AWACS_MODE_DISCONNECT => {
-            handle_eam_disconnect(shared, conn, &msg_client, msg_guid.as_deref()).await;
+            if let Some(guid) = &conn.guid
+                && msg_guid.as_deref() == Some(guid.as_str())
+            {
+                handle_eam_disconnect(shared, conn, &msg_client, msg_guid.as_deref()).await;
+            }
         }
         MessageType::GATEWAY_CLIENT_DISCONNECT => {
-            if let Some(guid) = &msg_guid {
+            // Only the gateway session that announced the proxied
+            // client may disconnect it.
+            if let Some(guid) = &msg_guid
+                && conn.gateway_clients.contains(guid)
+            {
                 conn.gateway_clients.remove(guid);
                 let removed = {
                     let mut clients = shared.clients.lock().await;

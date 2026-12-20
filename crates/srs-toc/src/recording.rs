@@ -242,7 +242,11 @@ impl OpusFile {
     fn append(&mut self, samples: &[i16]) {
         self.pending.extend_from_slice(samples);
         while self.pending.len() >= PACKET_SAMPLES {
-            let frame: [i16; PACKET_SAMPLES] = self.pending[..PACKET_SAMPLES].try_into().unwrap();
+            let Ok(frame): Result<[i16; PACKET_SAMPLES], _> =
+                self.pending[..PACKET_SAMPLES].try_into()
+            else {
+                break;
+            };
             self.pending.drain(..PACKET_SAMPLES);
             self.emit(&frame, 0);
         }
