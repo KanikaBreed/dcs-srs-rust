@@ -31,6 +31,15 @@ The wake-up hypothesis remains a design question: a small gateway might maintain
 
 Reference: [Creating a Push to Talk app](https://developer.apple.com/documentation/pushtotalk/creating-a-push-to-talk-app).
 
+## Cross-compile preparation
+
+Checked 2026-12-20 from `aa8d94f`: `srs-mobile`, `srs-core` and
+`srs-protocol` pass `cargo check` for both `aarch64-linux-android`
+and `aarch64-apple-ios`. `srs-audio`/`srs-client` are blocked only by
+missing native toolchains (`opusic-sys` needs the Android NDK clang
+or Xcode `xcrun`), not by Rust code. See
+[MOBILE_SPIKES.md](MOBILE_SPIKES.md) for the M01/M02 device checklists.
+
 ## Validation still required
 
 No Android/iOS application or physical-device result is claimed by this slice. The following remain device and maintainer gates:
