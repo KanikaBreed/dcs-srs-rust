@@ -44,7 +44,15 @@ use transport::Transport;
 use zeroize::Zeroize as _;
 
 pub const COMPATIBILITY_VERSION: &str = "2.4.1.0";
+/// Absolute protocol floor (upstream `MINIMUM_PROTOCOL_VERSION`).
+/// `Options::minimum_server_version` may be lowered to this for
+/// testing, but never below it.
 pub const MINIMUM_SERVER_VERSION: &str = "1.9.0.0";
+/// Default minimum server version accepted by `Session::connect`:
+/// current upstream SRS (2.4.1.0) and later. Override through
+/// `Options::minimum_server_version` only for testing or legacy
+/// servers.
+pub const DEFAULT_MINIMUM_SERVER_VERSION: &str = "2.4.1.0";
 pub const MAX_CLIENTS: usize = 1024;
 pub const MAX_CLIENT_BYTES: usize = 64 * 1024;
 pub const MAX_ROSTER_BYTES: usize = 8 * 1024 * 1024;
@@ -105,6 +113,12 @@ impl fmt::Display for Error {
 #[derive(Clone)]
 pub struct Options {
     pub compatibility_version: String,
+    /// Minimum server version accepted on SYNC. Defaults to
+    /// `DEFAULT_MINIMUM_SERVER_VERSION` (2.4.1.0 and up); may be
+    /// lowered to `MINIMUM_SERVER_VERSION` (1.9.0.0) for testing
+    /// or legacy servers. Unparseable values and values below the
+    /// protocol floor are rejected by `Session::connect`.
+    pub minimum_server_version: String,
     pub operation_timeout: Duration,
     /// Disconnect when no control message has been sent for this
     /// long (upstream `IdleTimeOut` global setting, default
@@ -119,6 +133,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             compatibility_version: COMPATIBILITY_VERSION.into(),
+            minimum_server_version: DEFAULT_MINIMUM_SERVER_VERSION.into(),
             operation_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(600),
         }
@@ -292,6 +307,11 @@ impl Session {
     ) -> Result<Self, Error> {
         identity.validate()?;
         version(&options.compatibility_version).map_err(|_| Error::InvalidOptions)?;
+        let minimum_server =
+            version(&options.minimum_server_version).map_err(|_| Error::InvalidOptions)?;
+        if minimum_server < version(MINIMUM_SERVER_VERSION).unwrap_or([0; 4]) {
+            return Err(Error::InvalidOptions);
+        }
         if options.operation_timeout.is_zero()
             || options.operation_timeout > Duration::from_secs(90)
             || options.idle_timeout > Duration::from_secs(86_400)
@@ -845,7 +865,7 @@ impl Session {
                 .version
                 .as_deref()
                 .ok_or(Error::IncompatibleVersion)?;
-            if version(text)? < version(MINIMUM_SERVER_VERSION)? {
+            if version(text)? < version(&self.options.minimum_server_version)? {
                 return Err(Error::IncompatibleVersion);
             }
             if message
@@ -913,7 +933,7 @@ impl Session {
         let event = match message.message_type {
             MessageType::SYNC => {
                 let text = message.version.ok_or(Error::IncompatibleVersion)?;
-                if version(&text)? < version(MINIMUM_SERVER_VERSION)? {
+                if version(&text)? < version(&self.options.minimum_server_version)? {
                     return Err(Error::IncompatibleVersion);
                 }
                 let clients = message.clients.ok_or(Error::InvalidMessage)?;
