@@ -567,12 +567,16 @@ impl CaptureReader {
                 for (index, sample) in block.samples.into_iter().take(count).enumerate() {
                     let mut produced = [0.0f32; 16];
                     let mut n = 0;
-                    self.upsampler.as_mut().unwrap().push(sample, |y| {
-                        if n < produced.len() {
-                            produced[n] = y;
-                            n += 1;
-                        }
-                    });
+                    // Scope the borrow so `accept_48k` can take
+                    // `&mut self` again below.
+                    if let Some(upsampler) = self.upsampler.as_mut() {
+                        upsampler.push(sample, |y| {
+                            if n < produced.len() {
+                                produced[n] = y;
+                                n += 1;
+                            }
+                        });
+                    }
                     // The widest upsample is 8 → 48 kHz (6 outputs per input).
                     // Sixteen is a bound, not a normal count; overflow
                     // resynchronizes.
